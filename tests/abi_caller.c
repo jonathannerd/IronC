@@ -32,5 +32,8 @@ int main(void) {
     Entry result = change(entry);
     if (result.lo != 8 || result.hi != 5 || result.value != 6.25)
         return 10;
+    int data[2][3] = {{1, 2, 3}, {4, 5, 6}};
+    if (grid_sum(2, 3, data) != 48 || data[1][2] != 9)
+        return 11;
     return 0;
 }

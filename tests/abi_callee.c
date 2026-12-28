@@ -66,3 +66,11 @@ Entry change(Entry v) {
     v.value += v.hi;
     return v;
 }
+long grid_sum(int rows, int cols, int data[static restrict rows][cols]) {
+    long result = sizeof data[0];
+    for (int i = 0; i < rows; ++i)
+        for (int j = 0; j < cols; ++j)
+            result += data[i][j] * (i + 1);
+    data[rows - 1][cols - 1] += 3;
+    return result;
+}

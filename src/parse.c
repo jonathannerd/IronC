@@ -8,6 +8,8 @@ static Function *fn;
 static Symbol *func_name;
 Symbol *globals;
 static int brk, cont, serial;
+enum { FIXED_BOUND, BLOCK_BOUND, PARAM_BOUND };
+enum { PARAM_CONST = 1, PARAM_VOLATILE = 2, PARAM_RESTRICT = 4, PARAM_STATIC = 8 };
 static int local_bound;
 static Symbol *vla, *break_vla, *continue_vla, *switch_vla;
 int label(void) {
@@ -120,10 +122,11 @@ static Symbol *global(char *name, Type *t) {
     globals = s;
     return s;
 }
-static Symbol *local(Token *name, Type *t) {
+static Symbol *bind_local(Token *name, Type *t, Symbol *s) {
     if (!name || (!t->size && t->kind != ARRAY))
         error(tok, "expected named complete object");
-    Symbol *s = alloc(sizeof(Symbol));
+    if (!s)
+        s = alloc(sizeof(Symbol));
     s->local = 1;
     s->name = name->s;
     s->type = t;
@@ -260,8 +263,30 @@ static int fixed_bound(Node *x) {
 }
 static Type *suffix(Type *base) {
     if (take("[")) {
-        int n = 0;
+        int n = 0, flags = 0, star = 0;
         Node *length = NULL;
+        if (local_bound == PARAM_BOUND) {
+            for (;;) {
+                if (take("const"))
+                    flags |= PARAM_CONST;
+                else if (take("volatile"))
+                    flags |= PARAM_VOLATILE;
+                else if (take("restrict"))
+                    flags |= PARAM_RESTRICT;
+                else if (take("static")) {
+                    if (flags & PARAM_STATIC)
+                        error(tok, "duplicate static bound");
+                    flags |= PARAM_STATIC;
+                } else
+                    break;
+            }
+            if (is("*") && !strcmp(tok->next->s, "]")) {
+                star = 1;
+                tok = tok->next;
+            }
+            if (is("]") && (flags & PARAM_STATIC))
+                error(tok, "static array needs a bound");
+        }
         if (!take("]")) {
             int allow = local_bound;
             local_bound = 0;
@@ -278,14 +303,21 @@ static Type *suffix(Type *base) {
             need("]");
         }
         Type *inner = suffix(base);
-        if ((!length || n) && !inner->bound)
-            return array(inner, n);
-        if (!length || (!inner->size && !inner->bound) || inner->flexible)
-            error(tok, "invalid variable array element or bound");
-        Type *t = type(ARRAY, 0, 0);
-        t->base = inner;
-        t->align = inner->align;
-        t->bound = length;
+        if ((!inner->size && !inner->bound && !inner->star) || inner->flexible)
+            error(tok, "invalid array element");
+        Type *t;
+        if ((!length || n) && !inner->bound && !inner->star && !star)
+            t = array(inner, n);
+        else {
+            if (!length && local_bound != PARAM_BOUND)
+                error(tok, "missing variable array bound");
+            t = type(ARRAY, 0, 0);
+            t->base = inner;
+            t->align = inner->align;
+            t->bound = length;
+            t->star = star;
+        }
+        t->param_flags = flags;
         return t;
     }
     if (!take("("))
@@ -301,21 +333,47 @@ static Type *suffix(Type *base) {
         tok = tok->next->next;
         return t;
     }
+    // Parameter names are visible to subsequent bounds. Their symbols
+    // are reused in the definition so those expressions load real arguments.
+    enter();
     do {
         if (take("...")) {
+            if (!t->params)
+                error(tok, "variadic prototype needs a named parameter");
             t->variadic = 1;
             break;
         }
         take("register");
         Param *p = alloc(sizeof(Param));
         int allow = local_bound;
-        local_bound = 0;
-        p->type = decaytype(declarator(spec(), &p->name));
+        local_bound = FIXED_BOUND;
+        Type *param_base = spec();
+        local_bound = PARAM_BOUND;
+        p->declared = declarator(param_base, &p->name);
         local_bound = allow;
+        Type *written = p->declared;
+        if (written->kind == VOID)
+            error(tok, "invalid void parameter");
+        for (Type *q = written->base; q && (q->kind == PTR || q->kind == ARRAY); q = q->base)
+            if (q->param_flags)
+                error(tok, "array qualifiers require outer parameter dimension");
+        p->type = decaytype(written);
+        if (written->kind == ARRAY) {
+            p->type->ro = (written->param_flags & PARAM_CONST) != 0;
+            p->type->vol = (written->param_flags & PARAM_VOLATILE) != 0;
+        }
+        if (p->name) {
+            p->symbol = alloc(sizeof(Symbol));
+            p->symbol->name = p->name->s;
+            p->symbol->type = p->type;
+            p->symbol->local = 1;
+            bind(p->name)->sym = p->symbol;
+        }
         *tail = p;
         tail = &p->next;
     } while (take(","));
     need(")");
+    leave();
     return t;
 }
 static Type *declarator(Type *base, Token **name) {
@@ -1496,7 +1554,7 @@ static Node *declaration(void) {
     Node **tail = &x->a;
     do {
         Token *name = NULL;
-        local_bound = !internal && !ext;
+        local_bound = internal || ext ? FIXED_BOUND : BLOCK_BOUND;
         Type *t = aligned_type(declarator(base, &name), align);
         local_bound = 0;
         if (!name)
@@ -1539,7 +1597,7 @@ static Node *declaration(void) {
             if (!t->size)
                 error(name, "incomplete static local");
         } else {
-            Symbol *s = local(name, t);
+            Symbol *s = bind_local(name, t, NULL);
             if (t->bound) {
                 if (is("="))
                     error(tok, "variable length array cannot have an initializer");
@@ -1859,13 +1917,22 @@ Function *parse(Token *tokens) {
             tail = &fn->next;
             enter();
             Symbol **param = &fn->params;
+            Node *prologue = NULL, **next = &prologue;
             for (Param *p = t->params; p; p = p->next) {
-                *param = local(p->name, p->type);
+                for (Type *q = p->declared; q && (q->kind == PTR || q->kind == ARRAY); q = q->base)
+                    if (q->star)
+                        error(tok, "[*] only allowed in a prototype");
+                *param = bind_local(p->name, p->type, p->symbol);
                 param = &(*param)->param;
+                next = extents(next, p->declared);
             }
             targets = NULL;
             func_name = NULL;
             fn->body = block();
+            if (prologue) {
+                *next = fn->body->a;
+                fn->body->a = prologue;
+            }
             for (Target *p = targets; p; p = p->next) {
                 if (!p->defined)
                     error(p->name, "undefined label %s", p->name->s);

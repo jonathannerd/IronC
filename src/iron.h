@@ -36,7 +36,8 @@ struct Reloc {
 };
 typedef struct Param Param;
 struct Param {
-    Type *type;
+    Type *type, *declared;
+    Symbol *symbol;
     Token *name;
     Param *next;
 };
@@ -46,6 +47,7 @@ struct Type {
     Param *params;
     int variadic, unspecified, len, isunion, flexible;
     Field *fields;
+    int param_flags, star;
     Node *bound;
     Symbol *extent;
 };

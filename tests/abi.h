@@ -38,3 +38,4 @@ typedef struct {
     double value;
 } Entry;
 Entry change(Entry v);
+long grid_sum(int rows, int cols, int data[static restrict rows][cols]);

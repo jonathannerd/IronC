@@ -364,4 +364,21 @@ with tempfile.TemporaryDirectory() as tmp:
                 'int f(int n){int a[n][];return 0;}',
                 'int f(int n){int a[0];return 0;}']:
         reject(src)
+    check('''int sum(int,int,int [*][*]);
+    int sum(int n,int m,int a[static n][m]){
+        int s=0;
+        for(int i=0;i<n;i++)for(int j=0;j<m;j++)s+=a[i][j];
+        return s+sizeof a[0];
+    }
+    int check(int n,int data[static restrict ++n]){return n+data[n-1];}
+    int main(void){int a[2][3]={{1,2,3},{4,5,6}};return sum(2,3,a)+check(2,a[1]);}''',42)
+    check('''int n=99;int f(int n, int x[][n]){n=1;return sizeof x[0]+x[1][2];}
+    int main(void){int a[2][3]={{0},{0,0,30}};return f(3,a);}''',42)
+    check('''int f(int n, int (*p)[n]){return (*p)[n-1];}
+    int main(void){int arr[2]={4,42};return f(2,&arr);}''',42)
+    for src in ['int f(int a[*]){return 0;}', 'int f(int a[static]);',
+                'int f(int n,int a[const n]){a++;return 0;}',
+                'int f(int n,int a[n][static 2]);', 'int f(int n, int n);',
+                'int f(int n); int a[n];', 'int f(void x);']:
+        reject(src)
     print(f'{cases} independent checks passed')

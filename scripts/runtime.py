@@ -1,0 +1,47 @@
+"""Build a freestanding Linux library and verify its C components on the host."""
+import os
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root=Path(__file__).resolve().parents[1]
+build=Path(sys.argv[1]).resolve() if len(sys.argv)>1 else root/'build'
+cc=build/'ironc'
+assembler=build/'iron-as'
+ld=build/'iron-ld'
+runner=shutil.which('qemu-x86_64')
+linux=platform.system()=='Linux' and platform.machine()=='x86_64'
+def run(*cmd,output=b''):
+    r=subprocess.run(cmd,cwd=work,capture_output=True,timeout=30)
+    assert (r.returncode,r.stdout,r.stderr)==(0,output,b''),(cmd,r)
+
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    work=Path(tmp)
+    lib=work/'libiron.a'
+    flags=['-fintegrated-as','-O1','--verify-each']
+    parts=[root/'runtime/string.c',root/'runtime/io.c']
+    for part in parts:
+        run(cc,*flags,'--target=x86_64-linux-gnu','-c',part,'-o',part.stem+'.o')
+    run(assembler,root/'runtime/linux.s','-o','system.o')
+    run(ld,'--archive','system.o','string.o','io.o','-o',lib)
+    for source,expected in [('tests/runtime.c',b'hello\n'),('examples/queens.c',b'1 0 0 2 10 4 40 92\n'),
+                            ('acceptance/03_memory/string.c',b'IronC\n')]:
+        path=root/source
+        demo=work/path.stem
+        elf=work/(path.stem+'-linux')
+        run(cc,*flags,path,*parts,'-o',demo)
+        run(demo,output=expected)
+        run(cc,*flags,'--linux-static',f'--ld={ld}',path,lib,'-o',elf)
+        assert elf.read_bytes()[:7]==b'\x7fELF\2\1\1'
+        if linux or runner:
+            run(*([] if linux else [runner]),elf,output=expected)
+        if path.stem=='queens':
+            os.replace(demo,build/'queens-demo')
+            os.replace(elf,build/'queens-demo-linux')
+    os.replace(lib,build/'libiron.a')
+print('Three host runs and three standalone Linux links passed')
+if not linux and not runner:
+    print('Linux runtime execution blocked')

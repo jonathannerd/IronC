@@ -26,3 +26,4 @@ add_test(NAME independent_integrated COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRE
 add_executable(iron-ld src/link.c src/elf.c src/lex.c)
 target_compile_options(iron-ld PRIVATE -Wall -Wextra -Wpedantic)
 add_test(NAME standalone_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools.py ${CMAKE_CURRENT_BINARY_DIR})
+add_test(NAME runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/runtime.py ${CMAKE_CURRENT_BINARY_DIR})

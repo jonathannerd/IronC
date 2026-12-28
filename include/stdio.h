@@ -15,6 +15,7 @@ extern FILE *stdin, *stdout, *stderr;
 FILE *fopen(const char *,const char *);
 int fclose(FILE *);
 int fflush(FILE *);
+char *fgets(char *,int,FILE *);
 int ferror(FILE *);
 long ftell(FILE *);
 int fseek(FILE *,long,int);

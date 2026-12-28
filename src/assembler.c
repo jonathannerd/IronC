@@ -1,0 +1,298 @@
+#include "object.h"
+
+// AT&T syntax for the forms emitted by x86.c. Parse an operand once,
+// then share the REX, ModR/M, SIB and displacement encoders.
+enum { NONE, REG, MEM, IMM, DIRECT, RIP };
+typedef struct Operand Operand;
+struct Operand { int kind,r,width,xmm,indirect,got; long val; Name *sym; };
+static Object *obj;
+static Buffer *section_data;
+static char *filename,*cursor;
+static int lineno;
+static void bad(char *what) {
+    fail("%s:%d:1: %s near '%.50s'",filename,lineno,what,cursor);
+}
+static int eq(char *a,char *b) { return !strcmp(a,b); }
+static void spaces(void) { while(isspace((unsigned char)*cursor)) cursor++; }
+static int eat(char c) {
+    spaces();
+    if(*cursor!=c) return 0;
+    cursor++;
+    return 1;
+}
+static char *word(void) {
+    spaces();
+    char *start=cursor;
+    while(isalnum((unsigned char)*cursor) || *cursor=='_' || *cursor=='.' || *cursor=='$') cursor++;
+    if(start==cursor) bad("expected word");
+    return slice(start,cursor-start);
+}
+static long integer(void) {
+    spaces();
+    char *s=cursor;
+    long x=strtol(cursor,&cursor,0);
+    if(cursor==s) bad("expected integer");
+    return x;
+}
+static Name *intern(char *s) {
+    unsigned h=0;
+    for(char *p=s;*p;p++) h=h*31+*p;
+    h%=1024;
+    for(Name *n=obj->bucket[h];n;n=n->hash_next) if(eq(s,n->s)) return n;
+    Name *n=alloc(sizeof(Name));
+    n->s=s; n->next=obj->names; obj->names=n;
+    n->hash_next=obj->bucket[h]; obj->bucket[h]=n;
+    return n;
+}
+static void put(int x) { write_le(section_data,x,1); }
+static void fix(Name *sym,int kind,long addend) {
+    Fix *f=alloc(sizeof(Fix));
+    f->name=sym; f->kind=kind; f->section=obj->section;
+    f->offset=section_data->len; f->addend=addend;
+    f->next=obj->fixups; obj->fixups=f;
+    write_le(section_data,0,kind==ABS64?8:4);
+}
+static void reg_name(Operand *op) {
+    static char *names[]={"rax","rcx","rdx","rbx","rsp","rbp","rsi","rdi",
+        "r8","r9","r10","r11","r12","r13","r14","r15",
+        "eax","ecx","edx","ebx","esp","ebp","esi","edi",
+        "ax","cx","dx","bx","sp","bp","si","di","al","cl","dl","bl",NULL};
+    char *s=word();
+    for(int j=0;names[j];j++) {
+        if(eq(names[j],s)) {
+            op->r=j<16?j:j%8;
+            op->width=j<16?8:j<24?4:j<32?2:1;
+            return;
+        }
+    }
+    if(!strncmp(s,"xmm",3) && isdigit((unsigned char)s[3]) && !s[4]) {
+        op->r=s[3]-'0'; op->xmm=1; op->width=16;
+        return;
+    }
+    bad("unknown register");
+}
+static Operand *operand(void) {
+    Operand *o=alloc(sizeof(Operand));
+    o->indirect=eat('*');
+    if(eat('$')) { o->kind=IMM; o->val=integer(); return o; }
+    if(eat('%')) { o->kind=REG; reg_name(o); return o; }
+    if(isalpha((unsigned char)*cursor) || *cursor=='_' || *cursor=='.') {
+        o->sym=intern(word());
+        if(eat('@')) {
+            if(!eq(word(),"GOTPCREL")) bad("unsupported relocation");
+            o->got=1;
+        }
+        if(!eat('(')) { o->kind=DIRECT; return o; }
+        if(!eat('%') || !eq(word(),"rip") || !eat(')')) bad("expected RIP-relative address");
+        o->kind=RIP;
+        return o;
+    }
+    if(*cursor!='(') o->val=integer();
+    if(!eat('(') || !eat('%')) bad("expected base register");
+    reg_name(o);
+    if(o->width!=8 || !eat(')')) bad("invalid base register");
+    o->kind=MEM; o->width=0;
+    return o;
+}
+static void rex(int wide,int r,int b) {
+    int bits=(wide?8:0)|(r>=8?4:0)|(b>=8?1:0);
+    if(bits) put(64|bits);
+}
+static void encode(int prefix,int wide,int opcode,int r,Operand *rm) {
+    if(prefix) put(prefix);
+    rex(wide,r,rm->r);
+    if(opcode>255) put(opcode>>8);
+    put(opcode);
+    int field=(r&7)<<3,base=rm->r&7;
+    if(rm->kind==REG) { put(192|field|base); return; }
+    if(rm->kind==RIP) {
+        put(field|5);
+        fix(rm->sym,rm->got?GOTPCREL:PC32,-4);
+        return;
+    }
+    if(rm->kind!=MEM) bad("expected register or memory operand");
+    long d=rm->val;
+    if(d< -2147483648L || d>2147483647L) bad("displacement out of range");
+    int mode=!d && base!=5?0:d>=-128 && d<128?1:2;
+    put((mode<<6)|field|base);
+    if(base==4) put(36);
+    if(mode) write_le(section_data,d,mode==1?1:4);
+}
+static int cond(char *s) {
+    static char *codes[]={"o","no","b","ae","e","ne","be","a","s","ns","p","np","l","ge","le","g"};
+    for(int i=0;i<16;i++) if(eq(codes[i],s)) return i;
+    bad("unknown condition");
+    return 0;
+}
+static void move(char *op,Operand *a,Operand *b) {
+    int width=eq(op,"mov")?(a->width?a->width:b->width):eq(op,"movl")?4:8;
+    if(a->xmm || b->xmm) {
+        if(a->xmm) encode(102,1,0x0f7e,a->r,b);
+        else encode(102,1,0x0f6e,b->r,a);
+    } else if(a->kind==IMM) {
+        if(b->kind==REG) {
+            rex(width==8,0,b->r); put(184+(b->r&7));
+            write_le(section_data,a->val,width);
+        } else {
+            encode(0,width==8,199,0,b);
+            write_le(section_data,a->val,4);
+        }
+    } else if(a->kind==REG) encode(width==2?102:0,width==8,width==1?136:137,a->r,b);
+    else if(b->kind==REG) encode(width==2?102:0,width==8,width==1?138:139,b->r,a);
+    else bad("invalid move");
+}
+struct Encoding { char *op; int code,prefix,wide,reverse; };
+static struct Encoding forms[]={
+    {"leaq",141,0,1,1},{"imulq",0x0faf,0,1,1},{"xchgq",135,0,1,0},
+    {"movslq",99,0,1,1},{"movzbq",0x0fb6,0,1,1},{"movzwq",0x0fb7,0,1,1},
+    {"movsbq",0x0fbe,0,1,1},{"movswq",0x0fbf,0,1,1},{"movaps",0x0f29,0,0,0},
+    {"addsd",0x0f58,242,0,1},{"addss",0x0f58,243,0,1},
+    {"subsd",0x0f5c,242,0,1},{"subss",0x0f5c,243,0,1},
+    {"mulsd",0x0f59,242,0,1},{"mulss",0x0f59,243,0,1},
+    {"divsd",0x0f5e,242,0,1},{"divss",0x0f5e,243,0,1},
+    {"ucomisd",0x0f2e,102,0,1},{"ucomiss",0x0f2e,0,0,1},
+    {"cvtsi2sdq",0x0f2a,242,1,1},{"cvtsi2ssq",0x0f2a,243,1,1},
+    {"cvttsd2siq",0x0f2c,242,1,1},{"cvttss2siq",0x0f2c,243,1,1},
+    {"cvtss2sd",0x0f5a,243,0,1},{"cvtsd2ss",0x0f5a,242,0,1},
+    {NULL,0,0,0,0}
+};
+static void instruction(char *op) {
+    if(eq(op,"ret")) { put(195); return; }
+    if(eq(op,"leave")) { put(201); return; }
+    if(eq(op,"ud2")) { put(15); put(11); return; }
+    if(eq(op,"syscall")) { put(15); put(5); return; }
+    if(eq(op,"cqto")) { put(72); put(153); return; }
+    if(eq(op,"rep")) {
+        char *s=word();
+        if(!eq(s,"movsb") && !eq(s,"stosb")) bad("unsupported repeat");
+        put(243); put(eq(s,"movsb")?164:170); return;
+    }
+    Operand *a=operand();
+    if(*op=='j') {
+        if(a->kind!=DIRECT) bad("expected branch label");
+        if(eq(op,"jmp")) put(233);
+        else { put(15); put(128+cond(op+1)); }
+        fix(a->sym,PC32,-4);
+        return;
+    }
+    if(eq(op,"call")) {
+        if(a->indirect) encode(0,0,255,2,a);
+        else if(a->kind==DIRECT) { put(232); fix(a->sym,PLT32,-4); }
+        else bad("invalid call");
+        return;
+    }
+    if(eq(op,"pushq")) {
+        if(a->kind!=REG) bad("expected register");
+        rex(0,0,a->r); put(80+(a->r&7)); return;
+    }
+    if(!strncmp(op,"set",3)) { encode(0,0,0x0f90+cond(op+3),0,a); return; }
+    if(eq(op,"idivq") || eq(op,"divq")) { encode(0,1,247,*op=='i'?7:6,a); return; }
+    if(!eat(',')) bad("expected second operand");
+    Operand *b=operand();
+    if(eq(op,"movq") || eq(op,"mov") || eq(op,"movl") || eq(op,"movabsq")) {
+        move(op,a,b); return;
+    }
+    for(struct Encoding *e=forms;e->op;e++) {
+        if(!eq(op,e->op)) continue;
+        Operand *r=e->reverse?b:a,*rm=e->reverse?a:b;
+        if(r->kind!=REG) bad("expected register");
+        encode(e->prefix,e->wide,e->code,r->r,rm);
+        return;
+    }
+    if(eq(op,"btcq") || eq(op,"btsq")) {
+        if(a->kind!=IMM) bad("expected bit number");
+        encode(0,1,0x0fba,op[2]=='c'?7:5,b);
+        put(a->val); return;
+    }
+    int n=strlen(op);
+    if(n!=4 && n!=3 && n!=5) bad("unknown opcode");
+    char suffix=op[n-1];
+    if(suffix!='q' && suffix!='l' && suffix!='b') bad("unknown width");
+    char *base=slice(op,n-1);
+    int wide=suffix=='q',byte=suffix=='b';
+    if(eq(base,"shl") || eq(base,"shr") || eq(base,"sar")) {
+        int ext=eq(base,"shl")?4:eq(base,"shr")?5:7;
+        if(a->kind!=IMM && (a->kind!=REG || a->r!=1 || a->width!=1)) bad("invalid shift count");
+        encode(0,wide,a->kind==IMM?193:211,ext,b);
+        if(a->kind==IMM) put(a->val);
+        return;
+    }
+    if(eq(base,"test")) {
+        if(a->kind!=REG) bad("expected register");
+        encode(0,wide,byte?132:133,a->r,b); return;
+    }
+    static char *binary[]={"add","or","adc","sbb","and","sub","xor","cmp"};
+    for(int j=0;j<8;j++) {
+        if(!eq(base,binary[j])) continue;
+        if(a->kind==IMM) {
+            encode(0,wide,byte?128:129,j,b);
+            write_le(section_data,a->val,byte?1:4);
+        } else if(a->kind==REG) encode(0,wide,j*8+!byte,a->r,b);
+        else if(b->kind==REG) encode(0,wide,j*8+2+!byte,b->r,a);
+        else bad("expected register or immediate");
+        return;
+    }
+    bad("unsupported instruction");
+}
+static void directive(char *op) {
+    if(eq(op,".text") || eq(op,".data")) {
+        obj->section=eq(op,".text")?TEXT:DATA;
+        section_data=&obj->sections[obj->section];
+    } else if(eq(op,".globl")) intern(word())->global=1;
+    else if(eq(op,".balign")) {
+        long a=integer();
+        if(a<=0 || a>64 || (a&(a-1))) bad("bad section alignment");
+        pad(section_data,a);
+        if(a>obj->align[obj->section]) obj->align[obj->section]=a;
+    } else if(eq(op,".byte")) {
+        do { write_le(section_data,integer(),1); } while(eat(','));
+    } else if(eq(op,".zero")) {
+        long n=integer();
+        if(n<0 || n>100000000) bad("bad .zero size");
+        write_le(section_data,0,n);
+    } else if(eq(op,".quad")) {
+        spaces();
+        if(isdigit((unsigned char)*cursor) || *cursor=='-') write_le(section_data,integer(),8);
+        else {
+            Name *s=intern(word());
+            spaces();
+            long add=(*cursor=='+' || *cursor=='-')?integer():0;
+            fix(s,ABS64,add);
+        }
+    } else if(eq(op,".section")) {
+        spaces();
+        if(strncmp(cursor,".note.GNU-stack,\"\",@progbits",strlen(".note.GNU-stack,\"\",@progbits"))) bad("unsupported section");
+        cursor+=strlen(".note.GNU-stack,\"\",@progbits");
+    } else bad("unsupported directive");
+}
+static void parse_line(void) {
+    spaces();
+    if(!*cursor || *cursor=='#') return;
+    char *op=word();
+    if(eat(':')) {
+        Name *n=intern(op);
+        if(n->section) bad("duplicate symbol");
+        n->section=obj->section; n->offset=section_data->len;
+    } else if(*op=='.') directive(op);
+    else instruction(op);
+    spaces();
+    if(*cursor && *cursor!='#') bad("trailing input");
+}
+void assemble_elf(char *input,char *output) {
+    filename=input; lineno=0;
+    FILE *f=fopen(input,"r");
+    if(!f) fail("cannot read assembly %s",input);
+    obj=alloc(sizeof(Object));
+    obj->section=TEXT;
+    obj->align[TEXT]=obj->align[DATA]=1;
+    section_data=&obj->sections[TEXT];
+    char line[8192];
+    while(fgets(line,sizeof(line),f)) {
+        lineno++;
+        cursor=line;
+        if(!strchr(line,'\n') && strlen(line)==sizeof(line)-1) bad("line too long");
+        parse_line();
+    }
+    if(ferror(f) || fclose(f)) fail("cannot read assembly");
+    write_object(obj,output);
+}

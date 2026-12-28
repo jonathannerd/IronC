@@ -1,0 +1,32 @@
+#ifndef OBJECT_H
+#define OBJECT_H
+#include "iron.h"
+
+typedef struct Buffer Buffer;
+typedef struct Name Name;
+typedef struct Fix Fix;
+typedef struct Object Object;
+struct Buffer { unsigned char *data; int len,capacity; };
+struct Name {
+    char *s;
+    int section,offset,global,index,stroff;
+    Name *next,*hash_next;
+};
+struct Fix {
+    int section,offset,kind;
+    long addend;
+    Name *name;
+    Fix *next;
+};
+struct Object {
+    Buffer sections[3];
+    int section,align[3];
+    Name *names,*bucket[1024];
+    Fix *fixups;
+};
+enum { TEXT=1, DATA=2, ABS64=1, PC32=2, PLT32=4, GOTPCREL=9 };
+void write_le(Buffer *b,unsigned long val,int width);
+void pad(Buffer *b,int alignment);
+void append_data(Buffer *b,void *data,int n);
+void write_object(Object *o,char *dest);
+#endif

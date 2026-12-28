@@ -9,7 +9,7 @@
 int darwin, verbose, void_return;
 FILE *out;
 static char *temps[1024];
-static int ntemp;
+static int ntemp, integrated;
 static char *output_dir;
 
 static void cleanup(void) {
@@ -56,6 +56,11 @@ static int prefix(char **av) {
 }
 
 static void assemble(char *path,char *obj) {
+    if(integrated) {
+        if(verbose) fprintf(stderr," iron-as %s -o %s\n",path,obj);
+        assemble_elf(path,obj);
+        return;
+    }
     char *av[16];
     int j=prefix(av);
     av[j++]="-x"; av[j++]="assembler"; av[j++]="-c";
@@ -92,6 +97,7 @@ int main(int argc, char **argv) {
         if (!strcmp(a,"-v")) verbose=1;
         else if (!strcmp(a,"--linux-static")) { standalone=1; darwin=0; }
         else if (!strncmp(a,"--ld=",5) && a[5]) ld=a+5;
+        else if (!strcmp(a,"-fintegrated-as")) integrated=1;
         else if (!strcmp(a,"-E")) mode=4;
         else if (a[0]=='-' && (a[1]=='I' || a[1]=='D')) {
             if(!a[2] && i+1==argc) fail("missing option argument");
@@ -119,6 +125,7 @@ int main(int argc, char **argv) {
     if(emit_ssa) opt=1;
     char *link[520];
     if((standalone && mode) || (ld && !standalone)) fail("--ld requires --linux-static linking");
+    if(integrated && (darwin || (mode && mode!=3))) fail("-fintegrated-as requires Linux object or executable output");
     int n=0;
     if(standalone) {
         link[n++]=ld?ld:"ld.lld";

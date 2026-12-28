@@ -12,9 +12,11 @@ import tempfile
 p=argparse.ArgumentParser()
 p.add_argument('build',nargs='?',type=Path,default=Path('build'))
 p.add_argument('--ld')
+p.add_argument('--integrated',action='store_true')
 args=p.parse_args()
 build=args.build.resolve()
 cc=build/'ironc'
+flags_as=['-fintegrated-as'] if args.integrated else []
 root=Path(__file__).resolve().parents[1]
 ld=args.ld or shutil.which('ld.lld')
 native=platform.system()=='Linux' and platform.machine()=='x86_64'
@@ -58,7 +60,7 @@ for row in json.loads((build/'compile_commands.json').read_text()):
     file=Path(row['file'])
     flags=[a for a in shlex.split(row['command']) if a.startswith(('-I','-D'))]
     obj=folder/(file.stem+'.o')
-    run(cc,'--target=x86_64-linux-gnu','-O1','--verify-each',*flags,'-c',file,'-o',obj)
+    run(cc,*flags_as,'--target=x86_64-linux-gnu','-O1','--verify-each',*flags,'-c',file,'-o',obj)
     inspect(obj,1)
     objects.append(obj)
 assert objects
@@ -75,7 +77,7 @@ for mode in ('-O0','-O1'):
     for level,names,status in cases:
         files=[groups[level]/(name+'.c') for name in names.split()]
         path=folder/(names.replace(' ','-')+mode)
-        run(cc,'--linux-static',f'--ld={ld}',mode,'--verify-each',*files,'-o',path)
+        run(cc,*flags_as,'--linux-static',f'--ld={ld}',mode,'--verify-each',*files,'-o',path)
         inspect(path,2)
         if native or runner:
             r=subprocess.run([path] if native else [runner,path],timeout=15,capture_output=True)

@@ -2,12 +2,14 @@
 #include <wchar.h>
 #include <stdint.h>
 
+#ifndef IRON_ASM_STRING
 size_t strlen(const char *s) {
     const char *p = s;
     while (*p)
         ++p;
     return p - s;
 }
+#endif
 char *strcpy(char *dst, const char *src) {
     char *p = dst;
     while ((*p++ = *src++) != 0) {
@@ -27,6 +29,7 @@ char *strrchr(const char *s, int c) {
     } while (*s++);
     return (char *)last;
 }
+#ifndef IRON_ASM_STRING
 int strncmp(const char *a, const char *b, size_t n) {
     while (n && *a && *a == *b) {
         --n;
@@ -45,6 +48,7 @@ void *memcpy(void *dst, const void *src, size_t n) {
         a[i] = b[i];
     return dst;
 }
+#endif
 void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *a = dst;
     const unsigned char *b = src;
@@ -56,6 +60,7 @@ void *memmove(void *dst, const void *src, size_t n) {
     }
     return dst;
 }
+#ifndef IRON_ASM_STRING
 int memcmp(const void *left, const void *right, size_t n) {
     const unsigned char *a = left, *b = right;
     for (size_t i = 0; i < n; ++i)
@@ -69,6 +74,7 @@ void *memset(void *dst, int value, size_t n) {
         a[i] = (unsigned char)value;
     return dst;
 }
+#endif
 void *memchr(const void *ptr, int c, size_t n) {
     const unsigned char *p = ptr;
     for (size_t i = 0; i < n; i++)

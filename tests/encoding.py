@@ -72,7 +72,7 @@ def compare(task):
             rel=run(dump,'-r',our)
             assert b'R_X86_64_GOTPCREL' in rel and b'puts' in rel
         return len(a)
-cases=[(root/'runtime/linux.s',[]),(root/'tests/start.s',[])]
+cases=[(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'tests/start.s',[])]
 for row in json.loads((build/'compile_commands.json').read_text()):
     if 'CMakeFiles/ironc.dir/' in row['command']:
         flags=[a for a in shlex.split(row['command']) if a.startswith(('-D','-I'))]

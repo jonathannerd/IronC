@@ -252,6 +252,10 @@ int main(int argc, char **argv) {
         out = path ? fopen(path, "w") : stdout;
         if (!out)
             fail("cannot open output");
+#ifdef IRON_COMPILE_ONLY
+        if (path && setvbuf(out, NULL, _IOFBF, BUFSIZ))
+            fail("cannot buffer compiler output");
+#endif
         if (mode == 4) {
             for (Token *t = tokens; t->kind; t = t->next)
                 fprintf(out, "%s%s", t == tokens ? "" : t->bol ? "\n" : " ", t->s);

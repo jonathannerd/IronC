@@ -28,9 +28,11 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     flags=['-fintegrated-as','-O1','--verify-each']
     parts=[root/'runtime/string.c',root/'runtime/io.c']
     for part in parts+[root/'runtime/heap.c',root/'runtime/math.c',root/'runtime/format.c',root/'runtime/files.c',root/'runtime/convert.c',root/'runtime/exit.c']:
-        run(cc,*flags,'--target=x86_64-linux-gnu','-c',part,'-o',part.stem+'.o')
+        extra=['-DIRON_ASM_STRING'] if part.name=='string.c' else []
+        run(cc,*flags,*extra,'--target=x86_64-linux-gnu','-c',part,'-o',part.stem+'.o')
     run(assembler,root/'runtime/linux.s','-o','system.o')
-    run(ld,'--archive','system.o','string.o','io.o','heap.o','math.o','format.o','files.o','convert.o','exit.o','-o',lib)
+    run(assembler,root/'runtime/memory.s','-o','memory.o')
+    run(ld,'--archive','system.o','memory.o','string.o','io.o','heap.o','math.o','format.o','files.o','convert.o','exit.o','-o',lib)
     for source,expected in [('tests/format.c',b'4294967295 00AB test -19\n'),('tests/heap.c',b'heap ok\n'),('tests/runtime.c',b'hello\n'),('examples/queens.c',b'1 0 0 2 10 4 40 92\n'),
                             ('acceptance/03_memory/string.c',b'IronC\n'),('tests/characters.c',b'')]:
         path=root/source

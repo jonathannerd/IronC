@@ -19,15 +19,8 @@ typedef struct {
 } Output;
 
 static void flush(Output *p) {
-    int i = 0;
-    while (i < p->used) {
-        long n = write(p->stream->fd, p->buffer + i, p->used - i);
-        if (n <= 0) {
-            p->failed = 1;
-            return;
-        }
-        i += n;
-    }
+    if (p->used && fwrite(p->buffer, 1, p->used, p->stream) != (size_t)p->used)
+        p->failed = 1;
     p->used = 0;
 }
 static void add(Output *p, char c) {

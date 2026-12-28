@@ -36,10 +36,11 @@ for tool in ('ironc','iron-as','iron-ld'):
 runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit')]
 for path in runtime:
     flags[path]=[]
+flags['runtime/string.c']=['-DIRON_ASM_STRING']
 headers={p.relative_to(root).as_posix():p.read_bytes()
          for directory in ('src','include','runtime') for p in (root/directory).rglob('*.h')}
-assembly={'start.o':'tests/start.s','system.o':'runtime/linux.s'}
-lib=['system.o']+[Path(path).stem+'.o' for path in runtime]
+assembly={'start.o':'tests/start.s','system.o':'runtime/linux.s','memory.o':'runtime/memory.s'}
+lib=['system.o','memory.o']+[Path(path).stem+'.o' for path in runtime]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 

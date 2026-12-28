@@ -2,6 +2,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
+#include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
 
@@ -10,6 +11,64 @@
 long __iron_random(void *, size_t, unsigned);
 long __iron_mkdir(char *, int);
 long __iron_readlink(const char *, char *, size_t);
+
+// Regular output files can opt into full buffering. Unbuffered streams
+// keep diagnostics and the small syscall-only startup path immediate.
+static FILE *buffered;
+static size_t write_bytes(FILE *f, const char *src, size_t n) {
+    size_t done = 0;
+    while (done < n) {
+        long result = write(f->fd, src + done, n - done);
+        if (result <= 0) {
+            f->failed = 1;
+            break;
+        }
+        done += result;
+    }
+    return done;
+}
+int fflush(FILE *f) {
+    if (!f) {
+        int status = 0;
+        for (FILE *p = buffered; p; p = p->next)
+            if (fflush(p))
+                status = EOF;
+        return status;
+    }
+    if (!f->used)
+        return 0;
+    size_t done = write_bytes(f, f->output, f->used);
+    f->used -= done;
+    if (f->used) {
+        memmove(f->output, f->output + done, f->used);
+        return EOF;
+    }
+    return 0;
+}
+static void unregister_file(FILE *f) {
+    if (!f->output)
+        return;
+    FILE **p = &buffered;
+    while (*p && *p != f)
+        p = &(*p)->next;
+    if (*p)
+        *p = f->next;
+    f->output = NULL;
+    f->capacity = 0;
+}
+int setvbuf(FILE *f, char *buf, int mode, size_t n) {
+    if (!f->writable || (mode != _IOFBF && mode != _IONBF) ||
+        (mode == _IOFBF && (!n || n > LONG_MAX)) || fflush(f))
+        return -1;
+    unregister_file(f);
+    if (mode == _IOFBF) {
+        f->output = buf ? buf : (char *)f->input;
+        f->capacity = !buf && n > sizeof f->input ? sizeof f->input : n;
+        f->next = buffered;
+        buffered = f;
+    }
+    return 0;
+}
 
 FILE *fopen(const char *path, const char *mode) {
     int flags;
@@ -28,13 +87,16 @@ FILE *fopen(const char *path, const char *mode) {
         return NULL;
     }
     f->fd = fd;
+    f->writable = *mode == 'w';
     return f;
 }
 int fclose(FILE *f) {
+    int failed = fflush(f);
+    unregister_file(f);
     int rc = close(f->fd);
     if (f != stdin && f != stdout && f != stderr)
         free(f);
-    return rc < 0 ? EOF : 0;
+    return failed || rc < 0 ? EOF : 0;
 }
 int ferror(FILE *f) {
     return f->failed;
@@ -111,14 +173,22 @@ size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
     if (!size || !n || n > SIZE_MAX / size)
         return 0;
     const char *src = ptr;
-    size_t done = 0;
-    while (done < size * n) {
-        long written = write(f->fd, src + done, size * n - done);
-        if (written <= 0) {
-            f->failed = 1;
+    size_t bytes = size * n, done = 0;
+    if (!f->output)
+        return write_bytes(f, src, bytes) / size;
+    while (done < bytes) {
+        size_t remaining = bytes - done;
+        if (!f->used && remaining >= f->capacity) {
+            done += write_bytes(f, src + done, remaining);
             break;
         }
-        done += written;
+        size_t space = f->capacity - f->used;
+        size_t take = remaining < space ? remaining : space;
+        memcpy(f->output + f->used, src + done, take);
+        f->used += take;
+        if (f->used == f->capacity && fflush(f))
+            break;
+        done += take;
     }
     return done / size;
 }
@@ -132,11 +202,18 @@ int fputs(const char *text, FILE *f) {
 }
 long ftell(FILE *f) {
     long value = lseek(f->fd, 0, SEEK_CUR);
-    return value < 0 ? -1 : value - (f->end - f->start);
+    if (value < 0 || value > LONG_MAX - (long)f->used)
+        return -1;
+    return value + (long)f->used - (f->end - f->start);
 }
 int fseek(FILE *f, long offset, int whence) {
-    if (whence == SEEK_CUR)
+    if (fflush(f))
+        return -1;
+    if (whence == SEEK_CUR) {
+        if (offset < LONG_MIN + (f->end - f->start))
+            return -1;
         offset -= f->end - f->start;
+    }
     if (lseek(f->fd, offset, whence) < 0)
         return -1;
     f->start = f->end = f->eof = 0;
@@ -192,7 +269,9 @@ FILE *fdopen(int fd, const char *mode) {
         (strcmp(mode, "wb") && strcmp(mode, "w") && strcmp(mode, "rb") && strcmp(mode, "r")))
         return NULL;
     FILE *f = calloc(1, sizeof(FILE));
-    if (f)
+    if (f) {
         f->fd = fd;
+        f->writable = *mode == 'w';
+    }
     return f;
 }

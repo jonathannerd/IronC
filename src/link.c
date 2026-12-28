@@ -370,7 +370,8 @@ static void executable(long entry,int data,char *path) {
     memcpy(image.data,h.data,h.len);
     save_buffer(path,&image,1);
 }
-int main(int argc,char **argv) {
+int main(int argc, char **argv) {
+    atexit(release_arena);
     Input *files=NULL,**tail=&files;
     char *output="a.out",*entry="_start";
     int make_archive=0;

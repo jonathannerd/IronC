@@ -85,6 +85,7 @@ static char *startup(void) {
 }
 
 int main(int argc, char **argv) {
+    atexit(release_arena);
 #ifdef __APPLE__
     darwin=1;
 #endif

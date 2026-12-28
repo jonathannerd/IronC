@@ -24,6 +24,18 @@ void error(Token *at,char *format,...) {
 // All translation-unit data has the same lifetime.
 static char *pool;
 static int left;
+typedef struct Chunk Chunk;
+struct Chunk { Chunk *prev; char *data; };
+static Chunk *chunks;
+void release_arena(void) {
+    while(chunks) {
+        Chunk *chunk=chunks;
+        chunks=chunk->prev;
+        free(chunk->data);
+        free(chunk);
+    }
+    pool=NULL; left=0;
+}
 void *alloc(int n) {
     if (n<0 || n>268435456) fail("allocation size out of range");
     n=(n+15)&-16;
@@ -32,6 +44,9 @@ void *alloc(int n) {
         left=n>65536?n:65536;
         pool=calloc(1,left);
         if (!pool) fail("out of memory");
+        Chunk *chunk=malloc(sizeof(Chunk));
+        if(!chunk) fail("out of memory");
+        chunk->prev=chunks; chunk->data=pool; chunks=chunk;
     }
     void *p=pool;
     pool+=n;

@@ -82,6 +82,7 @@ char *opname(int op);
 extern int darwin, verbose, void_return;
 extern FILE *out;
 extern Type *tint;
+void release_arena(void);
 void *alloc(int n);
 char *slice(char *s, int n);
 char *fmt(char *format, ...);

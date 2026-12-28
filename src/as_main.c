@@ -5,7 +5,8 @@ static char *pending;
 static void cleanup(void) {
     if(pending) unlink(pending);
 }
-int main(int argc,char **argv) {
+int main(int argc, char **argv) {
+    atexit(release_arena);
     int mac=0;
     char *input=NULL,*output="a.o";
     for(int i=1;i<argc;i++) {

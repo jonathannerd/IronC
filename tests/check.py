@@ -233,4 +233,14 @@ with tempfile.TemporaryDirectory() as tmp:
     struct Data {int key;};
     int read(const Data *p){alias=p;return alias->key;}
     int main(void){Data d={42}; return read(&d);}''',42)
+    check('''#include <stdalign.h>
+    #include <stddef.h>
+    typedef struct {char c; alignas(16) long x;} R;
+    alignas(16) static int g;
+    int main(void){char c=3;alignas(16) int a=5;R r={0,7};
+    if(alignof(R)!=16 || sizeof(R)!=32 || offsetof(R,x)!=16) return 1;
+    if(((long)&g%16) || ((long)&a%16) || ((long)&r%16)) return 2;
+    return a+r.x+c;}''',15)
+    reject('_Alignas(3) int x;')
+    reject('_Alignas(1) long x;')
     print(f'{cases} independent checks passed')

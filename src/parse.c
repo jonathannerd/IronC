@@ -395,6 +395,25 @@ static Node *atom(void) {
     if(!b || !b->sym) error(name,"undeclared identifier '%s'",name->s);
     return var(b->sym);
 }
+static Type *typename_paren(void);
+static int paren_type(void);
+static int alignment(void) {
+    int result=0;
+    while(take("_Alignas")) {
+        long n;
+        if(paren_type()) n=typename_paren()->align;
+        else { need("("); n=constant_expr(expr(2)); need(")"); }
+        if(n<0 || n>16 || (n && (n&(n-1)))) error(tok,"unsupported alignment");
+        if(n>result) result=n;
+    }
+    return result;
+}
+static Type *aligned_type(Type *base,int align) {
+    if(!align) return base;
+    if(align<base->align || !base->align) error(tok,"invalid alignment for type");
+    Type *copy=alloc(sizeof(Type)); *copy=*base; copy->align=align;
+    return copy;
+}
 static Type *record(void) {
     int un=is("union"), en=is("enum");
     tok=tok->next;
@@ -429,13 +448,15 @@ static Type *record(void) {
     int cursor=0;
     Field **tail=&t->fields;
     while(!take("}")) {
+        int align=alignment();
         Type *base=spec();
         do {
             Token *id=NULL;
-            Type *ft=declarator(base,&id);
+            Type *ft=aligned_type(declarator(base,&id),align);
             if(ft==t || !ft->size || ft->size>100000000) error(tok,"invalid field");
             Field *f=alloc(sizeof(Field));
             if(take(":")) {
+                if(align) error(tok,"alignment on bit-field");
                 if(ft->kind!=INT || (ft->size!=4 && !ft->boolean)) error(tok,"unsupported bit-field base");
                 int unit=ft->size*8;
                 long width=constant_expr(expr(2));
@@ -772,7 +793,9 @@ static Node *auto_init(Symbol *s) {
 }
 
 static Node *declaration(void) {
+    int align=alignment();
     int internal=take("static");
+    if(!align) align=alignment();
     if(!internal) { if(!take("register")) take("auto"); }
     int alias=take("typedef");
     Type *base=spec();
@@ -780,7 +803,7 @@ static Node *declaration(void) {
     Node **tail=&x->a;
     do {
         Token *name=NULL;
-        Type *t=declarator(base,&name);
+        Type *t=aligned_type(declarator(base,&name),align);
         if(!name) error(tok,"expected name");
         if(alias) bind(name)->alias=t;
         else if(internal) {
@@ -921,7 +944,7 @@ static Node *statement(void) {
         need(";");
         return x;
     }
-    if(typename_start() || is("typedef") || is("static") || is("register") || is("auto")) return declaration();
+    if(typename_start() || is("_Alignas") || is("typedef") || is("static") || is("register") || is("auto")) return declaration();
     if(take(";")) return node(BLOCK,tvoid,NULL,NULL);
     Node *x=expr(1);
     need(";");
@@ -951,7 +974,10 @@ Function *parse(Token *tokens) {
     Function *result=NULL,**tail=&result;
     while(tok->kind) {
         if(take("_Static_assert")) { assertion(); continue; }
+        int align=alignment();
         int internal=take("static"), ext=take("extern"), alias=take("typedef");
+        if(!align) align=alignment();
+        if(alias && align) error(tok,"alignment on typedef");
         if(take("inline") && !internal) {
             if(!take("static")) error(tok,"external inline semantics not supported");
             internal=1;
@@ -961,7 +987,7 @@ Function *parse(Token *tokens) {
         int definition=0;
         do {
             Token *name=NULL;
-            Type *t=declarator(base,&name);
+            Type *t=aligned_type(declarator(base,&name),align);
             if(!name) error(tok,"expected identifier");
             if(alias) { bind(name)->alias=t; continue; }
             Binding *b=lookup(name->s);

@@ -718,24 +718,53 @@ static Node *atom(void) {
         return num(v, l == 2 ? (u ? tull : tll) : l ? (u ? tulong : tlong) : (u ? tuint : tint));
     }
     if (t->kind == STR || t->kind == CHARACTER) {
-        int n;
-        char *s = decode(t, &n);
-        tok = t->next;
-        if (t->kind == CHARACTER) {
-            if (n != 1)
-                error(t, "expected one character");
-            return num(*s, tint);
+        if (t->kind == STR && tint == tlong)
+            error(t, "string in preprocessor condition");
+        Token *end = t->next;
+        if (t->kind == STR)
+            while (end->kind == STR)
+                end = end->next;
+        int prefix = 0;
+        long capacity = 1;
+        for (Token *p = t; p != end; p = p->next) {
+            capacity += strlen(p->s);
+            int kind = p->s[0];
+            if (kind == '"' || kind == '\'')
+                continue;
+            if (p->s[1] == '8')
+                kind = '8';
+            if (prefix && kind != prefix)
+                error(p, "incompatible string prefixes");
+            prefix = kind;
         }
-        while (tok->kind == STR) {
+        Type *base = prefix == 'L' ? tint : prefix == 'U' ? tuint : prefix == 'u' ? tushort : tchar;
+        int width = prefix == 'L' || prefix == 'U' ? 4 : base->size;
+        int n = 0;
+        if (capacity > 100000000 / width)
+            error(t, "literal too long");
+        char *s = end == t->next ? NULL : alloc(capacity * width);
+        for (Token *p = t; p != end; p = p->next) {
             int m;
-            char *part = decode(tok, &m), *both = alloc(n + m + 1);
-            memcpy(both, s, n);
-            memcpy(both + n, part, m);
+            char *part = decode(p, width, &m);
+            if (s)
+                memcpy(s + n, part, m);
+            else
+                s = part;
             n += m;
-            s = both;
-            tok = tok->next;
         }
-        Symbol *g = global(fmt("Lstr%d", label()), array(tchar, n + 1));
+        tok = end;
+        if (t->kind == CHARACTER) {
+            if (n != width)
+                error(t, "expected exactly one code unit");
+            long v = 0;
+            memcpy(&v, s, width);
+            if (!prefix)
+                return num((signed char)v, tint);
+            if (prefix == 'L')
+                v = (int)v;
+            return num(normalize(base, v), base);
+        }
+        Symbol *g = global(fmt("Lstr%d", label()), array(base, n / width + 1));
         g->bytes = s;
         g->internal = g->defined = 1;
         return var(g);
@@ -1270,11 +1299,20 @@ static Init *leaf(Init *tail, Type *t, int offset, Node *value) {
     return i;
 }
 static Init *initializer(Init *tail, Type *t, int off);
+// A leading literal can also be part of a scalar expression in braces,
+// such as int values[] = { "a"[0], "b"[0] }.
+static int string_initializer(Type *t, Token *p) {
+    if (t->kind != ARRAY || t->base->kind != INT || p->kind != STR)
+        return 0;
+    while (p->kind == STR)
+        p = p->next;
+    return !strcmp(p->s, ",") || !strcmp(p->s, "}") || !strcmp(p->s, ";");
+}
 // Brace elision applies inside an enclosing initializer list. Consume just
 // enough comma-separated expressions to fill this subobject. The next
 // designator or closing brace always belongs to the nearest explicit list.
 static Init *element(Init *tail, Type *t, int off, Node *pending) {
-    if (!pending && (is("{") || (t->kind == ARRAY && t->base->size == 1 && tok->kind == STR)))
+    if (!pending && (is("{") || string_initializer(t, tok)))
         return initializer(tail, t, off);
     if (t->kind == ARRAY || t->kind == RECORD) {
         if (t->kind == RECORD) {
@@ -1325,22 +1363,31 @@ static Init *designated(Init *tail, Type *t, int off) {
     return element(tail, t, off, NULL);
 }
 static Init *initializer(Init *tail, Type *t, int off) {
-    if (t->kind == ARRAY && t->base->size == 1 && is("{") && tok->next->kind == STR) {
+    if (is("{") && string_initializer(t, tok->next)) {
         need("{");
         tail = initializer(tail, t, off);
         take(",");
         need("}");
         return tail;
     }
-    if (t->kind == ARRAY && t->base->size == 1 && tok->kind == STR) {
+    if (string_initializer(t, tok)) {
+        Token *start = tok;
         Symbol *s = atom()->sym;
-        int len = s->type->len;
-        if (!t->len)
-            t->size = t->len = len;
+        int len = s->type->len, width = t->base->size;
+        if ((width != 1 || t->base->boolean || s->type->base->size != 1) &&
+            !compatible(t->base, s->type->base))
+            error(start, "wrong array type for string initializer");
+        if (!t->len) {
+            t->len = len;
+            t->size = width * len;
+        }
         if (len - 1 > t->len)
-            error(tok, "string too long");
-        for (int j = 0; j < len && j < t->len; j++)
-            tail = leaf(tail, t->base, off + j, num(s->bytes[j], t->base));
+            error(start, "string too long");
+        for (int j = 0; j < len && j < t->len; j++) {
+            long v = 0;
+            memcpy(&v, s->bytes + j * width, width);
+            tail = leaf(tail, t->base, off + j * width, num(normalize(t->base, v), t->base));
+        }
         return tail;
     }
     if (!take("{")) {
@@ -1657,9 +1704,16 @@ static void assertion(void) {
     need(",");
     if (tok->kind != STR)
         error(tok, "expected assertion message");
+    Token *message = tok;
+    while (tok->kind == STR) {
+        int n;
+        if (*tok->s != '"')
+            error(tok, "expected ordinary assertion message");
+        decode(tok, 1, &n);
+        tok = tok->next;
+    }
     if (!value)
-        error(tok, "static assertion failed: %s", tok->s);
-    tok = tok->next;
+        error(message, "static assertion failed: %s", message->s);
     need(")");
     need(";");
 }

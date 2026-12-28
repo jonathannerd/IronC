@@ -136,7 +136,7 @@ Type *ptr(Type *base);
 int align_up(int n, int a);
 int slot(Function *f, int size, int align);
 int label(void);
-char *decode(Token *t, int *len);
+char *decode(Token *t, int width, int *len);
 char *opname(int op);
 extern int darwin, verbose, void_return, long_double64;
 extern FILE *out;

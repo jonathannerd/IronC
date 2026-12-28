@@ -32,3 +32,4 @@ add_test(NAME literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}
 add_test(NAME elf_abi COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/elf_abi.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(elf_abi PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME dynamic_arrays COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dynamic.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME unicode_literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/unicode.py $<TARGET_FILE:ironc> ${REF})

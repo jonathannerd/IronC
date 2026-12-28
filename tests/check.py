@@ -412,4 +412,12 @@ with tempfile.TemporaryDirectory() as tmp:
     big=''.join(f"if(n=={i})x+={i}u;if(0)x++;\n" for i in range(560))
     check("unsigned f(unsigned n){unsigned x=0;"+big+
           "return x;} int main(void){return f(519)!=519||f(640)!=0;}")
+    check(pathlib.Path(__file__).with_name('characters.c').read_text())
+    for src in [r'int a[]=U"x";', 'char x[]=L"y";', 'int x=u8\'x\';',
+                r'char x[]="\u123";', r'char x[]="\ud800";', r'char x[]="\U00110000";',
+                r'char x[]="\x100";', r'char x[]="\400";', r'char x[]="\u0041";',
+                r'unsigned short a[]=u"\x10000";',r'unsigned int a[]=U"\x100000000";',
+                r'int x[]=L"x" u"y";',r'char y[]=u8"x" U"z";', "int x=u'🙂';",
+                'unsigned short u[1]=u"🙂";', '_Bool a[]="abc";']:
+        reject(src)
     print(f'{cases} independent checks passed')

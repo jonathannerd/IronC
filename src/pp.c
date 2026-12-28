@@ -283,7 +283,7 @@ static Token *process(Token *list, int depth);
 static Token *include_file(Token *at, Token *args, int depth) {
     Token *a = expand(args);
     char *name = NULL;
-    int quote = a && a->kind == STR;
+    int quote = a && a->kind == STR && a->s[0] == '"';
     if (quote && !a->next)
         name = slice(a->s + 1, strlen(a->s) - 2);
     else if (same(a, "<")) {
@@ -390,10 +390,10 @@ static Token *process(Token *list, int depth) {
                     error(at, "invalid line number");
                 delta = n - at->line - 1;
                 if (arg->next) {
-                    if (arg->next->kind != STR || arg->next->next)
+                    if (arg->next->kind != STR || arg->next->s[0] != '"' || arg->next->next)
                         error(at, "invalid #line filename");
                     int len;
-                    logical = decode(arg->next, &len);
+                    logical = decode(arg->next, 1, &len);
                 }
             } else if (same(key, "define"))
                 define(at, arg);

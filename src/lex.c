@@ -99,43 +99,117 @@ char *fmt(char *format, ...) {
 static char *ops[] = {"<<=", ">>=", "...", "++", "--", "->", "==", "!=", "<=", ">=", "&&", "||",
                       "+=",  "-=",  "*=",  "/=", "%=", "|=", "&=", "^=", "<<", ">>", "##", NULL};
 
-char *decode(Token *t, int *len) {
-    char *p = t->s + 1, *r = alloc(strlen(p) + 1);
+// A numeric escape denotes one code unit. A source character or universal
+// character name denotes a scalar that must be encoded in the final width.
+static unsigned hex_digit(int c) {
+    c = tolower((unsigned char)c);
+    return c >= 'a' ? c - 'a' + 10 : c - '0';
+}
+static unsigned scalar(Token *t, char **cursor) {
+    char *p = *cursor;
+    unsigned a = (unsigned char)*p++;
+    if (a < 128) {
+        *cursor = p;
+        return a;
+    }
+    if (a < 0xc2 || a > 0xf4)
+        error(t, "invalid UTF-8 leading byte");
+    int n = a < 0xe0 ? 1 : a < 0xf0 ? 2 : 3;
+    unsigned c = a & (63 >> n);
+    for (int j = 0; j < n; j++) {
+        unsigned b = (unsigned char)*p++;
+        if ((b & 0xc0) != 0x80)
+            error(t, "invalid UTF-8 continuation");
+        c = (c << 6) | (b & 63);
+    }
+    if ((n == 2 && c < 0x800) || (n == 3 && c < 0x10000))
+        error(t, "overlong UTF-8 sequence");
+    *cursor = p;
+    return c;
+}
+static int write_unit(char *r, int width, unsigned c) {
+    for (int j = 0; j < width; j++)
+        r[j] = c >> (8 * j);
+    return width;
+}
+static int encode_scalar(Token *t, char *r, int width, unsigned c) {
+    if (c > 0x10ffff || (c >= 0xd800 && c < 0xe000))
+        error(t, "invalid Unicode scalar");
+    if (width == 2 && c >= 0x10000) {
+        c -= 0x10000;
+        write_unit(r, 2, 0xd800 + (c >> 10));
+        write_unit(r + 2, 2, 0xdc00 + (c & 1023));
+        return 4;
+    }
+    if (width > 1 || c < 128)
+        return write_unit(r, width, c);
+    int n = c < 0x800 ? 2 : c < 0x10000 ? 3 : 4;
+    for (int j = n - 1; j > 0; j--) {
+        r[j] = 0x80 | (c & 63);
+        c >>= 6;
+    }
+    r[0] = (n == 2 ? 0xc0 : n == 3 ? 0xe0 : 0xf0) | c;
+    return n;
+}
+char *decode(Token *t, int width, int *len) {
+    char *p = t->s;
+    if (*p != '"' && *p != '\'')
+        p += p[1] == '8' ? 2 : 1;
+    p++;
+    char *r = alloc((strlen(p) + 1) * width);
     int n = 0;
     while (p[1]) {
-        int c = *p++;
-        if (c == '\\') {
-            c = *p++;
-            if (c == 'n')
-                c = '\n';
-            else if (c == 't')
-                c = '\t';
-            else if (c == 'r')
-                c = '\r';
-            else if (c == 'b')
-                c = '\b';
-            else if (c == 'a')
-                c = '\a';
-            else if (c == 'f')
-                c = '\f';
-            else if (c == 'v')
-                c = '\v';
-            else if (c >= '0' && c <= '7') {
-                c -= '0';
-                for (int i = 1; i < 3 && *p >= '0' && *p <= '7'; i++)
-                    c = c * 8 + *p++ - '0';
-            } else if (c == 'x') {
-                if (!isxdigit((unsigned char)*p))
-                    error(t, "missing hex digit");
-                c = 0;
-                while (isxdigit((unsigned char)*p)) {
-                    int d = tolower((unsigned char)*p++);
-                    c = (c * 16 + (d >= 'a' ? d - 'a' + 10 : d - '0')) & 255;
-                }
-            } else if (!strchr("\\\"'?", c))
-                error(t, "invalid escape");
+        if (*p != '\\') {
+            n += encode_scalar(t, r + n, width, scalar(t, &p));
+            continue;
         }
-        r[n++] = c;
+        p++;
+        unsigned c = (unsigned char)*p++;
+        if (c == 'u' || c == 'U') {
+            int digits = c == 'u' ? 4 : 8;
+            c = 0;
+            for (int j = 0; j < digits; j++) {
+                if (!isxdigit((unsigned char)*p))
+                    error(t, "incomplete universal character name");
+                c = c * 16 + hex_digit(*p++);
+            }
+            if (c < 0xa0 && c != 0x24 && c != 0x40 && c != 0x60)
+                error(t, "invalid universal character name");
+            n += encode_scalar(t, r + n, width, c);
+            continue;
+        }
+        if (c == 'n')
+            c = '\n';
+        else if (c == 't')
+            c = '\t';
+        else if (c == 'r')
+            c = '\r';
+        else if (c == 'b')
+            c = '\b';
+        else if (c == 'a')
+            c = '\a';
+        else if (c == 'f')
+            c = '\f';
+        else if (c == 'v')
+            c = '\v';
+        else if (c >= '0' && c <= '7') {
+            c -= '0';
+            for (int i = 1; i < 3 && *p >= '0' && *p <= '7'; i++)
+                c = c * 8 + *p++ - '0';
+        } else if (c == 'x') {
+            if (!isxdigit((unsigned char)*p))
+                error(t, "missing hex digit");
+            c = 0;
+            while (isxdigit((unsigned char)*p)) {
+                if (c > 0xfffffff)
+                    error(t, "hex escape out of range");
+                c = c * 16 + hex_digit(*p++);
+            }
+        } else if (!strchr("\\\"'?", c))
+            error(t, "invalid escape");
+        if ((width == 1 && c > 255) || (width == 2 && c > 65535))
+            error(t, "escape out of range");
+        n += write_unit(r + n, width, c);
     }
     *len = n;
     return r;
@@ -227,6 +301,10 @@ Token *tokenize(char *name, char *raw) {
             t->s = "";
             return head.next;
         }
+        if ((*p == 'L' || *p == 'u' || *p == 'U') && (p[1] == '"' || p[1] == '\''))
+            p++;
+        else if (p[0] == 'u' && p[1] == '8' && p[2] == '"')
+            p += 2;
         if (isalpha((unsigned char)*p) || *p == '_') {
             t->kind = IDENT;
             while (isalnum((unsigned char)*p) || *p == '_')

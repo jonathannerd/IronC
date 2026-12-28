@@ -47,7 +47,7 @@ def verify(stage):
     cases=[('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
            ('acceptance/05_language/varargs.c',36,b''),('examples/queens.c',0,b'1 0 0 2 10 4 40 92\n'),
            ('tests/runtime.c',0,b'hello\n'),('tests/format.c',0,b'4294967295 00AB test -19\n'),
-           ('tests/heap.c',0,b'heap ok\n'),('tests/vla.c',0,b'')]
+           ('tests/heap.c',0,b'heap ok\n'),('tests/vla.c',0,b''), ('tests/characters.c',0,b'')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()

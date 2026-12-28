@@ -1,4 +1,5 @@
 #include <string.h>
+#include <wchar.h>
 #include <stdint.h>
 
 size_t strlen(const char *s) {
@@ -113,4 +114,18 @@ char *strncpy(char *dst, const char *src, size_t n) {
 char *strcat(char *dst, const char *src) {
     strcpy(dst + strlen(dst), src);
     return dst;
+}
+
+size_t wcslen(const wchar_t *s) {
+    const wchar_t *p = s;
+    while (*p)
+        p++;
+    return p - s;
+}
+int wcscmp(const wchar_t *a, const wchar_t *b) {
+    while (*a && *a == *b) {
+        a++;
+        b++;
+    }
+    return (*a > *b) - (*a < *b);
 }

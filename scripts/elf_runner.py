@@ -10,7 +10,7 @@ import sys
 
 root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'build/emulator'))
-from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_INSN
+from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_INSN, UC_QUERY_TIMEOUT
 from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RDI,
                               UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP, UC_X86_REG_R8,
                               UC_X86_REG_R9, UC_X86_REG_R10)
@@ -90,9 +90,14 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
         else:
             raise RuntimeError(f'unsupported syscall {number}')
     cpu.hook_add(UC_HOOK_INSN,syscall,None,1,0,UC_X86_INS_SYSCALL)
-    cpu.emu_start(entry,0,timeout=90_000_000 if fs is not None else 12_000_000,count=budget)
+    # The large SQLite workload retains its instruction cap and gets a
+    # separate wall-clock allowance for heavily loaded emulation hosts.
+    seconds = 90 if fs is not None else 60 if budget > 100_000_000 else 12
+    cpu.emu_start(entry,0,timeout=seconds*1_000_000,count=budget)
     if status is None:
-        raise RuntimeError('program did not exit before execution limit')
+        if cpu.query(UC_QUERY_TIMEOUT):
+            raise RuntimeError(f'{file.name} timed out after {seconds} seconds')
+        raise RuntimeError(f'{file.name} stopped without exit (instruction cap {budget})')
     return status
 
 if __name__=='__main__':

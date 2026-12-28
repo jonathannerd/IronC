@@ -34,11 +34,11 @@ struct Type {
     Field *fields;
 };
 enum { NUM=256, RET, VAR, DEREF, ADDR, CAST, CALL, COND, BLOCK, IF, LOOP, JUMP, LABEL,
-    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG };
+    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG, PHI };
 struct Symbol {
     char *name;
     Type *type;
-    int offset, local, defined, internal;
+    int offset, local, defined, internal, escapes;
     char *bytes;
     Reloc *relocs;
     Symbol *next, *param;
@@ -66,7 +66,7 @@ struct Inst {
     long val;
     Inst *next;
     Symbol *sym;
-    int result, *args, argc, yes, no;
+    int result, *args, *incoming, argc, yes, no;
     Type **types;
 };
 extern Symbol *globals;
@@ -95,11 +95,12 @@ int evaluate(int op,Type *from,long a,long b,long *result);
 long constant_expr(Node *x);
 int pp_eval(Token *tokens);
 typedef struct Block Block;
-struct Block { Inst *start,*end; int succ[2],count,*pred,npred,live; };
+struct Block { Inst *start,*end; int rank,idom; char *front; int succ[2],count,*pred,npred,live; };
 typedef struct Graph Graph;
 struct Graph { Function *fn; Block *blocks; int n; };
 Graph *graph(Function *f);
-extern int opt,verify_each,report;
+extern int opt,verify_each,report,emit_ssa,phi_count,promoted;
+void ssa(Function *f);
 void dump_cfg(Function *f);
 void optimize(Function *f);
 void lower(Function *fn);

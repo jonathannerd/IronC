@@ -158,7 +158,7 @@ void lower(Function *f) {
 char *opname(int op) {
     if(op<256) return fmt("%c",op);
     static char *names[]={"const","ret","var","deref","addr","cast","call","cond","block",
-        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg"};
+        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi"};
     return names[op-NUM];
 }
 void dump(Function *f) {
@@ -173,7 +173,10 @@ void dump(Function *f) {
             if(i->sym) fprintf(out," %s",i->sym->name);
             if(i->x) fprintf(out," v%d",i->x);
             if(i->y) fprintf(out," v%d",i->y);
-            for(int j=0;j<i->argc;j++) fprintf(out," v%d",i->args[j]);
+            for(int j=0;j<i->argc;j++) {
+                if(i->op==PHI) fprintf(out," [B%d: v%d]",i->incoming[j],i->args[j]);
+                else fprintf(out," v%d",i->args[j]);
+            }
             if(i->yes) fprintf(out," B%d",i->yes);
             if(i->no) fprintf(out," B%d",i->no);
             fprintf(out,"\n");

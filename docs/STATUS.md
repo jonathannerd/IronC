@@ -19,3 +19,5 @@ Self-build checkpoint on x86-64 Darwin. Mixed builds with 1/7 and 5/7 IronC obje
 Level 5 checkpoint passed 24/24 supplied plus 19 independent checks. Clang in both directions covers integer and SSE exhaustion, mixed record, two SSE chunks, two integer chunks, hidden-result returns and mixed variadic lists. Self-build still reaches Stage 3. Next, verified IR optimization.
 
 First optimizer checkpoint passed all 28 supplied plus the 24 cases through Level 5 under -O1 and 25 independent checks per mode. The same suites passed with the host compiler instrumented by ASan/UBSan. Stage 3 rebuilt all 8 units with -O1 --verify-each. Next, SSA promotion and C17 statement gaps.
+
+SSA checkpoint rebuilt 9/9 units through Stage 3 under -O1 --verify-each. CTest passes all four suites. Use build/ironc --emit-ssa acceptance/02_control/loops.c for phi operands and predecessor labels. The pre-SSA optimized compiler matched 100 programs starting at seed 3000.

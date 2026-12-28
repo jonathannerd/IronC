@@ -69,6 +69,7 @@ int main(int argc, char **argv) {
             if(!a[2] && i+1==argc) fail("missing option argument");
             option(a,a[2]?a+2:argv[++i]);
         }
+        else if (!strcmp(a,"--emit-ssa")) { emit_ssa=1; mode=2; }
         else if (!strcmp(a,"--emit-cfg")) mode=5;
         else if (!strcmp(a,"-O0")) opt=0;
         else if (!strcmp(a,"-O1")) opt=1;
@@ -84,6 +85,8 @@ int main(int argc, char **argv) {
         else fail("too many inputs");
     }
     if (!count || (mode && count!=1)) fail("expected input .c files (one for compile-only modes)");
+    if(emit_ssa && mode!=2) fail("incompatible output modes");
+    if(emit_ssa) opt=1;
     char *link[520];
     int n=prefix(link);
     if (!dest && (!mode || mode==3 || mode==1)) {

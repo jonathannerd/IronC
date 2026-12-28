@@ -13,6 +13,10 @@ cc=build/'ironc'
 assembler=build/'iron-as'
 ld=build/'iron-ld'
 runner=shutil.which('qemu-x86_64')
+prefix=[runner] if runner else []
+if not runner and (root/'build/emulator/unicorn').is_dir():
+    runner='Unicorn CPU emulation with write/exit hooks'
+    prefix=[sys.executable,root/'scripts/elf_runner.py']
 linux=platform.system()=='Linux' and platform.machine()=='x86_64'
 def run(*cmd,output=b''):
     r=subprocess.run(cmd,cwd=work,capture_output=True,timeout=30)
@@ -37,7 +41,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
         run(cc,*flags,'--linux-static',f'--ld={ld}',path,lib,'-o',elf)
         assert elf.read_bytes()[:7]==b'\x7fELF\2\1\1'
         if linux or runner:
-            run(*([] if linux else [runner]),elf,output=expected)
+            run(*([] if linux else prefix),elf,output=expected)
         if path.stem=='queens':
             os.replace(demo,build/'queens-demo')
             os.replace(elf,build/'queens-demo-linux')
@@ -45,3 +49,6 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
 print('Three host runs and three standalone Linux links passed')
 if not linux and not runner:
     print('Linux runtime execution blocked')
+
+else:
+    print('Executed 3 runtime ELF programs via','native Linux' if linux else runner)

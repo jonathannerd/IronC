@@ -6,6 +6,7 @@ import platform
 import shlex
 import shutil
 import struct
+import sys
 import subprocess
 import tempfile
 
@@ -74,6 +75,10 @@ cases=[(1,'answer',42),(1,'another',117),(2,'arithmetic',0),(2,'calls',144),(2,'
        (4,'board main',0),(4,'macros',42),(5,'dispatch',42),(5,'conversions',0),(5,'varargs',36),
        (5,'mixed',0),(6,'effects',0),(6,'fold',217)]
 runner=shutil.which('qemu-x86_64')
+prefix=[runner] if runner else []
+if not runner and (root/'build/emulator/unicorn').is_dir():
+    runner='Unicorn CPU emulation with write/exit hooks'
+    prefix=[sys.executable,root/'scripts/elf_runner.py']
 if args.native_link:
     native_ld=build/'iron-ld'
     if args.integrated:
@@ -107,7 +112,7 @@ for mode in ('-O0','-O1'):
                     raise RuntimeError(f'{path}: first difference at {j:#x}, expected {a:#x} observed {b:#x}')
             assert image[4096:4096+len(data)]==data
         if native or runner:
-            r=subprocess.run([path] if native else [runner,path],timeout=15,capture_output=True)
+            r=subprocess.run([path] if native else [*prefix,path],timeout=15,capture_output=True)
             assert (r.returncode,r.stdout,r.stderr)==(status,b'',b''),r
     print(mode,len(cases),'linked executable inspections passed')
 if args.native_link:
@@ -115,5 +120,5 @@ if args.native_link:
 if not native and not runner:
     print('BLOCKED Linux execution: no native runner or qemu-x86_64')
 else:
-    print('Executed',2*len(cases),'Linux programs')
+    print('Executed',2*len(cases),'ELF programs via','native Linux' if native else runner)
 print(folder)

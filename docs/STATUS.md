@@ -35,3 +35,5 @@ The same encoder now writes Darwin x86-64 Mach-O too. The first integrated build
 iron-ld now writes static Linux x86-64 ET_EXEC images. Both clang-assembled and integrated objects (18 programs × 2 modes × 2 assemblers) matched LLD-linked memory payloads using tests/layout.ld. The standalone tools also rebuilt with IronC and matched host-built output. tests/tools.py verified 12 clean rejections. Linux runtime still unverified.
 
 GNU indexed archive creation and lazy static linking pass with LLVM-produced archives and external LLD. Added bit-fields, alignments, generic selection, more pointer diagnostics and sequentially consistent integer atomics. Four Clang-created threads performed 24,000 updates on each of two IronC atomic objects. All eight CTest groups passed.
+
+Optional Unicorn 2.1.4 installed only under build/emulator. 144 ELF runs passed (18 sources or source groups × 2 optimization modes × 4 assembler/linker combinations). Three runtime programs also ran as ELF, including build/queens-demo-linux. This is CPU emulation with write/exit hooks. There was no Linux kernel or target libc involved.

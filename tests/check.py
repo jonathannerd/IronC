@@ -305,4 +305,24 @@ with tempfile.TemporaryDirectory() as tmp:
                    'struct T {int k; union {long v; int k;};};',
                    'struct T; union T { double f; };']:
         reject(source)
+    # Before the LP64 rank fix this returned 1, Clang x86-64 returned 4.
+    check('''#define type(x) _Generic((x),long long:1,unsigned long long:2,default:0)
+    int main(void){return type(5000000000LL)+type(1L+2LL)+type(0xffffffffffffffffULL);}''',4)
+    check('''#include <stddef.h>
+    #if 0xffffffff < -1
+    #error preprocessor integers have intmax_t rank
+    #endif
+    int main(void){int x=42;int *p=0;return *(p?NULL:&x);}''',42)
+    check('''int main(void){int x=7;const int y=42;
+        return _Generic(x?&x:&y, const int *:42,default:0);}''',42)
+    for src in ['int main(void){int x=0;const int y=2;*(x?&x:&y)=3;return x;}',
+                'struct T{ const int x; };void f(struct T a,struct T b){a=b;}',
+                'struct T{int n;};void f(struct T a){if(a)return;}',
+                'int f(int *p,long *q){return p-q;}',
+                'int f(int *p){return p==42;}',
+                'int f(int *p){return *(p?p:1);}',
+                'int a[0.0];', 'int x=42lL;', 'int x=1luL;',
+                'unsigned long x=18446744073709551616UL;','long x=9223372036854775808;',
+                'float x=0x1.8;', 'float x=1.0e+;', 'double x=1.0e999;']:
+        reject(src)
     print(f'{cases} independent checks passed')

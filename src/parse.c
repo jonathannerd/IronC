@@ -1,4 +1,5 @@
 #include "iron.h"
+#include <errno.h>
 Type *tint, *tlong, *tuint, *tulong, *tchar, *tvoid;
 static Type *tdouble, *tfloat, *tbool, *tschar, *tll, *tull;
 static Type *tshort, *tuchar, *tushort;
@@ -237,6 +238,8 @@ static Type *suffix(Type *base) {
         int n = 0;
         if (!take("]")) {
             Node *length = expr(2);
+            if (length->type->kind != INT)
+                error(tok, "expected integer array bound");
             long size = constant_expr(length);
             if (size <= 0 || size > 100000000)
                 error(tok, "expected constant array bound");
@@ -349,6 +352,9 @@ static Type *common(Type *a, Type *b) {
         return b;
     if (a->size != b->size)
         return a->size > b->size ? a : b;
+    // LP64 gives long and long long equal width but distinct ranks.
+    if (a->size == 8 && (a->flavor == 2 || b->flavor == 2))
+        return a->uns || b->uns ? tull : tll;
     return a->uns ? a : b;
 }
 static Node *deref(Node *x) {
@@ -360,8 +366,19 @@ static Node *deref(Node *x) {
 static int lvalue(Node *x) {
     return x->op == VAR || x->op == DEREF || x->op == LITERAL;
 }
+static int has_const(Type *t) {
+    if (t->ro)
+        return 1;
+    if (t->kind == ARRAY)
+        return has_const(t->base);
+    if (t->kind == RECORD)
+        for (Field *f = t->fields; f; f = f->next)
+            if (has_const(f->type))
+                return 1;
+    return 0;
+}
 static void writable(Node *x) {
-    if (!lvalue(x) || x->type->ro || x->type->kind == ARRAY || x->type->kind == FUNC)
+    if (!lvalue(x) || has_const(x->type) || x->type->kind == ARRAY || x->type->kind == FUNC)
         error(tok, "expected modifiable lvalue");
 }
 static Node *scale(Node *x, Type *p) {
@@ -369,6 +386,7 @@ static Node *scale(Node *x, Type *p) {
         error(tok, "invalid pointer arithmetic");
     return node('*', tlong, cast(x, tlong), num(p->base->size, tlong));
 }
+static int compatible(Type *a, Type *b);
 static Node *binary(int op, Node *a, Node *b) {
     a = decay(a);
     b = decay(b);
@@ -385,13 +403,27 @@ static Node *binary(int op, Node *a, Node *b) {
         return binary(op, b, a);
     if ((op == '+' || op == '-') && u->kind == PTR) {
         if (op == '-' && v->kind == PTR) {
-            if (!u->base->size)
-                error(tok, "incomplete type");
+            if (!u->base->size || !compatible(u->base, v->base))
+                error(tok, "pointer subtraction requires compatible complete types");
             return node('/', tlong, node('-', tlong, a, b), num(u->base->size, tlong));
         }
         return node(op, u, a, scale(b, u));
     }
     int cmp = op == EQ || op == NE || op == '<' || op == '>' || op == LE || op == GE;
+    if (cmp && (u->kind == PTR || v->kind == PTR)) {
+        int equality = op == EQ || op == NE;
+        if (u->kind == PTR && v->kind == PTR) {
+            if (!compatible(u->base, v->base) &&
+                !(equality && (u->base->kind == VOID || v->base->kind == VOID)))
+                error(tok, "incompatible pointers in comparison");
+            if (!equality && u->base->kind == FUNC)
+                error(tok, "ordered function pointer comparison");
+        } else {
+            Node *other = u->kind == PTR ? b : a;
+            if (!equality || other->type->kind != INT || constant_expr(other) != 0)
+                error(tok, "expected pointer or null pointer constant");
+        }
+    }
     if (!cmp && (u->kind == REAL || v->kind == REAL) && (op >= 256 || !strchr("+-*/", op)))
         error(tok, "invalid floating point operator");
     if (!cmp && (u->kind == PTR || v->kind == PTR))
@@ -545,8 +577,12 @@ static Node *atom(void) {
             tok = t->next;
             return num(bits, single ? tfloat : tdouble);
         }
+        errno = 0;
         unsigned long v = strtoul(t->s, &end, 0);
+        if (errno == ERANGE || end == t->s)
+            error(t, "integer literal out of range");
         int u = 0, l = 0;
+        char *suffix = end;
         while (*end) {
             if (*end == 'u' || *end == 'U')
                 u++;
@@ -556,12 +592,15 @@ static Node *atom(void) {
                 error(t, "invalid number");
             end++;
         }
-        if (u > 1 || l > 2)
+        if (u > 1 || l > 2 || (l == 2 && !strstr(suffix, "LL") && !strstr(suffix, "ll")))
             error(t, "invalid suffix");
         tok = t->next;
-        if (v > 4294967295UL || (v > 2147483647 && !u && t->s[0] != '0'))
+        int decimal = t->s[0] != '0';
+        if (decimal && !u && v > 9223372036854775807UL)
+            error(t, "decimal integer literal out of range");
+        if (!l && tint != tlong && (v > 4294967295UL || (v > 2147483647 && !u && decimal)))
             l = 1;
-        if (v > 9223372036854775807UL || (!l && v > 2147483647))
+        if (v > 9223372036854775807UL || (!l && tint != tlong && v > 2147483647))
             u = 1;
         return num(v, l == 2 ? (u ? tull : tll) : l ? (u ? tulong : tlong) : (u ? tuint : tint));
     }
@@ -989,6 +1028,41 @@ static struct Operator ops[] = {{",", ',', 1},   {"=", '=', 2},   {"+=", '+', 2}
                                 {"<", '<', 10},  {">", '>', 10},  {"<=", LE, 10},  {">=", GE, 10},
                                 {"<<", SHL, 11}, {">>", SHR, 11}, {"+", '+', 12},  {"-", '-', 12},
                                 {"*", '*', 13},  {"/", '/', 13},  {"%", '%', 13},  {NULL, 0, 0}};
+static Node *scalar_condition(Node *x) {
+    x = decay(x);
+    if (x->type->kind == VOID || x->type->kind == RECORD)
+        error(x->at, "expected scalar condition");
+    return x;
+}
+static int void_null(Node *x) {
+    return x->op == CAST && x->type->kind == PTR && x->type->base->kind == VOID &&
+           x->a->op == NUM && !x->a->val;
+}
+static Type *conditional_type(Node *a, Node *b) {
+    Type *u = a->type, *v = b->type;
+    if (u->kind == VOID || v->kind == VOID) {
+        if (u->kind != v->kind)
+            error(tok, "both conditional operands must be void");
+        return tvoid;
+    }
+    if (u->kind == PTR && v->kind == PTR) {
+        if (void_null(a))
+            return v;
+        if (void_null(b))
+            return u;
+        Type *p = u->base, *q = v->base;
+        if (!compatible(p, q) && p->kind != VOID && q->kind != VOID)
+            error(tok, "incompatible conditional pointers");
+        return ptr(qualify(q->kind == VOID ? q : p, p->ro || q->ro, p->vol || q->vol));
+    }
+    if (u->kind == PTR || v->kind == PTR) {
+        Node *other = u->kind == PTR ? b : a;
+        if (other->type->kind != INT || constant_expr(other) != 0)
+            error(tok, "expected null pointer constant");
+        return u->kind == PTR ? u : v;
+    }
+    return common(u, v);
+}
 static Node *expr(int min) {
     Node *x = unary();
     for (;;) {
@@ -1003,8 +1077,8 @@ static Node *expr(int min) {
             Node *a = decay(expr(1));
             need(":");
             Node *b = decay(expr(3));
-            Type *t = common(a->type, b->type);
-            x = node(COND, t, decay(x), cast(a, t));
+            Type *t = conditional_type(a, b);
+            x = node(COND, t, scalar_condition(x), cast(a, t));
             x->c = cast(b, t);
         } else if (p == 2) {
             writable(x);
@@ -1031,7 +1105,7 @@ static Node *block(void) {
 }
 static Node *test(void) {
     need("(");
-    Node *x = decay(expr(1));
+    Node *x = scalar_condition(expr(1));
     need(")");
     return x;
 }
@@ -1427,7 +1501,7 @@ static Node *statement(void) {
                 need(";");
             }
             if (!take(";")) {
-                x->b = decay(expr(1));
+                x->b = scalar_condition(expr(1));
                 need(";");
             }
             if (!take(")")) {

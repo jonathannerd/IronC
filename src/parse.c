@@ -8,10 +8,6 @@ static Symbol *func_name;
 Symbol *globals;
 static int brk,cont,serial;
 int label(void) { return ++serial; }
-int align_up(int n,int a) {
-    if(n<0 || n>1000000000 || a<=0) fail("object too large or incomplete");
-    return (n+a-1)/a*a;
-}
 int slot(Function *f,int size,int align) {
     if(size<=0 || size>100000000 || f->slots>100000000) fail("invalid frame size");
     f->slots=align_up(f->slots+size,align);

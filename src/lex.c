@@ -166,3 +166,8 @@ Token *tokenize(char *name,char *raw) {
         lastline=line; end=p;
     }
 }
+
+int align_up(int n,int a) {
+    if(n<0 || n>1000000000 || a<=0) fail("object too large or incomplete");
+    return (n+a-1)/a*a;
+}

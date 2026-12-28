@@ -112,6 +112,6 @@ void optimize(Function *f);
 void lower(Function *fn);
 void dump_ast(Function *f);
 void dump(Function *fn);
-void assemble_elf(char *input,char *output);
+void assemble_object(char *input,char *output,int mac);
 void assembly(Function *fn);
 #endif

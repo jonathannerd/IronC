@@ -29,3 +29,5 @@ Full bootstrap checks are now one command with scripts/verify-bootstrap.sh. Firs
 Optimizer now includes executable-edge propagation, local expression numbering, natural-loop hoisting and local linear scan. The pressure regression triggers four spills. All 11 compiler units reached Stage 3 and both Gumbo builds still matched Clang.
 
 A standalone iron-as and the -fintegrated-as path now encode the emitted x86-64 subset and write ELF64 relocatable objects independently. The first encoding comparison matched 115,189 decoded instructions across 61 objects, including branch target checks. scripts/linux.py --integrated also passed all link inspections. Linux execution still pending.
+
+The same encoder now writes Darwin x86-64 Mach-O too. The first integrated build compiled all 14 compiler units through Stage 3 without a system assembler. All three executables identical and queens passed. The host linker and libc remain external.

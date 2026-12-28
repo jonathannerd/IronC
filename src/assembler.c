@@ -278,7 +278,7 @@ static void parse_line(void) {
     spaces();
     if(*cursor && *cursor!='#') bad("trailing input");
 }
-void assemble_elf(char *input,char *output) {
+void assemble_object(char *input,char *output,int mac) {
     filename=input; lineno=0;
     FILE *f=fopen(input,"r");
     if(!f) fail("cannot read assembly %s",input);
@@ -294,5 +294,6 @@ void assemble_elf(char *input,char *output) {
         parse_line();
     }
     if(ferror(f) || fclose(f)) fail("cannot read assembly");
-    write_object(obj,output);
+    if(mac) write_macho(obj,output);
+    else write_object(obj,output);
 }

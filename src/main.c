@@ -58,7 +58,7 @@ static int prefix(char **av) {
 static void assemble(char *path,char *obj) {
     if(integrated) {
         if(verbose) fprintf(stderr," iron-as %s -o %s\n",path,obj);
-        assemble_elf(path,obj);
+        assemble_object(path,obj,darwin);
         return;
     }
     char *av[16];
@@ -125,7 +125,7 @@ int main(int argc, char **argv) {
     if(emit_ssa) opt=1;
     char *link[520];
     if((standalone && mode) || (ld && !standalone)) fail("--ld requires --linux-static linking");
-    if(integrated && (darwin || (mode && mode!=3))) fail("-fintegrated-as requires Linux object or executable output");
+    if(integrated && mode && mode!=3 && verbose) fprintf(stderr,"stopping before integrated assembly\n");
     int n=0;
     if(standalone) {
         link[n++]=ld?ld:"ld.lld";

@@ -28,5 +28,6 @@ enum { TEXT=1, DATA=2, ABS64=1, PC32=2, PLT32=4, GOTPCREL=9 };
 void write_le(Buffer *b,unsigned long val,int width);
 void pad(Buffer *b,int alignment);
 void append_data(Buffer *b,void *data,int n);
+void write_macho(Object *o,char *dest);
 void write_object(Object *o,char *dest);
 #endif

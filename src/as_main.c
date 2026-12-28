@@ -6,9 +6,11 @@ static void cleanup(void) {
     if(pending) unlink(pending);
 }
 int main(int argc,char **argv) {
+    int mac=0;
     char *input=NULL,*output="a.o";
     for(int i=1;i<argc;i++) {
-        if(!strcmp(argv[i],"-o") && i+1<argc) output=argv[++i];
+        if(!strcmp(argv[i],"--macho")) mac=1;
+        else if(!strcmp(argv[i],"-o") && i+1<argc) output=argv[++i];
         else if(!input && argv[i][0]!='-') input=argv[i];
         else fail("usage: iron-as input.s [-o output.o]");
     }
@@ -19,7 +21,7 @@ int main(int argc,char **argv) {
     pending=tmp;
     atexit(cleanup);
     close(fd);
-    assemble_elf(input,tmp);
+    assemble_object(input,tmp,mac);
     if(rename(tmp,output)) { unlink(tmp); fail("cannot install %s",output); }
     pending=NULL;
     return 0;

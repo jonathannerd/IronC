@@ -7,16 +7,21 @@ static int folded, simplified, reduced, branches, unreachable, dead;
 static int terminal(int op) {
     return op == JUMP || op == BR || op == RET;
 }
-static int index_of(Graph *g, int label) {
-    for (int k = 0; k < g->n; k++)
-        if (g->blocks[k].start->yes == label)
-            return k;
-    fail("IR: invalid target B%d in %s", label, g->fn->name);
-    return -1;
+// Dense block indices are local to one function, while label numbers
+// span the whole file. Use a half-full table to avoid scanning all blocks
+// for every edge, including on graphs larger than the SSA limit.
+static int *lookup(Graph *g, int label) {
+    int cap = 2 * g->n + 1;
+    int k = (unsigned)label % cap;
+    while (g->labels[k] && g->blocks[g->labels[k] - 1].start->yes != label)
+        k = (k + 1) % cap;
+    return &g->labels[k];
 }
 static void edge(Graph *g, int src, int label) {
     Block *b = &g->blocks[src];
-    int k = index_of(g, label);
+    int k = *lookup(g, label) - 1;
+    if (k < 0)
+        fail("IR: invalid target B%d in %s", label, g->fn->name);
     b->succ[b->count++] = k;
     g->blocks[k].npred++;
 }
@@ -27,14 +32,17 @@ Graph *graph(Function *f) {
         if (i->op == LABEL)
             g->n++;
     g->blocks = alloc(sizeof(Block) * g->n);
+    g->labels = alloc(sizeof(int) * (2 * g->n + 1));
     int k = -1;
     for (Inst *i = f->first; i; i = i->next) {
         if (i->op == LABEL) {
             if (k >= 0 && !g->blocks[k].end)
                 fail("IR: missing terminator");
             g->blocks[++k].start = i;
-            if (index_of(g, i->yes) != k)
-                fail("IR: duplicate block");
+            int *entry = lookup(g, i->yes);
+            if (*entry || i->yes <= 0)
+                fail("IR: invalid or duplicate block");
+            *entry = k + 1;
         } else if (k < 0 || g->blocks[k].end)
             fail("IR: instruction outside block");
         if (terminal(i->op))

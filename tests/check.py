@@ -408,4 +408,8 @@ with tempfile.TemporaryDirectory() as tmp:
     assert main.count(b'call.')==3 and main.count(b'load.i32')>=3
     assert b'*.i32' not in main and b'%.i32' not in main
     cases+=1
+    # Larger than the SSA limit, with noncontiguous label numbers after pruning.
+    big=''.join(f"if(n=={i})x+={i}u;if(0)x++;\n" for i in range(560))
+    check("unsigned f(unsigned n){unsigned x=0;"+big+
+          "return x;} int main(void){return f(519)!=519||f(640)!=0;}")
     print(f'{cases} independent checks passed')

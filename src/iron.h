@@ -177,7 +177,7 @@ typedef struct Graph Graph;
 struct Graph {
     Function *fn;
     Block *blocks;
-    int n;
+    int *labels, n;
 };
 Graph *graph(Function *f);
 extern int opt, verify_each, report, emit_ssa, phi_count, promoted;

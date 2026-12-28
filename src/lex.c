@@ -30,15 +30,32 @@ struct Chunk {
     char *data;
 };
 static Chunk *chunks;
-void release_arena(void) {
-    while (chunks) {
+void mark_arena(ArenaMark *mark) {
+    mark->chunk = chunks;
+    mark->pool = pool;
+    mark->left = left;
+}
+void rewind_arena(ArenaMark *mark) {
+    while (chunks != mark->chunk) {
         Chunk *chunk = chunks;
         chunks = chunk->prev;
         free(chunk->data);
         free(chunk);
     }
-    pool = NULL;
-    left = 0;
+    pool = mark->pool;
+    left = mark->left;
+    if (left)
+        memset(pool, 0, left);
+}
+void release_arena(void) {
+    ArenaMark start = {0};
+    rewind_arena(&start);
+}
+unsigned name_bucket(char *s) {
+    unsigned h = 0;
+    while (*s)
+        h = h * 31 + (unsigned char)*s++;
+    return h % NAME_BUCKETS;
 }
 void *alloc(int n) {
     if (n < 0 || n > 268435456)
@@ -145,24 +162,25 @@ Token *lex(char *name) {
 Token *tokenize(char *name, char *raw) {
     int n = strlen(raw);
     char *p = alloc(n + 4), *start = p;
-    int *lines = alloc((n + 1) * sizeof(int)), *cols = alloc((n + 1) * sizeof(int));
-    int l = 1, c = 1, k = 0;
+    // Record physical line starts in the spliced buffer. Empty spliced
+    // lines share one offset. Advancing through all of them preserves columns.
+    int count = 1;
+    for (int j = 0; j < n; j++)
+        if (raw[j] == '\n')
+            count++;
+    int *begins = alloc(count * sizeof(int));
+    int l = 0, k = 0;
     for (int j = 0; j <= n; j++) {
         if (raw[j] == '\\' && (raw[j + 1] == '\n' || (raw[j + 1] == '\r' && raw[j + 2] == '\n'))) {
             j += raw[j + 1] == '\n' ? 1 : 2;
-            l++;
-            c = 1;
+            begins[++l] = k;
             continue;
         }
-        lines[k] = l;
-        cols[k] = c;
         p[k++] = raw[j];
-        if (raw[j] == '\n') {
-            l++;
-            c = 1;
-        } else
-            c++;
+        if (raw[j] == '\n')
+            begins[++l] = k;
     }
+    l = 0;
     Token head = {0};
     Token *last = &head;
     int line = 1, lastline = 0;
@@ -185,8 +203,10 @@ Token *tokenize(char *name, char *raw) {
         }
         Token *t = alloc(sizeof(Token));
         t->file = name;
-        t->line = lines[p - start];
-        t->col = cols[p - start];
+        while (l + 1 < count && begins[l + 1] <= p - start)
+            l++;
+        t->line = l + 1;
+        t->col = (int)(p - start) - begins[l] + 1;
         t->space = p != end;
         t->bol = lastline != line;
         if (!strncmp(p, "/*", 2)) {

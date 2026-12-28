@@ -12,7 +12,7 @@ struct Macro {
     int function, variadic, count;
     Macro *next;
 };
-static Macro *macros;
+static Macro *macros[NAME_BUCKETS];
 static char *dirs[128], *defs[128];
 static int ndirs, ndefs;
 static Token *expand(Token *list);
@@ -39,13 +39,13 @@ static Token *append(Token *tail, Token *list) {
     return tail;
 }
 static Macro *find(char *s) {
-    for (Macro *m = macros; m; m = m->next)
+    for (Macro *m = macros[name_bucket(s)]; m; m = m->next)
         if (!strcmp(m->name, s))
             return m;
     return NULL;
 }
 static void undefine(char *s) {
-    Macro **p = &macros;
+    Macro **p = &macros[name_bucket(s)];
     while (*p && strcmp((*p)->name, s))
         p = &(*p)->next;
     if (*p)
@@ -57,8 +57,9 @@ static void define(Token *at, Token *t) {
     Macro *m = alloc(sizeof(Macro));
     m->name = t->s;
     undefine(t->s);
-    m->next = macros;
-    macros = m;
+    unsigned index = name_bucket(t->s);
+    m->next = macros[index];
+    macros[index] = m;
     t = t->next;
     if (same(t, "(") && !t->space) {
         m->function = 1;
@@ -329,14 +330,20 @@ static Token *process(Token *list, int depth) {
     while (t->kind) {
         Token *at = t;
         if (!(t->bol && same(t, "#"))) {
+            Token *last = at;
             while (t->kind && !(t->bol && same(t, "#"))) {
+                last = t;
                 t->line += delta;
                 if (logical)
                     t->file = logical;
                 t = t->next;
             }
-            if (active)
-                tail = append(tail, expand(range(at, t)));
+            if (active) {
+                // Ordinary text is consumed exactly once. Macro definitions
+                // retain separate copies so they may be used repeatedly.
+                last->next = NULL;
+                tail = append(tail, expand(at));
+            }
             continue;
         }
         t = t->next;
@@ -422,7 +429,7 @@ static void builtin(char *s) {
     define(t, range(t, end));
 }
 Token *preprocess(char *file) {
-    macros = NULL;
+    memset(macros, 0, sizeof macros);
     builtin("__IRONC__ 1");
     builtin("__x86_64__ 1");
     builtin("__STDC__ 1");

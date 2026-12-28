@@ -272,4 +272,14 @@ with tempfile.TemporaryDirectory() as tmp:
     cases+=1
     reject('_Atomic(double) a;')
     reject('_Atomic int x;int f(void){return x*=2;}')
+    # These names share a bucket in the compiler's polynomial name hash.
+    check("""#define Aa 18
+    #define BB 13
+    int a=Aa;
+    #undef Aa
+    int Aa=4;
+    int main(void){int b=BB;{int Aa=7;b+=Aa;}return b+Aa+a;}""",42)
+    (work/'line.c').write_bytes(b'int x = '+b'\\\n'+b'\\\r\n'+b'  xyz;')
+    assert b'line.c:3:3:' in run(cc,*flags,'-S','line.c',status=1).stderr
+    cases+=1
     print(f'{cases} independent checks passed')

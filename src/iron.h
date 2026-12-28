@@ -132,7 +132,16 @@ char *opname(int op);
 extern int darwin, verbose, void_return, long_double64;
 extern FILE *out;
 extern Type *tint;
+typedef struct ArenaMark {
+    void *chunk;
+    char *pool;
+    int left;
+} ArenaMark;
+void mark_arena(ArenaMark *mark);
+void rewind_arena(ArenaMark *mark);
 void release_arena(void);
+enum { NAME_BUCKETS = 4096 };
+unsigned name_bucket(char *s);
 void *alloc(int n);
 char *slice(char *s, int n);
 char *fmt(char *format, ...);

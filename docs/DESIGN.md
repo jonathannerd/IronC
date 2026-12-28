@@ -2,7 +2,7 @@
 
 ## From text to a value
 
-Splicing precedes tokenization. A map from each logical byte to a physical line and column keeps diagnostics anchored in the original source. Macro substitution records the expansion origin and a set of suppressed macros. Parameters next to # or ## use the original tokens. Other arguments are expanded before substitution. Rescanning includes the remainder of the input, allowing an object-like macro to form a function call with a following parenthesis. Macro lookup currently scans a list. Pathological expansion can exhaust memory.
+Splicing precedes tokenization. Each physical line records its start offset in the spliced buffer. The lexer advances past all coincident offsets before assigning a token location. This preserves source positions with one integer per line. Macro substitution records the expansion origin and a set of suppressed macros. Parameters next to # or ## use the original tokens. Other arguments are expanded before substitution. Rescanning includes the remainder of the input, allowing an object-like macro to form a function call with a following parenthesis. Macro and ordinary names use separate 4096-bucket chained tables. Scope exit unlinks each declaration in reverse binding order to expose any shadowed name. Average lookup depends on bucket occupancy and is linear in the worst case. Pathological expansion can exhaust memory.
 
 The parser tracks tags separately from ordinary bindings and typedef names. Expression parsing climbs a fixed precedence table. In `a + b * c` the addition parses its right side with a higher minimum precedence. The multiplication binds inside that call. Assignment instead passes its own precedence, so chains group to the right. With a fixed operator set, expression parsing is linear apart from identifier lookup. A recursive declarator uses a temporary type hole for a parenthesized pointer and fills it after parsing the outer suffix.
 
@@ -21,3 +21,14 @@ Following Cooper, Harvey and Kennedy, immediate dominators are solved to a fixed
 The solver follows Wegman and Zadeck's sparse conditional constant propagation. Values move from unknown to a single constant to varying. New executable edges revisit joins, and operand changes enqueue users. A loop initially presenting 0 can later receive 1 from a backedge. Folding on the first visit would miscompile that loop. The worklist must converge before rewriting. Lattice heights are bounded, though rescanning many-input joins costs extra. A small direct-mapped expression table reuses identical pure computations within one block. Natural loops with a unique unconditional preheader may move safe invariant arithmetic there. Hoisting excludes loads, side effects, floating arithmetic and divisions.
 
 Phi lowering stages every incoming value in a fresh slot before writing any destination. This handles swaps at the cost of extra copies. Conditional predecessors get split edges. A local linear scan in the spirit of Poletto and Sarkar assigns four scratch registers and spills by farthest end. Iterating over a fixed register set is linear in instructions. Cross-edge ranges and call operands stay in memory. The dense dominance frontier matrix costs quadratic space, so functions over 1,024 blocks retain the simpler O1 passes. Per-variable promotion currently rescans the function, favoring inspection over compile speed.
+
+## Frontend measurement
+
+An Apple M4 running Apple Clang 21 Release builds compiled the upstream SQLite 3.46.1 amalgamation three times per configuration. Commands used the defines in scripts/upstream.py plus -fintegrated-as --verify-each -c, with /usr/bin/time -l recording wall time and maximum RSS. The earlier compiler at 905222c used linked lists, a pair of location integers per byte and a copy of every active token range. With chained tables, compact locations and ownership transfer of ordinary text, cmp reported identical Mach-O objects at each optimization level.
+
+| Configuration | Before (s) | After (s) | Peak RSS before → after (MiB) |
+|---|---|---|---|
+| O0 | 3.84, 3.70, 3.74 | 0.65, 0.56, 0.55 | 602 → 498 |
+| O1 | 4.06, 3.95, 3.93 | 0.76, 0.76, 0.76 | 715 → 611 |
+
+These are local compile measurements on one input, including object encoding. The code generated for SQLite did not get faster from this change. The driver retains output paths in its arena, takes a mark, and rewinds to it after each translation unit. The unused portion of the last surviving chunk is zeroed again so the next unit sees fresh allocation state.

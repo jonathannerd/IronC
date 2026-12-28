@@ -232,8 +232,12 @@ int main(int argc, char **argv) {
         }
         if (!ext || strcmp(ext, ".c"))
             fail("expected .c, .o or .a file: %s", file);
-        Token *tokens = preprocess(file);
         char *path = mode && mode != 3 ? final : temp("/tmp/ironc");
+        char *obj = mode ? final : temp("/tmp/ironc");
+        // Temporary names and linker arguments must outlive all units.
+        ArenaMark unit;
+        mark_arena(&unit);
+        Token *tokens = preprocess(file);
         out = path ? fopen(path, "w") : stdout;
         if (!out)
             fail("cannot open output");
@@ -257,10 +261,10 @@ int main(int argc, char **argv) {
         if (ferror(out) || (path && fclose(out)))
             fail("output write failed");
         if (!mode || mode == 3) {
-            char *obj = mode ? final : temp("/tmp/ironc");
             assemble(path, obj);
             link[n++] = obj;
         }
+        rewind_arena(&unit);
     }
     if (!mode) {
 #ifdef __APPLE__

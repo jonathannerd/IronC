@@ -73,22 +73,24 @@ struct Binding {
     Type *alias;
     Node *value;
     int level;
-    Binding *next;
+    Binding *next, *chain;
 };
-static Binding *names;
+static Binding *names, *bindings[NAME_BUCKETS];
 static int depth;
 static void enter(void) {
     depth++;
 }
 static void leave(void) {
-    while (names && names->level == depth)
+    while (names && names->level == depth) {
+        bindings[name_bucket(names->name)] = names->chain;
         names = names->next;
+    }
     while (tags && tags->level == depth)
         tags = tags->next;
     depth--;
 }
 static Binding *lookup(char *name) {
-    for (Binding *b = names; b; b = b->next)
+    for (Binding *b = bindings[name_bucket(name)]; b; b = b->chain)
         if (!strcmp(b->name, name))
             return b;
     return NULL;
@@ -99,6 +101,9 @@ static Binding *bind(Token *t) {
         error(t, "duplicate declaration of %s", t->s);
     Binding *b = alloc(sizeof(Binding));
     b->name = t->s;
+    unsigned index = name_bucket(t->s);
+    b->chain = bindings[index];
+    bindings[index] = b;
     b->next = names;
     b->level = depth;
     names = b;
@@ -1393,6 +1398,7 @@ static void init_types(Token *tokens) {
     tok = tokens;
     tags = NULL;
     names = NULL;
+    memset(bindings, 0, sizeof bindings);
     globals = NULL;
     fn = NULL;
     tbool = type(INT, 1, 1);

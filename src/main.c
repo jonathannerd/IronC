@@ -1,4 +1,5 @@
 #define _DARWIN_C_SOURCE
+#define _XOPEN_SOURCE 700
 #define _POSIX_C_SOURCE 200809L
 #include "iron.h"
 #include <unistd.h>
@@ -54,16 +55,43 @@ static int prefix(char **av) {
 #endif
 }
 
+static void assemble(char *path,char *obj) {
+    char *av[16];
+    int j=prefix(av);
+    av[j++]="-x"; av[j++]="assembler"; av[j++]="-c";
+    av[j++]=path; av[j++]="-o"; av[j++]=obj; av[j]=NULL;
+    run(av);
+}
+
+// Freestanding x86-64 Linux entry. The kernel supplies argc and argv on
+// the initial stack. Return through SYS_exit without depending on libc.
+static char *startup(void) {
+    char *path=temp("/tmp/ironc"),*obj=temp("/tmp/ironc");
+    FILE *f=fopen(path,"w");
+    if(!f) fail("cannot create startup assembly");
+    fputs(".text\n.globl _start\n_start:\n"
+          "  xorl %ebp,%ebp\n  movq (%rsp),%rdi\n  leaq 8(%rsp),%rsi\n"
+          "  andq $-16,%rsp\n  call main\n  movl %eax,%edi\n"
+          "  movl $60,%eax\n  syscall\n  ud2\n"
+          ".section .note.GNU-stack,\"\",@progbits\n",f);
+    if(ferror(f) || fclose(f)) fail("cannot write startup assembly");
+    assemble(path,obj);
+    return obj;
+}
+
 int main(int argc, char **argv) {
 #ifdef __APPLE__
     darwin=1;
 #endif
     atexit(cleanup);
-    int mode=0, count=0;
+    int mode=0, count=0, standalone=0;
+    char *ld=NULL;
     char *input[512], *dest=NULL;
     for(int i=1;i<argc;i++) {
         char *a=argv[i];
         if (!strcmp(a,"-v")) verbose=1;
+        else if (!strcmp(a,"--linux-static")) { standalone=1; darwin=0; }
+        else if (!strncmp(a,"--ld=",5) && a[5]) ld=a+5;
         else if (!strcmp(a,"-E")) mode=4;
         else if (a[0]=='-' && (a[1]=='I' || a[1]=='D')) {
             if(!a[2] && i+1==argc) fail("missing option argument");
@@ -89,7 +117,14 @@ int main(int argc, char **argv) {
     if(emit_ssa && mode!=2) fail("incompatible output modes");
     if(emit_ssa) opt=1;
     char *link[520];
-    int n=prefix(link);
+    if((standalone && mode) || (ld && !standalone)) fail("--ld requires --linux-static linking");
+    int n=0;
+    if(standalone) {
+        link[n++]=ld?ld:"ld.lld";
+        link[n++]="-m"; link[n++]="elf_x86_64";
+        link[n++]="-static"; link[n++]="-e"; link[n++]="_start";
+        link[n++]=startup();
+    } else n=prefix(link);
     if (!dest && (!mode || mode==3 || mode==1)) {
         dest="a.out";
         if (mode) {
@@ -100,7 +135,11 @@ int main(int argc, char **argv) {
         }
     }
     for(int i=0;i<count;i++) {
-        if (dest && !strcmp(input[i],dest)) fail("output matches input");
+        if(dest) {
+            char *a=realpath(input[i],NULL), *b=realpath(dest,NULL);
+            if(!strcmp(input[i],dest) || (a && b && !strcmp(a,b))) fail("output matches input");
+            free(a); free(b);
+        }
     }
     char *final=NULL;
     if(dest) {
@@ -137,17 +176,13 @@ int main(int argc, char **argv) {
         if (ferror(out) || (path && fclose(out))) fail("output write failed");
         if (!mode || mode==3) {
             char *obj=mode?final:temp("/tmp/ironc");
-            char *av[16];
-            int j=prefix(av);
-            av[j++]="-x"; av[j++]="assembler"; av[j++]="-c";
-            av[j++]=path; av[j++]="-o"; av[j++]=obj; av[j]=NULL;
-            run(av);
+            assemble(path,obj);
             link[n++]=obj;
         }
     }
     if (!mode) {
 #ifdef __APPLE__
-        if (!darwin) fail("Linux linking requires a Linux toolchain; use -c for ELF");
+        if (!darwin && !standalone) fail("Linux linking requires a Linux toolchain; use -c for ELF");
 #endif
         link[n++]="-o"; link[n++]=final; link[n]=NULL;
         run(link);

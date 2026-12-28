@@ -8,6 +8,7 @@ void *malloc(size_t);
 void *realloc(void *,size_t);
 void free(void *);
 int atexit(void (*fn)(void));
+char *realpath(const char *, char *);
 int mkstemp(char *);
 long strtol(const char *,char **,int);
 unsigned long strtoul(const char *,char **,int);

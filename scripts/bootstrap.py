@@ -5,6 +5,7 @@ import platform
 import shlex
 import subprocess
 import tempfile
+import sys
 from pathlib import Path
 
 root=Path(__file__).resolve().parents[1]
@@ -13,7 +14,10 @@ parser.add_argument('build', type=Path, nargs='?', default=Path('build'))
 parser.add_argument('--mixed', nargs='+', help='replace selected units only, by stem')
 parser.add_argument('--stages', type=int, default=3)
 parser.add_argument('--flag', action='append', default=[])
+parser.add_argument('--verify',action='store_true')
 args=parser.parse_args()
+if args.verify and (args.mixed or args.stages!=3):
+    parser.error('--verify requires a full three-stage build')
 build=args.build.resolve()
 commands=json.loads((build/'compile_commands.json').read_text())
 units=[(Path(row['file']),[a for a in shlex.split(row['command']) if a.startswith(('-I','-D'))])
@@ -56,3 +60,6 @@ for n in range(1,2 if args.mixed else args.stages+1):
     assert (result.returncode,result.stdout,result.stderr)==(92,b'',b''),result
     print(f'{stage.name}: queens 92',flush=True)
 print(dest)
+
+if args.verify:
+    subprocess.run([sys.executable,root/'scripts/verify.py',dest],check=True)

@@ -23,3 +23,5 @@ First optimizer checkpoint passed all 28 supplied plus the 24 cases through Leve
 SSA checkpoint rebuilt 9/9 units through Stage 3 under -O1 --verify-each. CTest passes all four suites. Use build/ironc --emit-ssa acceptance/02_control/loops.c for phi operands and predecessor labels. The pre-SSA optimized compiler matched 100 programs starting at seed 3000.
 
 Release build at the SSA checkpoint matched 1,000 distinct optimized programs, seeds 4000–4999. Added switch/goto, static assertions, compound literals, nested designators, #line, __func__ and an opt-in -fvoid-return extension. Nokogiri 1.13.8 Gumbo, unmodified, 17/17 objects. python3 scripts/gumbo.py builds two IronC variants and a Clang reference and compares 64 HTML parse trees. build/html prints "greeting: A & B (2 items)".
+
+Full bootstrap checks are now one command with scripts/verify-bootstrap.sh. First run passed on all four generations with identical Stage 1/2/3 executables. scripts/linux.py cross-built 9 units, linked them with ld.lld -r, and inspected 18 static x86-64 executables per optimization mode including queens. Linux execution remains blocked.

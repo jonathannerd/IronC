@@ -1,0 +1,45 @@
+"""Verify independent generations of IronC, keeping logs and identity separate."""
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import sha256
+from pathlib import Path
+import shlex
+import subprocess
+import sys
+
+root=Path(__file__).resolve().parents[1]
+ref=root/'scripts/clang-x86' if sys.platform=='darwin' else 'cc'
+dest=Path(sys.argv[1]).resolve()
+stages=[dest.parent]+[dest/f'stage{i}' for i in (1,2,3)]
+for stage in stages:
+    if not (stage/'ironc').is_file():
+        sys.exit(f'missing {stage}/ironc')
+def suite(job):
+    index,name,cmd=job
+    log=dest/f'stage{index}-{name}.log'
+    r=subprocess.run(cmd,cwd=root,timeout=240,capture_output=True,text=True)
+    log.write_text(shlex.join(map(str,cmd))+'\n'+r.stdout+r.stderr)
+    summary=r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[:200]
+    print(f'stage{index} {name}: {summary}',flush=True)
+    return r.returncode==0
+
+jobs=[]
+for index,stage in enumerate(stages):
+    candidate=stage/'ironc'
+    for opt in (0,1):
+        flags=[f'-O{opt}','--verify-each']
+        jobs.append((index,f'acceptance-O{opt}',[sys.executable,root/'acceptance/run.py',candidate,
+             '--cc',ref,'--through','5' if opt else '6',*('--flag='+f for f in flags)]))
+        jobs.append((index,f'independent-O{opt}',[sys.executable,root/'tests/check.py',candidate,ref,*flags]))
+with ThreadPoolExecutor(max_workers=4) as pool:
+    results=list(pool.map(suite,jobs))
+for stage in stages[1:]:
+    print(stage.name,sha256((stage/'ironc').read_bytes()).hexdigest())
+files={p.name for p in stages[2].glob('*.o')}
+assert files and files=={p.name for p in stages[3].glob('*.o')}
+mismatches=[name for name in sorted(files|{'ironc'}) if
+            (stages[2]/name).read_bytes()!=(stages[3]/name).read_bytes()]
+if mismatches:
+    sys.exit(f'Stage 2/3 differences: {mismatches}')
+print(f'Stage 2 and 3 identical: {len(files)} objects and executable')
+if not all(results):
+    sys.exit(f'Failed tests, see {dest}')

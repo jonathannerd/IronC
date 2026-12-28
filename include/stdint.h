@@ -1,5 +1,7 @@
 #ifndef _IRON_STDINT
 #define _IRON_STDINT
+typedef long intmax_t;
+typedef unsigned long uintmax_t;
 typedef signed char int8_t;
 typedef unsigned char uint8_t;
 typedef short int16_t;

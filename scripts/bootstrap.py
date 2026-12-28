@@ -54,7 +54,7 @@ for n in range(1,2 if args.mixed else args.stages+1):
     if len(objects)!=len(units) or not run(compiler,*objects,'-o',stage/'ironc'):
         raise SystemExit(1)
     compiler=stage/'ironc'
-    if not run(compiler,'acceptance/03_memory/queens.c','-o',stage/'queens'):
+    if not run(compiler,*args.flag,'acceptance/03_memory/queens.c','-o',stage/'queens'):
         raise SystemExit(1)
     result=subprocess.run([stage/'queens'],capture_output=True,timeout=10)
     assert (result.returncode,result.stdout,result.stderr)==(92,b'',b''),result

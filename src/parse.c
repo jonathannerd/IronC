@@ -181,8 +181,8 @@ static Type *spec(void) {
         else if (take("long"))
             l++;
         else if (take("double")) {
-            if (l)
-                error(tok, "long double not supported");
+            if (l && (l != 1 || !long_double64))
+                error(tok, "long double requires -mlong-double-64 (nonstandard ABI)");
             t = tdouble;
         } else if (take("float"))
             t = tfloat;
@@ -489,7 +489,40 @@ static Node *generic_selection(void) {
         error(tok, "no matching generic association");
     return match ? match : fallback;
 }
+static Field *field(Type *t, Token *name);
+static Node *offset_of(void) {
+    need("(");
+    Type *t = declarator(spec(), NULL);
+    need(",");
+    unsigned long offset = 0;
+    do {
+        Field *f = field(t, ident());
+        if (f->type->bits)
+            error(tok, "offsetof on bit-field");
+        offset += f->offset;
+        t = f->type;
+        while (take("[")) {
+            if (t->kind != ARRAY)
+                error(tok, "offsetof index requires array");
+            Node *index = expr(2);
+            if (index->type->kind != INT)
+                error(tok, "expected integer subscript");
+            offset += (unsigned long)constant_expr(index) * t->base->size;
+            need("]");
+            t = t->base;
+        }
+    } while (take("."));
+    need(")");
+    return num(offset, tulong);
+}
 static Node *atom(void) {
+    if (take("__builtin_offsetof"))
+        return offset_of();
+    if (take("__builtin_huge_val")) {
+        need("(");
+        need(")");
+        return num(0x7ff0000000000000L, tdouble);
+    }
     if (take("_Generic"))
         return generic_selection();
     Token *t = tok;
@@ -510,7 +543,7 @@ static Node *atom(void) {
                 memcpy(&bits, &f, 4);
                 return num(bits, tfloat);
             }
-            if (*end)
+            if (*end && !(long_double64 && (*end == 'l' || *end == 'L') && !end[1]))
                 error(t, "invalid floating constant");
             memcpy(&bits, &d, 8);
             return num(bits, tdouble);
@@ -994,6 +1027,13 @@ static Init *designated(Init *tail, Type *t, int off) {
     return initializer(tail, t, off);
 }
 static Init *initializer(Init *tail, Type *t, int off) {
+    if (t->kind == ARRAY && t->base->size == 1 && is("{") && tok->next->kind == STR) {
+        need("{");
+        tail = initializer(tail, t, off);
+        take(",");
+        need("}");
+        return tail;
+    }
     if (t->kind == ARRAY && t->base->size == 1 && tok->kind == STR) {
         Symbol *s = atom()->sym;
         int len = s->type->len;
@@ -1119,7 +1159,7 @@ static Node *auto_init(Symbol *s) {
         s->offset = slot(fn, t->size, t->align);
     Node *x = node(BLOCK, tvoid, NULL, NULL);
     Node **tail = &x->a;
-    if (braces && (t->kind == ARRAY || t->kind == RECORD)) {
+    if (t->kind == ARRAY || (braces && t->kind == RECORD)) {
         *tail = node(ZERO, t, var(s), NULL);
         tail = &(*tail)->next;
     }
@@ -1143,8 +1183,11 @@ static Node *declaration(void) {
             take("auto");
     }
     int alias = take("typedef");
+    int tag_only = is("enum") || is("struct") || is("union");
     Type *base = spec();
     Node *x = node(BLOCK, tvoid, NULL, NULL);
+    if (tag_only && take(";"))
+        return x;
     Node **tail = &x->a;
     do {
         Token *name = NULL;

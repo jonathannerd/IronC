@@ -18,5 +18,11 @@ int atoi(const char *);
 int rand(void);
 void srand(unsigned int);
 char *getenv(const char *);
-#endif
 char *mkdtemp(char *);
+#define EXIT_SUCCESS 0
+#define EXIT_FAILURE 1
+void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+int abs(int);
+long labs(long);
+int system(const char *);
+#endif

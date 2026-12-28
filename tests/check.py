@@ -44,6 +44,29 @@ with tempfile.TemporaryDirectory() as tmp:
     for src in ['int main(void){return 1;} !', 'int f(void){continue;}', '/* open',
                 'int main(void){ int x; int x; }', 'int f(int n); int main(void){return f();}']:
         reject(src)
+    check('''#include <limits.h>
+    #include <stdint.h>
+    #include <math.h>
+    #include <float.h>
+    int main(void) {
+        enum { N=8 };
+        static char a[] = { "abc" "d", };
+        char b[N] = "123";
+        uintmax_t x = UINT64_MAX;
+        return sizeof a!=5 || a[3]!='d' || b[7]!=0 || x!=ULONG_MAX || HUGE_VAL<=DBL_MAX;
+    }''')
+    check('''#include <stddef.h>
+    struct R{char c; struct I { int x; double y; } a[3];};
+    _Static_assert(offsetof(struct R, a[2].y)==48,"nested offset");
+    int main(void){char buf[offsetof(struct R, a[1].x)];return sizeof buf;}''',24)
+    reject('#include <stddef.h>\nstruct T{unsigned x:3;}; int f(void){return offsetof(struct T,x);}')
+    reject('long double x;')
+    reject('double y=1.5L;')
+    check('long double a=1.125L; int main(void){return a+0.375l!=1.5 || sizeof a!=8;}',extra=['-mlong-double-64'])
+    check('''#include <setjmp.h>
+    jmp_buf b;
+    void escape(void){longjmp(b,37);}
+    int main(void){if(setjmp(b)==0)escape();else return 37;return 1;}''',37)
     prefix = '_' if darwin else ''
     (work/'probe.s').write_text(f""".text
 .globl {prefix}align_probe

@@ -6,3 +6,14 @@ int *__error(void);
 int *__errno_location(void);
 #define errno (*__errno_location())
 #endif
+#define ENOENT 2
+#define EINVAL 22
+#define ENOMEM 12
+#define EDOM 33
+#define ERANGE 34
+#ifdef __APPLE__
+#define EAGAIN 35
+#else
+#define EAGAIN 11
+#endif
+#define EWOULDBLOCK EAGAIN

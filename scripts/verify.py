@@ -30,6 +30,10 @@ for index,stage in enumerate(stages):
         jobs.append((index,f'acceptance-O{opt}',[sys.executable,root/'acceptance/run.py',candidate,
              '--cc',ref,'--through','5' if opt else '6',*('--flag='+f for f in flags)]))
         jobs.append((index,f'independent-O{opt}',[sys.executable,root/'tests/check.py',candidate,ref,*flags]))
+    jobs.append((index,'integrated',[sys.executable,root/'acceptance/run.py',candidate,
+        '--cc',ref,'--through','6','--flag=-O1','--flag=--verify-each','--flag=-fintegrated-as']))
+    jobs.append((index,'independent-integrated',[sys.executable,root/'tests/check.py',candidate,ref,
+        '-O1','--verify-each','-fintegrated-as']))
 with ThreadPoolExecutor(max_workers=4) as pool:
     results=list(pool.map(suite,jobs))
 for stage in stages[1:]:

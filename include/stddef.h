@@ -3,5 +3,5 @@
 typedef unsigned long size_t;
 typedef long ptrdiff_t;
 #define NULL ((void *)0)
-#define offsetof(T, m) ((size_t)&(((T *)0)->m))
+#define offsetof(T, m) __builtin_offsetof(T, m)
 #endif

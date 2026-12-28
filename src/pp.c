@@ -425,6 +425,12 @@ Token *preprocess(char *file) {
     macros = NULL;
     builtin("__IRONC__ 1");
     builtin("__x86_64__ 1");
+    builtin("__STDC__ 1");
+    builtin("__LP64__ 1");
+    if (darwin)
+        builtin("__MACH__ 1");
+    if (long_double64)
+        builtin("__LONG_DOUBLE_64__ 1");
     builtin("__STDC_VERSION__ 201710L");
     builtin(darwin ? "__APPLE__ 1" : "__linux__ 1");
     for (int j = 0; j < ndefs; j++) {

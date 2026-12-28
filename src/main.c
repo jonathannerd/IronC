@@ -6,7 +6,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 
-int darwin, verbose, void_return;
+int darwin, verbose, void_return, long_double64;
 FILE *out;
 static char *temps[1024];
 static int ntemp, integrated;
@@ -112,7 +112,7 @@ int main(int argc, char **argv) {
     darwin = 1;
 #endif
     atexit(cleanup);
-    int mode = 0, count = 0, standalone = 0;
+    int mode = 0, count = 0, standalone = 0, libm = 0;
     char *ld = NULL;
     char *input[512], *dest = NULL;
     for (int i = 1; i < argc; i++) {
@@ -139,6 +139,10 @@ int main(int argc, char **argv) {
             mode = 5;
         else if (!strcmp(a, "--emit-ast"))
             mode = 6;
+        else if (!strcmp(a, "-lm"))
+            libm = 1;
+        else if (!strcmp(a, "-mlong-double-64"))
+            long_double64 = 1;
         else if (!strcmp(a, "-fvoid-return"))
             void_return = 1;
         else if (!strcmp(a, "-O0"))
@@ -166,6 +170,8 @@ int main(int argc, char **argv) {
         else
             fail("too many inputs");
     }
+    if (libm && (mode || standalone))
+        fail("-lm requires a hosted link");
     if (!count || (mode && count != 1))
         fail("expected input .c files (one for compile-only modes)");
     if (emit_ssa && mode != 2)
@@ -261,6 +267,8 @@ int main(int argc, char **argv) {
         if (!darwin && !standalone)
             fail("Linux linking requires a Linux toolchain; use -c for ELF");
 #endif
+        if (libm)
+            link[n++] = "-lm";
         link[n++] = "-o";
         link[n++] = final;
         link[n] = NULL;

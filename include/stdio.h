@@ -36,4 +36,29 @@ int scanf(const char *, ...);
 void perror(const char *);
 int rename(const char *, const char *);
 int remove(const char *);
+#ifdef __APPLE__
+#define L_tmpnam 1024
+#define BUFSIZ 1024
+#else
+#define L_tmpnam 20
+#define BUFSIZ 8192
+#endif
+#define SEEK_CUR 1
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+int setvbuf(FILE *, char *, int, size_t);
+int fileno(FILE *);
+int getc(FILE *);
+int fgetc(FILE *);
+int getchar(void);
+int ungetc(int, FILE *);
+int feof(FILE *);
+void clearerr(FILE *);
+FILE *freopen(const char *, const char *, FILE *);
+FILE *tmpfile(void);
+char *tmpnam(char *);
+int sprintf(char *, const char *, ...);
+int sscanf(const char *, const char *, ...);
+int fscanf(FILE *, const char *, ...);
 #endif

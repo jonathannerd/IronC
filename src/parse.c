@@ -540,18 +540,10 @@ static Node *atom(void) {
         char *end;
         int hex = !strncmp(t->s, "0x", 2) || !strncmp(t->s, "0X", 2);
         if (strchr(t->s, '.') || strchr(t->s, hex ? 'p' : 'e') || strchr(t->s, hex ? 'P' : 'E')) {
-            double d = strtod(t->s, &end);
-            long bits = 0;
+            int single;
+            long bits = floating_literal(t, &single);
             tok = t->next;
-            if ((*end == 'f' || *end == 'F') && !end[1]) {
-                float f = (float)d;
-                memcpy(&bits, &f, 4);
-                return num(bits, tfloat);
-            }
-            if (*end && !(long_double64 && (*end == 'l' || *end == 'L') && !end[1]))
-                error(t, "invalid floating constant");
-            memcpy(&bits, &d, 8);
-            return num(bits, tdouble);
+            return num(bits, single ? tfloat : tdouble);
         }
         unsigned long v = strtoul(t->s, &end, 0);
         int u = 0, l = 0;

@@ -32,3 +32,7 @@ An Apple M4 running Apple Clang 21 Release builds compiled the upstream SQLite 3
 | O1 | 4.06, 3.95, 3.93 | 0.76, 0.76, 0.76 | 715 → 611 |
 
 These are local compile measurements on one input, including object encoding. The code generated for SQLite did not get faster from this change. The driver retains output paths in its arena, takes a mark, and rewinds to it after each translation unit. The unused portion of the last surviving chunk is zeroed again so the next unit sees fresh allocation state.
+
+## Floating literals
+
+The parser converts decimal and hexadecimal significands directly to the requested binary precision. Factoring powers of ten into fives and twos gives an integer ratio and a separate binary exponent. Normalization and long division emit 24 or 53 significant bits, with fewer bits for subnormal results. Comparing twice the remainder to the denominator chooses round-to-nearest with even ties. For example 1.000000059604644775390626f lies just above a binary32 midpoint. Parsing it as binary64 first loses that distinction. Direct rounding gives 0x3f800001. Beyond 1100 significant digits the parser records a sticky nonzero suffix. Even the smallest binary64 midpoint has a terminating decimal representation within that bound. The bounded limb arrays make work linear in source digits plus a precision-dependent cost.

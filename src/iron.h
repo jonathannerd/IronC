@@ -155,6 +155,7 @@ Function *parse(Token *tokens);
 long normalize(Type *t, unsigned long x);
 int evaluate(int op, Type *from, long a, long b, long *result);
 long constant_expr(Node *x);
+long floating_literal(Token *t, int *single);
 int pp_eval(Token *tokens);
 typedef struct Block Block;
 struct Block {

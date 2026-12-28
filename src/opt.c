@@ -1,0 +1,193 @@
+#include "iron.h"
+
+int opt,verify_each,report;
+static int folded,simplified,branches,unreachable,dead;
+
+static int terminal(int op) { return op==JUMP || op==BR || op==RET; }
+static int index_of(Graph *g,int label) {
+    for(int k=0;k<g->n;k++) if(g->blocks[k].start->yes==label) return k;
+    fail("IR: invalid target B%d in %s",label,g->fn->name);
+    return -1;
+}
+static void edge(Graph *g,int src,int label) {
+    Block *b=&g->blocks[src];
+    int k=index_of(g,label);
+    b->succ[b->count++]=k;
+    g->blocks[k].npred++;
+}
+Graph *graph(Function *f) {
+    Graph *g=alloc(sizeof(Graph));
+    g->fn=f;
+    for(Inst *i=f->first;i;i=i->next) if(i->op==LABEL) g->n++;
+    g->blocks=alloc(sizeof(Block)*g->n);
+    int k=-1;
+    for(Inst *i=f->first;i;i=i->next) {
+        if(i->op==LABEL) {
+            if(k>=0 && !g->blocks[k].end) fail("IR: missing terminator");
+            g->blocks[++k].start=i;
+            if(index_of(g,i->yes)!=k) fail("IR: duplicate block");
+        } else if(k<0 || g->blocks[k].end) fail("IR: instruction outside block");
+        if(terminal(i->op)) g->blocks[k].end=i;
+    }
+    for(int j=0;j<g->n;j++) {
+        Inst *t=g->blocks[j].end;
+        if(!t) fail("IR: unterminated block");
+        if(t->yes) edge(g,j,t->yes);
+        if(t->no) edge(g,j,t->no);
+        if(g->blocks[j].count!=(t->op==BR?2:t->op==JUMP?1:0)) fail("IR: invalid terminator");
+    }
+    for(int j=0;j<g->n;j++) {
+        Block *b=&g->blocks[j];
+        b->pred=alloc(b->npred*sizeof(int));
+        b->npred=0;
+    }
+    for(int j=0;j<g->n;j++) {
+        Block *b=&g->blocks[j];
+        for(int e=0;e<b->count;e++) {
+            Block *s=&g->blocks[b->succ[e]];
+            s->pred[s->npred++]=j;
+        }
+    }
+    return g;
+}
+static int count_slots(Function *f) { return 1+f->slots/8; }
+static void check_slot(Function *f,Type **types,int v) {
+    if(v<=0 || v>f->slots || v%8 || !types[v/8]) fail("IR: invalid v%d in %s",v,f->name);
+}
+static void verify(Function *f) {
+    graph(f);
+    Type **types=alloc(count_slots(f)*sizeof(Type *));
+    for(Inst *i=f->first;i;i=i->next) {
+        if(!i->type) fail("IR: missing type");
+        if(i->dst) {
+            if(i->dst<0 || i->dst%8 || i->dst>f->slots) fail("IR: invalid frame slot");
+            if(types[i->dst/8] && types[i->dst/8]->size!=i->type->size) fail("IR: inconsistent join");
+            types[i->dst/8]=i->type;
+        }
+    }
+    for(Inst *i=f->first;i;i=i->next) {
+        if(i->x) check_slot(f,types,i->x);
+        if(i->y) check_slot(f,types,i->y);
+        if((i->op==BR || i->op==STORE || i->op==LOAD || i->op==CALL) && !i->x) fail("IR: missing operand");
+        if(i->op==STORE && !i->y) fail("IR: store without value");
+        if(i->op==RET && i->type!=f->sym->type->base) fail("IR: incorrect return");
+        if(i->op==CALL && (!i->from || i->from->kind!=FUNC || i->from->base!=i->type)) fail("IR: invalid call signature");
+        for(int j=0;j<i->argc;j++) {
+            check_slot(f,types,i->args[j]);
+            if(types[i->args[j]/8]->size!=i->types[j]->size && i->types[j]->kind!=RECORD) fail("IR: argument width mismatch in %s",f->name);
+        }
+    }
+}
+static int *uses(Function *f) {
+    int *u=alloc(count_slots(f)*sizeof(int));
+    for(Inst *i=f->first;i;i=i->next) {
+        if(i->x) u[i->x/8]++;
+        if(i->y) u[i->y/8]++;
+        for(int k=0;k<i->argc;k++) u[i->args[k]/8]++;
+    }
+    return u;
+}
+static void fold(Function *f) {
+    int n=count_slots(f);
+    int *defs=alloc(n*sizeof(int));
+    Inst **known=alloc(n*sizeof(Inst *));
+    for(Inst *i=f->first;i;i=i->next) if(i->dst) defs[i->dst/8]++;
+    for(Inst *i=f->first;i;i=i->next) {
+        Inst *a=known[i->x/8],*b=known[i->y/8];
+        if(i->op==BR && a) {
+            i->op=JUMP; i->x=0; i->yes=a->val?i->yes:i->no; i->no=0;
+            branches++;
+            continue;
+        }
+        if(!i->dst || i->type->kind==REAL || i->type->kind==RECORD || (i->from && i->from->kind==REAL)) continue;
+        long r;
+        if(a && (!i->y || b) && evaluate(i->op,i->from,a->val,b?b->val:0,&r)) {
+            i->op=NUM; i->val=r; i->x=i->y=0; i->from=NULL;
+            folded++;
+        } else if(b && ((!b->val && (i->op=='+' || i->op=='-' || i->op=='|' || i->op=='^' || i->op==SHL || i->op==SHR))
+                   || (b->val==1 && (i->op=='*' || i->op=='/')))) {
+            i->op=MOVE; i->y=0; i->from=NULL;
+            simplified++;
+        }
+        if(i->op==NUM && defs[i->dst/8]==1) {
+            i->val=normalize(i->type,i->val);
+            known[i->dst/8]=i;
+        }
+    }
+}
+static void prune(Function *f) {
+    Graph *g=graph(f);
+    int *queue=alloc(g->n*sizeof(int));
+    int end=1;
+    g->blocks[0].live=1;
+    for(int j=0;j<end;j++) {
+        Block *b=&g->blocks[queue[j]];
+        for(int k=0;k<b->count;k++) {
+            Block *to=&g->blocks[b->succ[k]];
+            if(!to->live) {
+                to->live=1;
+                queue[end++]=b->succ[k];
+            }
+        }
+    }
+    Inst **p=&f->first;
+    for(int j=0;j<g->n;j++) {
+        Block *b=&g->blocks[j];
+        if(b->live) {
+            *p=b->start;
+            f->last=b->end;
+            p=&b->end->next;
+        } else unreachable++;
+    }
+    *p=NULL;
+}
+static int discardable(Inst *i) {
+    if(!i->dst || i->op==CALL || i->op==VAARG) return 0;
+    if(i->op==LOAD && i->type->vol) return 0;
+    return 1;
+}
+static void eliminate(Function *f) {
+    int *u=uses(f);
+    int changed=1;
+    while(changed) {
+        changed=0;
+        Inst **p=&f->first;
+        while(*p) {
+            Inst *i=*p;
+            if(discardable(i) && !u[i->dst/8]) {
+                if(i->x) u[i->x/8]--;
+                if(i->y) u[i->y/8]--;
+                *p=i->next; dead++; changed=1;
+            } else p=&i->next;
+        }
+    }
+}
+void optimize(Function *f) {
+    folded=simplified=branches=unreachable=dead=0;
+    for(;f;f=f->next) {
+        verify(f);
+        if(!opt) continue;
+        fold(f);
+        if(verify_each) verify(f);
+        prune(f);
+        if(verify_each) verify(f);
+        eliminate(f);
+        verify(f);
+    }
+    if(report) fprintf(stderr,"O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values %d\n",
+        opt,folded,simplified,branches,unreachable,dead);
+}
+void dump_cfg(Function *f) {
+    fprintf(out,"digraph IronC {\n");
+    for(;f;f=f->next) {
+        Graph *g=graph(f);
+        for(int j=0;j<g->n;j++) {
+            Block *b=&g->blocks[j];
+            int id=b->start->yes;
+            fprintf(out,"  B%d [label=\"%s B%d\"];\n",id,f->name,id);
+            for(int k=0;k<b->count;k++) fprintf(out,"  B%d -> B%d [label=\"%s\"];\n",
+                id,g->blocks[b->succ[k]].start->yes,b->count==1?"":k?"false":"true");
+        }
+    }
+    fprintf(out,"}\n");
+}

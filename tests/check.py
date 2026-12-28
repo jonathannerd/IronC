@@ -125,4 +125,22 @@ with tempfile.TemporaryDirectory() as tmp:
     check('''int next(void){static int a[4]={[3]=17,[1]=3};return ++a[1]+a[3];}
     int main(void){int n=next();return n+next();}''',43)
     reject('int main(void){const int a=2;const int *p=&a; *p=4;}')
+    fold=pathlib.Path(__file__).resolve().parents[1]/'acceptance/06_optimizer/fold.c'
+    before=run(cc,'--emit-ir','-O0',fold,stdout=None).stdout
+    after=run(cc,'--emit-ir','-O1','--verify-each',fold,stdout=None).stdout
+    assert b'*.i32' in before and b'999' in before
+    assert b'*.i32' not in after and b'999' not in after and b'const.i32 200' in after
+    cfg=run(cc,'--emit-cfg','-O1',fold,stdout=None).stdout
+    assert b'digraph' in cfg and b'->' in cfg
+    (work/'read.c').write_text('int f(volatile int *p){*p; return 0;}')
+    ir=run(cc,'--emit-ir','-O1','read.c',stdout=None).stdout
+    assert b'load.i32' in ir
+    cases+=3
+    check('''int visited; int mark(int *a){++visited;return *a+=2;}
+    int main(void){int n=3; int *alias=&n; mark(alias); 0&&mark(alias);
+    return n+visited;}''',6)
+    check('''int main(void){int a=1,b=2; for(int i=0;i<9;i++){int old=a;a=b;b=old;}
+    return 10*a+b;}''',21)
+    check('''int main(void){int n=3;int *p=&n;
+    int x=(*p)?(n=7):(n=9); if(x==7) n+=3; else n=1; return n;}''',10)
     print(f'{cases} independent checks passed')

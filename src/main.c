@@ -69,6 +69,11 @@ int main(int argc, char **argv) {
             if(!a[2] && i+1==argc) fail("missing option argument");
             option(a,a[2]?a+2:argv[++i]);
         }
+        else if (!strcmp(a,"--emit-cfg")) mode=5;
+        else if (!strcmp(a,"-O0")) opt=0;
+        else if (!strcmp(a,"-O1")) opt=1;
+        else if (!strcmp(a,"--verify-each")) verify_each=1;
+        else if (!strcmp(a,"--opt-report")) report=1;
         else if (!strcmp(a,"-S")) mode=1;
         else if (!strcmp(a,"--emit-ir")) mode=2;
         else if (!strcmp(a,"-c")) mode=3;
@@ -120,7 +125,9 @@ int main(int argc, char **argv) {
         } else {
             Function *fn=parse(tokens);
             lower(fn);
+            optimize(fn);
             if (mode==2) dump(fn);
+            else if(mode==5) dump_cfg(fn);
             else assembly(fn);
         }
         if (ferror(out) || (path && fclose(out))) fail("output write failed");

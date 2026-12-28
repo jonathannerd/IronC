@@ -131,6 +131,7 @@ static int lower_node(Node *n) {
         }
         Inst *call=value(CALL,t,x,0);
         if(t->kind==RECORD) call->result=slot(fun,align_up(t->size,8),8);
+        call->from=n->a->type->base;
         call->argc=count; call->args=args; call->types=types;
         return call->dst;
     }

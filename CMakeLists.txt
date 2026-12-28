@@ -29,3 +29,5 @@ add_test(NAME standalone_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOU
 add_test(NAME runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/runtime.py ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME rewrite COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/rewrite.py $<TARGET_FILE:ironc>)
 add_test(NAME literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/literals.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME elf_abi COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/elf_abi.py ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(elf_abi PROPERTIES SKIP_RETURN_CODE 77)

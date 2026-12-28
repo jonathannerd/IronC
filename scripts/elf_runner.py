@@ -1,4 +1,4 @@
-"""Run trusted static x86-64 ELF tests on Unicorn. Only write, exit and private anonymous memory are modeled.
+"""Run trusted static x86-64 ELF tests on Unicorn. Default hooks support write, exit and private anonymous memory. Compiler tests can also supply an in-memory file model.
 
 This is an optional CPU emulator test, not a Linux kernel or a C interpreter.
 Install the wheel in an isolated build directory. See docs/STATUS.md.
@@ -15,7 +15,7 @@ from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RD
                               UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP, UC_X86_REG_R8,
                               UC_X86_REG_R9, UC_X86_REG_R10)
 
-def emulate(file, arguments, budget=100_000_000):
+def emulate(file, arguments, budget=100_000_000, fs=None):
     image=file.read_bytes()
     if image[:7]!=b'\x7fELF\x02\x01\x01' or image[16:20]!=b'\x02\0>\0':
         raise ValueError('expected x86-64 ELF executable')
@@ -76,6 +76,9 @@ def emulate(file, arguments, budget=100_000_000):
                 raise RuntimeError("unexpected munmap")
             uc.mem_unmap(arg,size)
             uc.reg_write(UC_X86_REG_RAX,0)
+        elif fs is not None:
+            result=fs.syscall(uc,number,arg,uc.reg_read(UC_X86_REG_RSI),uc.reg_read(UC_X86_REG_RDX))
+            uc.reg_write(UC_X86_REG_RAX,result)
         elif number==1 and arg in (1,2):
             size=uc.reg_read(UC_X86_REG_RDX)
             if size>1048576:
@@ -87,7 +90,7 @@ def emulate(file, arguments, budget=100_000_000):
         else:
             raise RuntimeError(f'unsupported syscall {number}')
     cpu.hook_add(UC_HOOK_INSN,syscall,None,1,0,UC_X86_INS_SYSCALL)
-    cpu.emu_start(entry,0,timeout=12_000_000,count=budget)
+    cpu.emu_start(entry,0,timeout=90_000_000 if fs is not None else 12_000_000,count=budget)
     if status is None:
         raise RuntimeError('program did not exit before execution limit')
     return status

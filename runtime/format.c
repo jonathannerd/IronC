@@ -5,9 +5,7 @@
 #include <string.h>
 #include <unistd.h>
 
-struct _FILE {
-    int fd;
-};
+#include "files.h"
 static FILE standard[3] = {{0}, {1}, {2}};
 FILE *stdin = &standard[0], *stdout = &standard[1], *stderr = &standard[2];
 
@@ -65,7 +63,13 @@ static int format(Output *p, const char *s, va_list ap) {
             add(p, *s++);
             continue;
         }
-        int zero = *s == '0';
+        int left = *s == '-';
+        if (left)
+            s++;
+        int plus = *s == '+';
+        if (plus)
+            s++;
+        int zero = !left && *s == '0';
         int width = decimal(&s), precision = -1;
         if (width < 0)
             return -1;
@@ -98,14 +102,18 @@ static int format(Output *p, const char *s, va_list ap) {
             int n = 0;
             while ((precision < 0 || n < precision) && t[n])
                 n++;
-            while (width-- > n)
+            while (!left && width-- > n)
                 add(p, ' ');
             for (int i = 0; i < n; i++)
                 add(p, t[i]);
+            while (left && width-- > n)
+                add(p, ' ');
         } else if (code == 'c' && !length) {
-            while (width-- > 1)
+            while (!left && width-- > 1)
                 add(p, ' ');
             add(p, va_arg(ap, int));
+            while (left && width-- > 1)
+                add(p, ' ');
         } else {
             int neg = 0, base = 10;
             unsigned long v;
@@ -131,14 +139,16 @@ static int format(Output *p, const char *s, va_list ap) {
                     v /= base;
                 } while (v);
             }
-            width -= neg;
-            if (!zero || precision >= 0) {
-                int actual = precision > n ? precision : n;
+            width -= neg || plus;
+            int actual = precision > n ? precision : n;
+            if (!left && (!zero || precision >= 0)) {
                 while (width-- > actual)
                     add(p, ' ');
             }
             if (neg)
                 add(p, '-');
+            else if (plus)
+                add(p, '+');
             if (zero && precision < 0)
                 precision = width;
             while (precision > n) {
@@ -147,6 +157,8 @@ static int format(Output *p, const char *s, va_list ap) {
             }
             while (n)
                 add(p, digits[--n]);
+            while (left && width-- > actual)
+                add(p, ' ');
         }
     }
     if (p->stream && !p->failed)

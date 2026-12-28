@@ -1,0 +1,50 @@
+"""Linux x86-64 SysV interoperability against freestanding Clang objects."""
+from pathlib import Path
+import platform
+import shutil
+import subprocess
+import sys
+import tempfile
+
+root = Path(__file__).resolve().parents[1]
+build = Path(sys.argv[1]).resolve()
+candidate = Path(sys.argv[2]).resolve() if len(sys.argv)>2 else build/"ironc"
+if platform.system()=="Linux" and platform.machine()=="x86_64":
+    prefix=[]
+elif shutil.which("qemu-x86_64"):
+    prefix=["qemu-x86_64"]
+elif (root/"build/emulator/unicorn").is_dir():
+    prefix=[sys.executable, root/"scripts/elf_runner.py"]
+else:
+    sys.exit(77)
+if not shutil.which("clang"):
+    sys.exit(77)
+
+def run(*cmd):
+    r=subprocess.run(cmd,cwd=work,capture_output=True,timeout=30)
+    if r.returncode or r.stdout or r.stderr:
+        raise RuntimeError((cmd, r.returncode, r.stdout[:400], r.stderr[:1000]))
+
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    work=Path(tmp)
+    # Keep this test independent of the CTest runtime archive job.
+    target="--target=x86_64-linux-gnu"
+    run(candidate,target,"-fintegrated-as","-O1","-c",root/"runtime/string.c","-o","memory.o")
+    ours=[candidate,target,"-fintegrated-as","--verify-each"]
+    theirs=["clang",target,"-ffreestanding","-std=c17"]
+    count=0
+    for source,prefix_name in [(root/"acceptance/03_memory",""), (root/"tests","abi_")]:
+        for level in ("-O0","-O1"):
+            for role in ("caller","callee"):
+                path=source/(prefix_name+role+".c")
+                for name,tool in [("IronC",ours),("Clang",theirs)]:
+                    run(*tool,level,"-c",path,"-o",f"unit{prefix_name}{level}{name}{role}.o")
+            for caller,callee in (("Clang","IronC"),("IronC","Clang")):
+                a=f"unit{prefix_name}{level}{caller}caller.o"
+                b=f"unit{prefix_name}{level}{callee}callee.o"
+                exe=work/f"check{count}"
+                run(candidate,"--linux-static",f"--ld={build/'iron-ld'}","-fintegrated-as",
+                    a,b,"memory.o","-o",exe)
+                run(*prefix,exe)
+                count+=1
+    print(count,"mixed Linux ELF runs passed with Clang callers and callees")

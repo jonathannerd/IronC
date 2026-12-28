@@ -1,0 +1,121 @@
+"""Rebuild IronC, iron-as, iron-ld and libiron inside emulated Linux x86-64.
+
+Stage 1 is cross-built by the hosted binaries. All following object, assembly,
+archive and link steps execute the preceding ELF tools with in-memory files.
+"""
+from pathlib import Path
+from hashlib import sha256
+import json
+import shlex
+import subprocess
+import sys
+import tempfile
+from elf_runner import emulate
+from virtual_files import VirtualFiles
+
+root=Path(__file__).resolve().parents[1]
+build=Path(sys.argv[1] if len(sys.argv)>1 else 'build').resolve()
+dest=Path(tempfile.mkdtemp(prefix='elf-bootstrap-',dir=build))
+print(dest,flush=True)
+log=(dest/'commands.log').open('w')
+manifest=json.loads((build/'compile_commands.json').read_text())
+tools={}
+flags={}
+for tool in ('ironc','iron-as','iron-ld'):
+    tools[tool]=[]
+    for entry in manifest:
+        if f'CMakeFiles/{tool}.dir/' not in entry['command']: continue
+        path=Path(entry['file']).relative_to(root).as_posix()
+        tools[tool].append(Path(path).stem+'.o')
+        options=[a for a in shlex.split(entry['command']) if a.startswith(('-I','-D'))]
+        # Use a reproducible target path inside the guest filesystem.
+        options=['-DIRON_HEADERS="include"' if a.startswith('-DIRON_HEADERS=') else a for a in options]
+        if tool=='ironc': options.append('-DIRON_COMPILE_ONLY')
+        flags.setdefault(path,options)
+    assert tools[tool]
+runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit')]
+for path in runtime:
+    flags[path]=[]
+headers={p.relative_to(root).as_posix():p.read_bytes()
+         for directory in ('src','include','runtime') for p in (root/directory).rglob('*.h')}
+assembly={'start.o':'tests/start.s','system.o':'runtime/linux.s'}
+lib=['system.o']+[Path(path).stem+'.o' for path in runtime]
+options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
+assert len({Path(p).stem for p in flags})==len(flags)
+
+def guest(binary,args,files,out):
+    fs=VirtualFiles(files)
+    # The watchdog bounds each execution. Disabling per-instruction tracing
+    # makes the large translation units substantially faster in Unicorn.
+    rc=emulate(binary,[binary.name,*args],budget=0,fs=fs)
+    if rc or fs.stdout or fs.stderr or fs.fd or fs.dirs:
+        raise RuntimeError((binary,args,rc,fs.stdout[:400],fs.stderr[:800],fs.fd,fs.dirs))
+    key=fs.path(out)
+    if set(fs.files)!={fs.path(p) for p in files}|{key}:
+        raise RuntimeError(('guest temporary files survived',set(fs.files)-{fs.path(p) for p in files}))
+    return bytes(fs.files[key])
+
+def verify(stage):
+    cases=[('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
+           ('acceptance/05_language/varargs.c',36,b''),('examples/queens.c',0,b'1 0 0 2 10 4 40 92\n'),
+           ('tests/runtime.c',0,b'hello\n'),('tests/format.c',0,b'4294967295 00AB test -19\n'),
+           ('tests/heap.c',0,b'heap ok\n')]
+    for path,want,output in cases:
+        src=root/path
+        path=src.relative_to(root).as_posix()
+        for opt in ('-O0','-O1'):
+            cmd=[opt,'--verify-each','-c',path,'-o','test.o']
+            print(stage.name,'ironc',shlex.join(cmd),file=log,flush=True)
+            obj=guest(stage/'ironc',cmd,{**headers,path:src.read_bytes()},'test.o')
+            files={n:(stage/n).read_bytes() for n in ('start.o','libiron.a')}
+            files['test.o']=obj
+            cmd=['start.o','test.o','libiron.a','-o','test']
+            print(stage.name,'iron-ld',shlex.join(cmd),file=log,flush=True)
+            data=guest(stage/'iron-ld',cmd,files,'test')
+            path_out=stage/(src.stem+opt)
+            path_out.write_bytes(data)
+            fs=VirtualFiles({})
+            rc=emulate(path_out,[path_out.name],fs=fs)
+            assert (rc,fs.stdout,fs.stderr)==(want,output,b''),(src,opt,rc,fs.stdout,fs.stderr)
+    fs=VirtualFiles({'bad.c':b'int main(void){return 8}', 'unit.o':b'preserved'})
+    rc=emulate(stage/'ironc',['ironc','-c','bad.c','-o','unit.o'],fs=fs)
+    assert rc==1 and b'bad.c:1:' in fs.stderr and fs.files['/work/unit.o']==b'preserved'
+    assert not fs.fd and not fs.dirs and len(fs.files)==2 and not fs.stdout
+    print(stage.name,2*len(cases),'guest compile/link/run checks and one rejection passed',flush=True)
+
+prev=None
+for index in range(1,4):
+    stage=dest/f'stage{index}'
+    stage.mkdir()
+    def make(tool,args,out,inputs):
+        args=[*args,'-o',out]
+        print(stage.name,tool,shlex.join(args),file=log,flush=True)
+        target=stage/out
+        if prev is None:
+            command=[build/tool,*[str(stage/a) if a in inputs and (stage/a).exists() else a for a in args[:-1]],target]
+            p=subprocess.run(command,cwd=root,capture_output=True,timeout=60)
+            if p.returncode or p.stdout or p.stderr:
+                raise RuntimeError((command,p))
+        else:
+            data=guest(prev/tool,args,inputs,out)
+            target.write_bytes(data)
+            if out in tools: target.chmod(0o755)
+            if data!=(prev/out).read_bytes():
+                raise RuntimeError(f'first binary difference: {target}')
+        assert target.stat().st_size
+    for path,extra in flags.items():
+        inputs={**headers,path:(root/path).read_bytes()}
+        make('ironc',[*options,*extra,'-c',path],Path(path).stem+'.o',inputs)
+        print(stage.name,path,'ok',flush=True)
+    for obj,path in assembly.items():
+        make('iron-as',[path],obj,{path:(root/path).read_bytes()})
+    make('iron-ld',['--archive',*lib],'libiron.a',{n:(stage/n).read_bytes() for n in lib})
+    for tool,objs in tools.items():
+        inputs=['start.o',*objs,'libiron.a']
+        make('iron-ld',inputs,tool,{n:(stage/n).read_bytes() for n in inputs})
+    print(stage.name,len(tools['ironc']),'compiler units,',len(flags),'total C units,',
+          sha256((stage/'ironc').read_bytes()).hexdigest(),flush=True)
+    verify(stage)
+    prev=stage
+print('All three stages identical across all C and assembly objects, archive and three executables')
+print(dest)

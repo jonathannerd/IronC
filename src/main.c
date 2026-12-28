@@ -13,6 +13,8 @@ static int ntemp, integrated;
 static char *output_dir;
 
 static void cleanup(void) {
+    if (out && out != stdout)
+        fclose(out);
     while (ntemp)
         unlink(temps[--ntemp]);
     if (output_dir)
@@ -37,6 +39,9 @@ static void run(char **args) {
             fprintf(stderr, " %s", args[i]);
         fprintf(stderr, "\n");
     }
+#ifdef IRON_COMPILE_ONLY
+    fail("this freestanding build cannot start external tools");
+#else
     int pid = fork();
     if (pid < 0)
         fail("fork failed");
@@ -50,6 +55,7 @@ static void run(char **args) {
             fail("waitpid failed");
     if (status != 0)
         fail("%s failed (wait status %d)", args[0], status);
+#endif
 }
 
 static int prefix(char **av) {
@@ -170,6 +176,11 @@ int main(int argc, char **argv) {
         else
             fail("too many inputs");
     }
+#ifdef IRON_COMPILE_ONLY
+    integrated = 1;
+    if (!mode)
+        fail("freestanding build requires a compile-only mode such as -c or -S");
+#endif
     if (libm && (mode || standalone))
         fail("-lm requires a hosted link");
     if (!count || (mode && count != 1))
@@ -258,7 +269,11 @@ int main(int argc, char **argv) {
             else
                 assembly(fn);
         }
-        if (ferror(out) || (path && fclose(out)))
+        int failed = ferror(out);
+        if (path && fclose(out))
+            failed = 1;
+        out = NULL;
+        if (failed)
             fail("output write failed");
         if (!mode || mode == 3) {
             assemble(path, obj);
@@ -280,5 +295,8 @@ int main(int argc, char **argv) {
     }
     if (final && rename(final, dest))
         fail("cannot install %s", dest);
+#ifdef IRON_COMPILE_ONLY
+    exit(0);
+#endif
     return 0;
 }

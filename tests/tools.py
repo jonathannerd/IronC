@@ -49,4 +49,20 @@ with tempfile.TemporaryDirectory() as tmp:
             expected_start=(wd/'start.o').read_bytes()
         else:
             assert image==expected and expected_start==(wd/'start.o').read_bytes()
-    print('Host and IronC-built tools: 12 clean rejections, identical startup objects and Linux executables')
+        # Reversed dependency and an unused member with an unresolved external.
+        for name,body in [('main2','int foo(void); int main(void){return foo();}'),
+                          ('foo','int bar(void); int foo(void){return bar()+2;}'),
+                          ('bar','int bar(void){return 40;}'),
+                          ('extra','int absent(void);int extra(void){return absent();}')]:
+            (wd/(name+'.c')).write_text(body)
+            run(cc,'--target=x86_64-linux-gnu','-fintegrated-as','-c',name+'.c','-o',name+'.o')
+        run(linker,'--archive','bar.o','extra.o','foo.o','-o','lib.a')
+        run(linker,'start.o','main2.o','lib.a','-o','archive')
+        run(linker,'start.o','main2.o','foo.o','bar.o','-o','direct')
+        assert (wd/'direct').read_bytes()==(wd/'archive').read_bytes()
+        run(linker,'start.o','lib.a','main2.o','-o','keep',error=b'undefined symbol foo')
+        if folder==build:
+            archive=(wd/'lib.a').read_bytes()
+        else:
+            assert archive==(wd/'lib.a').read_bytes()
+    print('Host and IronC-built tools: 14 clean rejections, identical archives, startup objects and Linux executables')

@@ -18,7 +18,7 @@ struct Input {
     char *path;
     unsigned char *bytes;
     long size;
-    int count,nsyms;
+    int count,nsyms,ar_offset;
     Section *sections,*symtab,*strings;
     long *got;
     Input *next;
@@ -50,6 +50,10 @@ static Input *read_input(char *path) {
     rewind(in);
     f->bytes=alloc(f->size+1);
     if(fread(f->bytes,1,f->size,in)!=(size_t)f->size || fclose(in)) fail("cannot read %s",path);
+    return f;
+}
+static void parse_object(Input *f) {
+    char *path=f->path;
     if(memcmp(f->bytes,"\177ELF\2\1\1",7) || get(f,16,2)!=1 || get(f,18,2)!=62 || get(f,58,2)!=64)
         fail("%s: expected x86-64 ELF relocatable",path);
     long sh=get(f,40,8);
@@ -82,7 +86,6 @@ static Input *read_input(char *path) {
     }
     if(!f->symtab || f->strings->kind!=STRINGS || !f->strings->size ||
        get(f,f->strings->start+f->strings->size-1,1)) fail("%s: invalid string table",path);
-    return f;
 }
 static void layout(Input *inputs,int writable) {
     for(Input *f=inputs;f;f=f->next) {
@@ -223,6 +226,136 @@ static void segment(Buffer *h,int kind,int flags,int start,int size) {
     write_le(h,kind==1?BASE+start:0,8); write_le(h,kind==1?BASE+start:0,8);
     write_le(h,size,8); write_le(h,size,8); write_le(h,kind==1?PAGE:16,8);
 }
+typedef struct Demand Demand;
+struct Demand { char *name; int supplied,needed; Demand *next; };
+static Demand *requests[1024];
+static Demand *demand(char *name) {
+    unsigned h=0;
+    for(char *p=name;*p;p++) h=h*31+*p;
+    h%=1024;
+    for(Demand *d=requests[h];d;d=d->next) if(!strcmp(name,d->name)) return d;
+    Demand *d=alloc(sizeof(Demand));
+    d->name=name; d->next=requests[h]; requests[h]=d;
+    return d;
+}
+static int scan_symbols(Input *f,int add) {
+    for(int j=1;j<f->nsyms;j++) {
+        long pos=f->symtab->start+24*j;
+        int binding=get(f,pos+4,1)>>4;
+        if(!binding) continue;
+        int defined_here=get(f,pos+6,2)!=0;
+        Demand *d=demand(symbol_name(f,pos));
+        if(add) {
+            if(defined_here) d->supplied=1;
+            else if(binding!=2) d->needed=1;
+        } else if(defined_here && d->needed && !d->supplied) return 1;
+    }
+    return 0;
+}
+static Input **select_inputs(Input **tail,Input *file) {
+    if(memcmp(file->bytes,"!<arch>\n",8)) {
+        parse_object(file);
+        scan_symbols(file,1);
+        *tail=file;
+        return &file->next;
+    }
+    Input *members=NULL,**end=&members;
+    for(long off=8;off<file->size;) {
+        bounds(file,off,60);
+        char *h=(char *)file->bytes+off;
+        if(h[58]!='`' || h[59]!='\n') fail("%s: invalid archive header",file->path);
+        long size=strtol(slice(h+48,10),NULL,10);
+        long start=off+60;
+        bounds(file,start,size);
+        off=start+size+(size&1);
+        if(!memcmp(h,"/ ",2) || !memcmp(h,"//",2) || !memcmp(h,"/SYM64/",7)) continue;
+        char *name=slice(h,16);
+        if(!strncmp(h,"#1/",3)) {
+            long n=strtol(slice(h+3,13),NULL,10);
+            if(n<1 || n>size) fail("%s: invalid member name",file->path);
+            name=slice((char *)file->bytes+start,n);
+            start+=n; size-=n;
+        }
+        if(!strncmp(name,"__.SYMDEF",9)) continue;
+        char *space=strchr(name,' ');
+        if(space) *space=0;
+        Input *member=alloc(sizeof(Input));
+        member->bytes=file->bytes+start;
+        member->size=size; member->path=fmt("%s(%s)",file->path,name);
+        if(size<64) fail("%s: truncated archive member",member->path);
+        parse_object(member);
+        *end=member;
+        end=&member->next;
+    }
+    // Traditional left-to-right archives. Rescan until the selected
+    // members have introduced no further resolvable dependencies.
+    int changed=1;
+    while(changed) {
+        changed=0;
+        Input **cursor=&members;
+        while(*cursor) {
+            Input *f=*cursor;
+            if(!scan_symbols(f,0)) { cursor=&f->next; continue; }
+            *cursor=f->next;
+            scan_symbols(f,1);
+            f->next=NULL; *tail=f; tail=&f->next;
+            changed=1;
+        }
+    }
+    return tail;
+}
+static void big_endian(Buffer *b,unsigned value) {
+    for(int j=3;j>=0;j--) write_le(b,value>>(8*j),1);
+}
+static void member_header(Buffer *b,char *name,long size) {
+    char *h=fmt("%-16s%-12d%-6d%-6d%-8s%-10ld`\n",name,0,0,0,"100644",size);
+    if(strlen(h)!=60) fail("invalid archive member header");
+    append_data(b,h,60);
+}
+static void save_buffer(char *path,Buffer *buf,int executable_mode) {
+    char *tmp=fmt("%s.XXXXXX",path);
+    int fd=mkstemp(tmp);
+    if(fd<0) fail("cannot create output");
+    pending=tmp; atexit(cleanup);
+    FILE *out=fdopen(fd,"wb");
+    if(!out || fwrite(buf->data,1,buf->len,out)!=(size_t)buf->len || fclose(out))
+        fail("failed to write output");
+    if((executable_mode && chmod(tmp,0755)) || rename(tmp,path)) fail("cannot install %s",path);
+    pending=NULL;
+}
+static void archive(Input *inputs,char *path) {
+    Buffer names={0},members={0},index={0};
+    int count=0;
+    for(Input *f=inputs;f;f=f->next) {
+        f->ar_offset=members.len;
+        char *base=strrchr(f->path,'/');
+        base=base?base+1:f->path;
+        if(strlen(base)>15 || strchr(base,' ')) fail("archive writer requires simple names up to 15 bytes");
+        member_header(&members,fmt("%s/",base),f->size);
+        append_data(&members,f->bytes,f->size);
+        if(f->size&1) write_le(&members,10,1);
+        for(int j=1;j<f->nsyms;j++) {
+            long p=f->symtab->start+24*j;
+            if(!(get(f,p+4,1)>>4) || !get(f,p+6,2)) continue;
+            char *name=symbol_name(f,p);
+            append_data(&names,name,strlen(name)+1); count++;
+        }
+    }
+    int size=4+4*count+names.len;
+    append_data(&index,"!<arch>\n",8);
+    member_header(&index,"/",size);
+    big_endian(&index,count);
+    for(Input *f=inputs;f;f=f->next) {
+        for(int j=1;j<f->nsyms;j++) {
+            long p=f->symtab->start+24*j;
+            if((get(f,p+4,1)>>4) && get(f,p+6,2)) big_endian(&index,68+size+(size&1)+f->ar_offset);
+        }
+    }
+    append_data(&index,names.data,names.len);
+    if(size&1) write_le(&index,10,1);
+    append_data(&index,members.data,members.len);
+    save_buffer(path,&index,0);
+}
 static void executable(long entry,int data,char *path) {
     if(entry<BASE+PAGE || entry>=BASE+data) fail("entry outside executable segment");
     Buffer h={0};
@@ -235,28 +368,37 @@ static void executable(long entry,int data,char *path) {
     segment(&h,1,6,data,image.len-data);
     segment(&h,0x6474e551,6,0,0);
     memcpy(image.data,h.data,h.len);
-    char *tmp=fmt("%s.XXXXXX",path);
-    int fd=mkstemp(tmp);
-    if(fd<0) fail("cannot create executable");
-    pending=tmp; atexit(cleanup);
-    FILE *out=fdopen(fd,"wb");
-    if(!out || fwrite(image.data,1,image.len,out)!=(size_t)image.len || fclose(out))
-        fail("failed to write executable");
-    if(chmod(tmp,0755) || rename(tmp,path)) fail("cannot install %s",path);
-    pending=NULL;
+    save_buffer(path,&image,1);
 }
 int main(int argc,char **argv) {
     Input *files=NULL,**tail=&files;
     char *output="a.out",*entry="_start";
+    int make_archive=0;
+    char *paths[1024];
+    int count=0;
     for(int i=1;i<argc;i++) {
+        if(!strcmp(argv[i],"--archive")) { make_archive=1; continue; }
         if(!strcmp(argv[i],"-static")) continue;
         if(!strcmp(argv[i],"-m") && i+1<argc && !strcmp(argv[i+1],"elf_x86_64")) { i++; continue; }
         if(!strcmp(argv[i],"-o") && i+1<argc) output=argv[++i];
         else if(!strcmp(argv[i],"-e") && i+1<argc) entry=argv[++i];
         else if(*argv[i]=='-') fail("unsupported linker option %s",argv[i]);
-        else { *tail=read_input(argv[i]); tail=&(*tail)->next; }
+        else if(count<1024) paths[count++]=argv[i];
+        else fail("too many linker inputs");
+    }
+    demand(entry)->needed=1;
+    for(int j=0;j<count;j++) {
+        char *a=realpath(paths[j],NULL),*b=realpath(output,NULL);
+        if(a && b && !strcmp(a,b)) fail("output matches input");
+        free(a); free(b);
+        Input *f=read_input(paths[j]);
+        if(make_archive) {
+            parse_object(f);
+            *tail=f; tail=&f->next;
+        } else tail=select_inputs(tail,f);
     }
     if(!files) fail("expected ELF object files");
+    if(make_archive) { archive(files,output); return 0; }
     write_le(&image,0,PAGE);
     layout(files,0); pad(&image,PAGE);
     int data=image.len;

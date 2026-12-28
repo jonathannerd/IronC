@@ -161,11 +161,11 @@ int main(int argc, char **argv) {
     }
     for(int i=0;i<count;i++) {
         char *file=input[i], *ext=strrchr(file,'.');
-        if (!mode && ext && !strcmp(ext,".o")) {
+        if (!mode && ext && (!strcmp(ext,".o") || !strcmp(ext,".a"))) {
             link[n++]=*file=='/'?file:fmt("./%s",file);
             continue;
         }
-        if (!ext || strcmp(ext,".c")) fail("expected .c or .o file: %s",file);
+        if (!ext || strcmp(ext,".c")) fail("expected .c, .o or .a file: %s",file);
         Token *tokens=preprocess(file);
         char *path=mode && mode!=3 ? final : temp("/tmp/ironc");
         out=path?fopen(path,"w"):stdout;

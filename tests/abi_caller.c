@@ -15,5 +15,8 @@ int main(void) {
     if(overflow(1,2,3,4,5,a,7)!=68) return 5;
     if(sse(1,2,3,4,5,6,7,8,9)!=5.0) return 6;
     if(sum(9,1,1.0,2,0.5,3,1.0,4,0.5,5,1.0,6,0.5,7,1.0,8,0.5,9,1.0)!=35.0) return 7;
+    Flags flags={6,-7,258,42};
+    Flags flipped=flip(flags);
+    if(flipped.a!=7 || flipped.b!=-9 || flipped.c!=317 || flipped.d!=42) return 8;
     return 0;
 }

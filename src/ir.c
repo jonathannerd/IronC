@@ -53,6 +53,36 @@ static int constant(Type *t,long val) {
     i->val=val;
     return i->dst;
 }
+static int word_op(int op,int a,int b,Type *t) {
+    Inst *i=value(op,t,a,b);
+    i->from=t;
+    return i->dst;
+}
+// Move the field sign bit into bit 63, then extend while shifting back.
+static int extract_bits(Type *t,int raw,int shift) {
+    int left=constant(tint,64-shift-t->bits);
+    int right=constant(tint,64-t->bits);
+    int high=word_op(SHL,raw,left,tulong);
+    int bits=word_op(SHR,high,right,t->uns?tulong:tlong);
+    return value(MOVE,t,bits,0)->dst;
+}
+static Type *storage(Type *t) {
+    if(!t->bits) return t;
+    Type *word=alloc(sizeof(Type));
+    *word=*t;
+    word->boolean=0; word->bits=0; word->shift=0;
+    return word;
+}
+static int store_bits(Type *t,int addr_id,int val) {
+    unsigned long mask=((1UL<<t->bits)-1)<<t->shift;
+    int raw=value(LOAD,storage(t),addr_id,0)->dst;
+    int keep=word_op('&',raw,constant(tulong,~mask),tulong);
+    int put=word_op(SHL,val,constant(tint,t->shift),tulong);
+    put=word_op('&',put,constant(tulong,mask),tulong);
+    int merged=word_op('|',keep,put,tulong);
+    emit(STORE,storage(t),addr_id,merged);
+    return extract_bits(t,val,0);
+}
 static int lower_node(Node *n) {
     if(!n) return 0;
     if(ended()) mark(label());
@@ -63,7 +93,8 @@ static int lower_node(Node *n) {
     if(op==VAR || op==DEREF || op==LITERAL) {
         int a=addr(n);
         if(t->kind==ARRAY || t->kind==FUNC || t->kind==RECORD) return a;
-        return value(LOAD,t,a,0)->dst;
+        int raw=value(LOAD,storage(t),a,0)->dst;
+        return t->bits?extract_bits(t,raw,t->shift):raw;
     }
     if(op==ZERO) {
         emit(ZERO,t,addr(n->a),0);
@@ -122,7 +153,10 @@ static int lower_node(Node *n) {
     }
     if(op=='=' || op==UPDATE) {
         int a=addr(n->a), old=0;
-        if(op==UPDATE) old=value(LOAD,t,a,0)->dst;
+        if(op==UPDATE) {
+            old=value(LOAD,storage(t),a,0)->dst;
+            if(t->bits) old=extract_bits(t,old,t->shift);
+        }
         int b=lower_node(n->b);
         if(op==UPDATE) {
             Type *u=n->arithmetic;
@@ -139,7 +173,8 @@ static int lower_node(Node *n) {
                 convert->from=u; b=convert->dst;
             }
         }
-        emit(STORE,t,a,b);
+        if(t->bits) b=store_bits(t,a,b);
+        else emit(STORE,t,a,b);
         return n->post?old:b;
     }
     int x=lower_node(n->a);

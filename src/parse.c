@@ -1,6 +1,6 @@
 #include "iron.h"
 Type *tint,*tlong,*tuint,*tulong,*tchar,*tvoid;
-static Type *tdouble,*tfloat,*tbool;
+static Type *tdouble,*tfloat,*tbool,*tschar,*tll,*tull;
 static Type *tshort,*tuchar,*tushort;
 static Token *tok;
 static Function *fn;
@@ -91,7 +91,13 @@ static int typename_start(void) {
 }
 static Type *qualify(Type *t,int ro,int vol) {
     if(!ro && !vol) return t;
-    Type *q=alloc(sizeof(Type)); *q=*t; q->ro|=ro; q->vol|=vol;
+    Type *q=alloc(sizeof(Type)); *q=*t;
+    if(t->kind==ARRAY) { q->base=qualify(t->base,ro,vol); return q; }
+    if(t->kind==RECORD && !t->size) {
+        q->variants=t->origin->variants;
+        t->origin->variants=q;
+    }
+    q->ro|=ro; q->vol|=vol;
     return q;
 }
 static Type *record(void);
@@ -110,7 +116,7 @@ static Type *spec(void) {
         else if(take("double")) { if(l) error(tok,"long double not supported"); t=tdouble; }
         else if(take("float")) t=tfloat;
         else if(take("_Bool")) t=tbool;
-        else if(take("char")) t=u?tuchar:tchar;
+        else if(take("char")) t=u?tuchar:sg?tschar:tchar;
         else if(take("void")) t=tvoid;
         else if(is("struct") || is("union") || is("enum")) t=record();
         else {
@@ -121,7 +127,7 @@ static Type *spec(void) {
     }
     if(u+sg>1 || n>1 || sh>1 || l>2 || (sh && l)) error(tok,"invalid type combination");
     if(!t && !u && !sg && !n && !sh && !l) error(tok,"expected type");
-    if(!t) t=l?(u?tulong:tlong):sh?(u?tushort:tshort):(u?tuint:tint);
+    if(!t) t=l==2?(u?tull:tll):l?(u?tulong:tlong):sh?(u?tushort:tshort):(u?tuint:tint);
     return qualify(t,ro,vol);
 }
 static Type *decaytype(Type *t) {
@@ -196,7 +202,7 @@ static Node *var(Symbol *s) {
 static Node *cast(Node *x,Type *t) {
     if(x->type==t) return x;
     if(t->kind!=VOID && (x->type->kind==RECORD || t->kind==RECORD) &&
-       (x->type->kind!=t->kind || x->type->fields!=t->fields))
+       (x->type->kind!=t->kind || x->type->origin!=t->origin))
         error(tok,"incompatible aggregate conversion");
     if(x->type->kind==VOID && t->kind!=VOID) error(tok,"void value used");
     return node(CAST,t,x,NULL);
@@ -206,7 +212,7 @@ static Node *decay(Node *x) {
     return t==x->type?x:node(ADDR,t,x,NULL);
 }
 static Type *promote(Type *t) {
-    return t->kind==INT && t->size<4?tint:t;
+    return t->kind==INT && (t->size<4 || (t->bits && t->bits<32))?tint:t;
 }
 static Type *common(Type *a,Type *b) {
     a=promote(a); b=promote(b);
@@ -239,6 +245,7 @@ static Node *binary(int op,Node *a,Node *b) {
     Type *u=a->type,*v=b->type;
     if(op==',') return node(op,v,a,b);
     if(u->kind==VOID || v->kind==VOID) error(tok,"void operand");
+    if(u->kind==RECORD || v->kind==RECORD) error(tok,"non-scalar operand");
     if(op==LAND || op==LOR) return node(op,tint,a,b);
     if(op=='+' && v->kind==PTR && u->kind!=PTR) return binary(op,b,a);
     if((op=='+' || op=='-') && u->kind==PTR) {
@@ -263,7 +270,64 @@ static Node *update(Node *x,int op,Node *y,int post) {
     r->val=op; r->post=post; r->arithmetic=m->type;
     return r;
 }
+static int compatible(Type *a,Type *b) {
+    if(a==b) return 1;
+    if(a->kind!=b->kind) return 0;
+    if(a->kind==PTR)
+        return a->base->ro==b->base->ro && a->base->vol==b->base->vol && compatible(a->base,b->base);
+    if(a->kind==ARRAY) return (!a->len || !b->len || a->len==b->len) && compatible(a->base,b->base);
+    if(a->kind==RECORD) return a->origin==b->origin;
+    if(a->kind==FUNC) {
+        if(!compatible(a->base,b->base)) return 0;
+        if(a->unspecified || b->unspecified) return 1;
+        if(a->variadic!=b->variadic) return 0;
+        Param *p=a->params,*q=b->params;
+        while(p && q) {
+            if(!compatible(p->type,q->type)) return 0;
+            p=p->next; q=q->next;
+        }
+        return !p && !q;
+    }
+    return a->uns==b->uns && a->size==b->size && a->boolean==b->boolean && a->flavor==b->flavor;
+}
+static Node *convert(Node *x,Type *t) {
+    Type *from=x->type;
+    if(t->kind==PTR && from->kind==PTR) {
+        Type *a=t->base,*b=from->base;
+        if((!a->ro && b->ro) || (!a->vol && b->vol)) error(tok,"conversion discards qualifiers");
+        if(a->kind!=VOID && b->kind!=VOID && !compatible(a,b)) error(tok,"incompatible pointer types");
+    } else if(t->kind==PTR) {
+        if(from->kind!=INT || constant_expr(x)!=0) error(tok,"invalid pointer conversion");
+    } else if(from->kind==PTR && !t->boolean && t->kind!=VOID) error(tok,"invalid implicit conversion from pointer");
+    return cast(x,t);
+}
+static Node *generic_selection(void) {
+    need("(");
+    Type *control=decaytype(expr(2)->type);
+    need(",");
+    Node *match=NULL,*fallback=NULL;
+    Param *seen=NULL;
+    do {
+        if(take("default")) {
+            if(fallback) error(tok,"duplicate default association");
+            need(":"); fallback=expr(2);
+        } else {
+            Type *choice=declarator(spec(),NULL);
+            if(!choice->size) error(tok,"incomplete generic association");
+            for(Param *q=seen;q;q=q->next)
+                if(compatible(q->type,choice)) error(tok,"duplicate generic association");
+            Param *item=alloc(sizeof(Param)); item->type=choice; item->next=seen; seen=item;
+            need(":");
+            Node *candidate=expr(2);
+            if(!choice->ro && !choice->vol && compatible(control,choice)) match=candidate;
+        }
+    } while(take(","));
+    need(")");
+    if(!match && !fallback) error(tok,"no matching generic association");
+    return match?match:fallback;
+}
 static Node *atom(void) {
+    if(take("_Generic")) return generic_selection();
     Token *t=tok;
     if(take("(")) {
         Node *x=expr(1);
@@ -298,7 +362,7 @@ static Node *atom(void) {
         tok=t->next;
         if(v>4294967295UL || (v>2147483647 && !u && t->s[0]!='0')) l=1;
         if(v>9223372036854775807UL || (!l && v>2147483647)) u=1;
-        return num(v,l?(u?tulong:tlong):(u?tuint:tint));
+        return num(v,l==2?(u?tull:tll):l?(u?tulong:tlong):(u?tuint:tint));
     }
     if(t->kind==STR || t->kind==CHARACTER) {
         int n;
@@ -340,6 +404,7 @@ static Type *record(void) {
     if(!tag || (is("{") && tag->level!=depth)) {
         tag=alloc(sizeof(Tag)); tag->name=name?name->s:"";
         tag->type=en?tint:type(RECORD,0,0);
+        if(!en) tag->type->origin=tag->type;
         tag->level=depth;
         if(name) { tag->next=tags; tags=tag; }
     }
@@ -361,23 +426,49 @@ static Type *record(void) {
     }
     if(t->fields || t->kind!=RECORD) error(tok,"duplicate or conflicting tag");
     t->isunion=un; t->align=1;
+    int cursor=0;
     Field **tail=&t->fields;
     while(!take("}")) {
         Type *base=spec();
         do {
             Token *id=NULL;
             Type *ft=declarator(base,&id);
-            if(!id || ft==t || !ft->size) error(tok,"invalid field");
+            if(ft==t || !ft->size || ft->size>100000000) error(tok,"invalid field");
             Field *f=alloc(sizeof(Field));
+            if(take(":")) {
+                if(ft->kind!=INT || (ft->size!=4 && !ft->boolean)) error(tok,"unsupported bit-field base");
+                int unit=ft->size*8;
+                long width=constant_expr(expr(2));
+                if(width<0 || width>(ft->boolean?1:unit) || (!width && id)) error(tok,"invalid bit-field width");
+                if(un) cursor=0;
+                if(!width || cursor%unit+width>unit) cursor=align_up(cursor,unit);
+                f->offset=(cursor/unit)*ft->size;
+                Type *bits=alloc(sizeof(Type)); *bits=*ft;
+                bits->bits=width; bits->shift=cursor%unit;
+
+                ft=bits;
+                cursor+=width;
+                if((cursor+7)/8>t->size) t->size=(cursor+7)/8;
+                if(!id) continue;
+            } else {
+                if(!id) error(tok,"expected member name");
+                f->offset=un?0:align_up(t->size,ft->align);
+                if(f->offset+ft->size>t->size) t->size=f->offset+ft->size;
+                if(t->size>100000000) error(tok,"record too large");
+                cursor=t->size*8;
+            }
+            for(Field *prev=t->fields;prev;prev=prev->next)
+                if(!strcmp(prev->name,id->s)) error(id,"duplicate field");
             f->name=id->s; f->type=ft;
-            f->offset=un?0:align_up(t->size,ft->align);
             if(ft->align>t->align) t->align=ft->align;
-            if(f->offset+ft->size>t->size) t->size=f->offset+ft->size;
             *tail=f; tail=&f->next;
         } while(take(","));
         need(";");
     }
     t->size=align_up(t->size,t->align);
+    for(Type *q=t->variants;q;q=q->variants) {
+        q->fields=t->fields; q->size=t->size; q->align=t->align; q->isunion=t->isunion;
+    }
     return t;
 }
 static Field *field(Type *t,Token *name) {
@@ -405,7 +496,7 @@ static Node *postfix(Node *x) {
                 do {
                     Node *arg=decay(expr(2));
                     if(!p && !ft->variadic && !ft->unspecified) error(tok,"too many arguments");
-                    *tail=cast(arg,p?p->type:arg->type->kind==REAL?tdouble:promote(arg->type));
+                    *tail=convert(arg,p?p->type:arg->type->kind==REAL?tdouble:promote(arg->type));
                     tail=&(*tail)->next;
                     if(p) p=p->next;
                 } while(take(","));
@@ -475,7 +566,7 @@ static Node *unary(void) {
     }
     if(take("sizeof")) {
         Type *t=paren_type()?typename_paren():unary()->type;
-        if(!t->size) error(tok,"invalid sizeof operand");
+        if(!t->size || t->bits) error(tok,"invalid sizeof operand");
         return num(t->size,tulong);
     }
     if(paren_type()) {
@@ -485,7 +576,7 @@ static Node *unary(void) {
     }
     if(take("&")) {
         Node *x=unary();
-        if(!lvalue(x)) error(tok,"expected lvalue");
+        if(!lvalue(x) || x->type->bits) error(tok,"expected addressable lvalue");
         return node(ADDR,ptr(x->type),x,NULL);
     }
     if(take("*")) return deref(unary());
@@ -525,7 +616,7 @@ static Node *expr(int min) {
         } else if(p==2) {
             writable(x);
             Node *y=decay(expr(p));
-            if(op=='=') x=node('=',x->type,x,cast(y,x->type));
+            if(op=='=') x=node('=',x->type,x,convert(y,x->type));
             else x=update(x,op,y,0);
         } else x=binary(op,x,expr(p+1));
     }
@@ -584,7 +675,7 @@ static Init *initializer(Init *tail,Type *t,int off) {
     }
     if(!take("{")) {
         if(t->kind==ARRAY) error(tok,"expected array initializer");
-        return leaf(tail,t,off,cast(decay(expr(2)),t));
+        return leaf(tail,t,off,convert(decay(expr(2)),t));
     }
     int index=0,max=0;
     Field *f=t->fields;
@@ -649,6 +740,13 @@ static void static_init(Symbol *s) {
             r->offset=i->offset; r->addend=v; r->sym=sym;
             r->next=s->relocs; s->relocs=r;
         } else {
+            if(i->type->bits) {
+                unsigned long old=0;
+                for(int j=0;j<i->type->size;j++)
+                    old|=(unsigned long)(unsigned char)s->bytes[i->offset+j]<<(8*j);
+                unsigned long mask=((1UL<<i->type->bits)-1)<<i->type->shift;
+                v=(old&~mask)|((v<<i->type->shift)&mask);
+            }
             for(int j=0;j<i->type->size;j++) s->bytes[i->offset+j]=v>>(8*j);
         }
     }
@@ -785,7 +883,7 @@ static Node *statement(void) {
             Node *value=decay(expr(1));
             if(t->kind==VOID && (!void_return || value->type->kind!=VOID))
                 error(tok,"return expression in void function");
-            x->a=cast(value,t);
+            x->a=convert(value,t);
         } else if(t->kind!=VOID) error(tok,"expected return value");
         need(";");
         return x;
@@ -832,6 +930,9 @@ static Node *statement(void) {
 static void init_types(Token *tokens) {
     tok=tokens; tags=NULL; names=NULL; globals=NULL; fn=NULL;
     tbool=type(INT,1,1); tbool->boolean=1;
+    tschar=type(INT,1,0); tschar->flavor=1;
+    tll=type(INT,8,0); tull=type(INT,8,1);
+    tll->flavor=tull->flavor=2;
     tdouble=type(REAL,8,0); tfloat=type(REAL,4,0);
     tint=type(INT,4,0); tuint=type(INT,4,1);
     tlong=type(INT,8,0); tulong=type(INT,8,1);
@@ -870,7 +971,9 @@ Function *parse(Token *tokens) {
                 b->sym->internal=internal;
             }
             Symbol *s=b->sym;
-            if(!s || s->type->kind!=t->kind) error(name,"conflicting declaration");
+            if(!s || !compatible(s->type,t)) error(name,"conflicting declaration of %s",name->s);
+            if(s->type->kind==FUNC && s->type->unspecified && !t->unspecified) s->type=t;
+            if(s->type->kind==ARRAY && !s->type->len && t->len) s->type=t;
             if(t->kind!=FUNC) {
                 if(!ext) s->defined=1;
                 if(take("=")) { s->type=t; static_init(s); }

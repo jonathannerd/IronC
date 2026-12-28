@@ -36,3 +36,9 @@ long overflow(long a,long b,long c,long d,long e,Two v,long k) {
 double sse(double a,double b,double c,double d,double e,double f,double g,double h,double i) {
     return a-b+c-d+e-f+g-h+i;
 }
+Flags flip(Flags f) {
+    f.a++;
+    f.b-=2;
+    f.c^=63;
+    return f;
+}

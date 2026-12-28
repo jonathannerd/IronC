@@ -27,8 +27,8 @@ struct Reloc { int offset; long addend; Symbol *sym; Reloc *next; };
 typedef struct Param Param;
 struct Param { Type *type; Token *name; Param *next; };
 struct Type {
-    int kind, size, align, uns, ro, vol, boolean;
-    Type *base;
+    int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor;
+    Type *base,*origin,*variants;
     Param *params;
     int variadic, unspecified, len, isunion;
     Field *fields;

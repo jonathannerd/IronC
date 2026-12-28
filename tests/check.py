@@ -210,4 +210,27 @@ with tempfile.TemporaryDirectory() as tmp:
     int main(void){unsigned char c=255; c+=2; short x=3; x*=1.75;
     return (d==-6.0 && a==3 && f==2.75f && c==1 && x==5)?21:9;}''',21)
     reject('typedef struct {int i;} S;int main(void){S p=1;}')
+    check('''struct S{unsigned x:3; int y:5; unsigned :0; unsigned z:10;};
+    static struct S v={.y=-5,.x=6,.z=913};
+    int main(void){int n=12; int p=v.x++;int q=(v.x=n);
+    return sizeof(v)==8 && p==6 && q==4 && v.y==-5 && v.z==913 && v.x==4?42:1;}''',42)
+    reject('struct S{int i:2;}; int f(void){struct S s; return sizeof s.i;}')
+    reject('struct S{unsigned i:33;};')
+    reject('struct S{unsigned i:8;};void f(void){struct S s; &s.i;}')
+    check('''#define id(x) _Generic((x), int: 2, char:3, signed char:4, long long:5, long:6, default:7)
+    int main(void){int n=1;int v=id(n++)+id(1L)+id(1LL)+id((char)0)+id((signed char)0)+id(0.5);
+    return n+v;}''',28)
+    check('''int main(void){int a=0; _Generic(a, int:a, default:a)=42; return a;}''',42)
+    check('''struct F{ _Bool a:1; _Bool b:1; };
+    int main(void){struct F f={0,1};int a=f.a; f.a=2; return a*4+f.a+2*f.b;}''',3)
+    reject('int f(int);int f(double);')
+    reject('int main(void){const int a=2; int *p=&a; *p=9;}')
+    reject('int main(void){int x=1;double *p=&x;}')
+    reject('int main(void){return _Generic(1, int:1, signed:2);}')
+    reject('int main(void){return _Generic(1, double:1);}')
+    check('''typedef struct Data Data; int read(const Data *p);
+    static const Data *alias;
+    struct Data {int key;};
+    int read(const Data *p){alias=p;return alias->key;}
+    int main(void){Data d={42}; return read(&d);}''',42)
     print(f'{cases} independent checks passed')

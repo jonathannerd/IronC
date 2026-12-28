@@ -34,7 +34,7 @@ struct Type {
     Field *fields;
 };
 enum { NUM=256, RET, VAR, DEREF, ADDR, CAST, CALL, COND, BLOCK, IF, LOOP, JUMP, LABEL,
-    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG, PHI, SWITCH, LITERAL };
+    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG, PHI, SWITCH, LITERAL, FNEG };
 struct Symbol {
     char *name;
     Type *type;
@@ -51,6 +51,7 @@ struct Node {
     Symbol *sym;
     long val;
     int label, end, post;
+    Type *arithmetic;
 };
 struct Function {
     char *name;

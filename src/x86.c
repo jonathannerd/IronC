@@ -132,6 +132,10 @@ static void floating(Inst *i) {
     char *d=i->type->size==4?"ss":"sd";
     int op=i->op;
     line("  movq %%rax, %%xmm0");
+    if(op==FNEG) {
+        line("  btcq $%d, %%rax",i->type->size*8-1);
+        return;
+    }
     if(op==CAST) {
         if(i->from->kind!=REAL) {
             if(i->from->size==8 && i->from->uns) {

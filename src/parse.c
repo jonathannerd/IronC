@@ -199,6 +199,9 @@ static Node *var(Symbol *s) {
 }
 static Node *cast(Node *x,Type *t) {
     if(x->type==t) return x;
+    if(t->kind!=VOID && (x->type->kind==RECORD || t->kind==RECORD) &&
+       (x->type->kind!=t->kind || x->type->fields!=t->fields))
+        error(tok,"incompatible aggregate conversion");
     if(x->type->kind==VOID && t->kind!=VOID) error(tok,"void value used");
     return node(CAST,t,x,NULL);
 }
@@ -259,8 +262,9 @@ static Node *binary(int op,Node *a,Node *b) {
 static Node *update(Node *x,int op,Node *y,int post) {
     writable(x);
     Node *m=binary(op,x,y);
+    if(x->type->kind==PTR && m->type->kind!=PTR) error(tok,"invalid pointer update");
     Node *r=node(UPDATE,x->type,x,m->b);
-    r->val=op; r->post=post;
+    r->val=op; r->post=post; r->arithmetic=m->type;
     return r;
 }
 static Node *atom(void) {
@@ -490,7 +494,11 @@ static Node *unary(void) {
     }
     if(take("*")) return deref(unary());
     if(take("!")) return binary(EQ,unary(),num(0,tint));
-    if(take("-")) return binary('-',num(0,tint),unary());
+    if(take("-")) {
+        Node *x=unary();
+        if(x->type->kind==REAL) return node(FNEG,x->type,x,NULL);
+        return binary('-',num(0,tint),x);
+    }
     if(take("+")) return binary('+',num(0,tint),unary());
     if(take("~")) return binary('^',num(-1,tint),unary());
     if(take("++")) return update(unary(),'+',num(1,tint),0);
@@ -637,7 +645,7 @@ static void static_init(Symbol *s) {
     s->bytes=alloc(s->type->size);
     for(Init *i=head.next;i;i=i->next) {
         Symbol *sym=NULL;
-        unsigned long v=address_expr(i->value,&sym);
+        unsigned long v=i->type->kind==PTR?address_expr(i->value,&sym):constant_expr(i->value);
         if(i->type->size>8 || i->offset+i->type->size>s->type->size) error(tok,"invalid static initializer");
         if(sym) {
             if(i->type->size!=8) error(tok,"invalid address size");

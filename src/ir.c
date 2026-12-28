@@ -125,9 +125,19 @@ static int lower_node(Node *n) {
         if(op==UPDATE) old=value(LOAD,t,a,0)->dst;
         int b=lower_node(n->b);
         if(op==UPDATE) {
-            Inst *calc=value(n->val,t,old,b);
-            calc->from=n->b->type;
+            Type *u=n->arithmetic;
+            int lhs=old;
+            if(t!=u) {
+                Inst *extend=value(CAST,u,old,0);
+                extend->from=t; lhs=extend->dst;
+            }
+            Inst *calc=value(n->val,u,lhs,b);
+            calc->from=u;
             b=calc->dst;
+            if(t!=u) {
+                Inst *convert=value(CAST,t,b,0);
+                convert->from=u; b=convert->dst;
+            }
         }
         emit(STORE,t,a,b);
         return n->post?old:b;
@@ -176,7 +186,7 @@ void lower(Function *f) {
 char *opname(int op) {
     if(op<256) return fmt("%c",op);
     static char *names[]={"const","ret","var","deref","addr","cast","call","cond","block",
-        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi","switch","literal"};
+        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi","switch","literal","fneg"};
     return names[op-NUM];
 }
 void dump(Function *f) {

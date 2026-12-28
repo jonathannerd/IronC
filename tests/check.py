@@ -203,4 +203,10 @@ with tempfile.TemporaryDirectory() as tmp:
     r=run(cc,'unit.c','-o','./unit.c',status=1)
     assert src.read_bytes()==old and b'input' in r.stderr
     cases+=1
+    check(pathlib.Path(__file__).with_name('conversion.c').read_text(),stdout=b'2.00 7 2.50 2147483647\n')
+    check('''static float f=2.5 + 0.25; static int a=(int)3.5;
+    static double d=-1.5 * 4;
+    int main(void){unsigned char c=255; c+=2; short x=3; x*=1.75;
+    return (d==-6.0 && a==3 && f==2.75f && c==1 && x==5)?21:9;}''',21)
+    reject('typedef struct {int i;} S;int main(void){S p=1;}')
     print(f'{cases} independent checks passed')

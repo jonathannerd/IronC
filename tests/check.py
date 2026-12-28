@@ -143,4 +143,31 @@ with tempfile.TemporaryDirectory() as tmp:
     return 10*a+b;}''',21)
     check('''int main(void){int n=3;int *p=&n;
     int x=(*p)?(n=7):(n=9); if(x==7) n+=3; else n=1; return n;}''',10)
+    check('''int n;
+    int f(int i){++n;return i;}
+    int main(void){int s=0;
+      for(int i=0;i<5;i++){
+        switch(f(i)){
+          case 0:s+=1;
+          case 1:s+=3;break;
+          default:s+=8;break;
+          case 3:continue;
+        }
+        ++s;
+      }
+      return s+n;
+    }''',32)
+    check('''int main(void){int a=0; goto end; start: a+=4; end: if(a<19) goto start; return a;}''',20)
+    check('''#include <stdbool.h>
+    typedef struct {int j; long l;} T;
+    _Static_assert(_Alignof(T)==8,"alignment");
+    int main(void){T *p=&(T){.l=42}; bool x=256;
+    return p->l+x+(bool)0.5;}''',44)
+    reject('int f(void){goto missing;return 0;}')
+    reject('int f(int a){switch(a){case 5:case 2+3:return 0;}return 1;}')
+    reject('_Static_assert(0,"failure");')
+    loops=fold.parents[1]/'02_control/loops.c'
+    ssa=run(cc,'--emit-ssa',loops,stdout=None).stdout
+    assert b'phi.i32 [B' in ssa
+    cases+=1
     print(f'{cases} independent checks passed')

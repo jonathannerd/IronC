@@ -15,6 +15,10 @@ static char *reg(int size) {
 }
 static void widen(Type *t) {
     if(t->kind==RECORD || t->kind==REAL) return;
+    if(t->boolean) {
+        line("  testq %%rax, %%rax");
+        line("  setne %%al");
+    }
     if(t->size==1) line("  mov%cbq %%al, %%rax",t->uns?'z':'s');
     if(t->size==2) line("  mov%cwq %%ax, %%rax",t->uns?'z':'s');
     if(t->size==4) line(t->uns?"  movl %%eax, %%eax":"  movslq %%eax, %%rax");
@@ -145,6 +149,9 @@ static void floating(Inst *i) {
                 line("  cvtsi2%sq %%rax, %%xmm0",d);
                 line("L%d:",done);
             } else line("  cvtsi2%sq %%rax, %%xmm0",d);
+        } else if(i->type->boolean) {
+            line(i->from->size==4?"  shll $1, %%eax":"  shlq $1, %%rax");
+            return;
         } else if(i->type->kind!=REAL) {
             if(i->type->size==8 && i->type->uns) {
                 int small=label(),done=label();

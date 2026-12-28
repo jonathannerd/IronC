@@ -1,6 +1,7 @@
 #include "iron.h"
 // Arithmetic is performed on unsigned bits, then normalized to target width.
 long normalize(Type *t,unsigned long x) {
+    if(t->boolean) return x!=0;
     if(t->size>=8 || !t->size) return x;
     int bits=t->size*8;
     unsigned long sign=1UL<<(bits-1);

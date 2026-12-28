@@ -15,6 +15,7 @@ static Inst *value(int op,Type *t,int x,int y) {
 }
 static int lower_node(Node *n);
 static int addr(Node *n) {
+    if(n->op==LITERAL) { lower_node(n->a); return addr(n->b); }
     if(n->op==DEREF) return lower_node(n->a);
     if(n->type->kind==RECORD && n->op!=VAR) return lower_node(n);
     if(n->op!=VAR) error(n->at,"not addressable");
@@ -59,7 +60,7 @@ static int lower_node(Node *n) {
     int op=n->op;
     if(op==NUM) return constant(t,n->val);
     if(op==ADDR) return addr(n->a);
-    if(op==VAR || op==DEREF) {
+    if(op==VAR || op==DEREF || op==LITERAL) {
         int a=addr(n);
         if(t->kind==ARRAY || t->kind==FUNC || t->kind==RECORD) return a;
         return value(LOAD,t,a,0)->dst;
@@ -70,6 +71,23 @@ static int lower_node(Node *n) {
     }
     if(op==BLOCK) {
         for(Node *p=n->a;p;p=p->next) lower_node(p);
+        return 0;
+    }
+    if(op==LABEL) { mark(n->label); lower_node(n->a); return 0; }
+    if(op==SWITCH) {
+        int x=lower_node(n->a);
+        Type *tst=n->a->type;
+        for(Node *p=n->c;p;p=p->case_next) {
+            int y=constant(tst,p->val), next=label();
+            Inst *cmp=value(EQ,tint,x,y);
+            cmp->from=tst;
+            Inst *br=emit(BR,tint,cmp->dst,0);
+            br->yes=p->label; br->no=next;
+            mark(next);
+        }
+        jump(n->label?n->label:n->end);
+        lower_node(n->b);
+        mark(n->end);
         return 0;
     }
     if(op==LOOP) {
@@ -158,7 +176,7 @@ void lower(Function *f) {
 char *opname(int op) {
     if(op<256) return fmt("%c",op);
     static char *names[]={"const","ret","var","deref","addr","cast","call","cond","block",
-        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi"};
+        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi","switch","literal"};
     return names[op-NUM];
 }
 void dump(Function *f) {

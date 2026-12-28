@@ -1,6 +1,6 @@
 #include "iron.h"
 Type *tint,*tlong,*tuint,*tulong,*tchar,*tvoid;
-static Type *tdouble,*tfloat;
+static Type *tdouble,*tfloat,*tbool;
 static Type *tshort,*tuchar,*tushort;
 static Token *tok;
 static Function *fn;
@@ -89,7 +89,7 @@ static Node *statement(void);
 static Type *declarator(Type *base,Token **name);
 static int typename_start(void) {
     Binding *b=lookup(tok->s);
-    return (b && b->alias) || is("double") || is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
+    return (b && b->alias) || is("_Bool") || is("double") || is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
         is("unsigned") || is("signed") || is("void") || is("const") || is("volatile");
 }
 static Type *qualify(Type *t,int ro,int vol) {
@@ -112,6 +112,7 @@ static Type *spec(void) {
         else if(take("long")) l++;
         else if(take("double")) { if(l) error(tok,"long double not supported"); t=tdouble; }
         else if(take("float")) t=tfloat;
+        else if(take("_Bool")) t=tbool;
         else if(take("char")) t=u?tuchar:tchar;
         else if(take("void")) t=tvoid;
         else if(is("struct") || is("union") || is("enum")) t=record();
@@ -223,7 +224,7 @@ static Node *deref(Node *x) {
     if(x->type->kind!=PTR || x->type->base->kind==VOID) error(tok,"expected pointer to object or function");
     return node(DEREF,x->type->base,x,NULL);
 }
-static int lvalue(Node *x) { return x->op==VAR || x->op==DEREF; }
+static int lvalue(Node *x) { return x->op==VAR || x->op==DEREF || x->op==LITERAL; }
 static void writable(Node *x) {
     if(!lvalue(x) || x->type->ro || x->type->kind==ARRAY || x->type->kind==FUNC)
         error(tok,"expected modifiable lvalue");
@@ -425,6 +426,21 @@ static Type *typename_paren(void) {
     need(")");
     return t;
 }
+static void static_init(Symbol *s);
+static Node *auto_init(Symbol *s);
+static Node *literal(Type *t) {
+    if(t->kind==FUNC || t->kind==VOID) error(tok,"invalid compound literal");
+    if(!fn) {
+        Symbol *s=global(fmt("Lcompound%d",label()),t);
+        s->internal=1;
+        static_init(s);
+        return var(s);
+    }
+    Symbol *s=alloc(sizeof(Symbol));
+    s->name=fmt("compound%d",label()); s->local=1; s->type=t;
+    Node *x=node(LITERAL,t,auto_init(s),var(s));
+    return x;
+}
 static Node *unary(void) {
     if(is("__builtin_va_start") || is("__builtin_va_arg")) {
         int start=is("__builtin_va_start");
@@ -443,6 +459,11 @@ static Node *unary(void) {
         need(")");
         return node(VAARG,t,ap,NULL);
     }
+    if(take("_Alignof")) {
+        Type *t=typename_paren();
+        if(!t->align) error(tok,"invalid alignment operand");
+        return num(t->align,tulong);
+    }
     if(take("sizeof")) {
         Type *t=paren_type()?typename_paren():unary()->type;
         if(!t->size) error(tok,"invalid sizeof operand");
@@ -450,6 +471,7 @@ static Node *unary(void) {
     }
     if(paren_type()) {
         Type *t=typename_paren();
+        if(is("{")) return postfix(literal(t));
         return cast(decay(unary()),t);
     }
     if(take("&")) {
@@ -644,7 +666,77 @@ static Node *declaration(void) {
     need(";");
     return x;
 }
+typedef struct Target Target;
+struct Target { Token *name; int id,defined; Target *next; };
+static Target *targets;
+static Node *switch_node;
+static int goto_target(Token *name,int define) {
+    Target *p=targets;
+    while(p && strcmp(p->name->s,name->s)) p=p->next;
+    if(!p) {
+        p=alloc(sizeof(Target)); p->name=name; p->id=label();
+        p->next=targets; targets=p;
+    }
+    if(define && p->defined) error(name,"duplicate label");
+    if(define) p->defined=1;
+    return p->id;
+}
+static void assertion(void) {
+    need("(");
+    long value=constant_expr(expr(2));
+    need(",");
+    if(tok->kind!=STR) error(tok,"expected assertion message");
+    if(!value) error(tok,"static assertion failed: %s",tok->s);
+    tok=tok->next;
+    need(")"); need(";");
+}
 static Node *statement(void) {
+    if(take("_Static_assert")) {
+        assertion();
+        return node(BLOCK,tvoid,NULL,NULL);
+    }
+    if(take("goto")) {
+        Node *n=node(JUMP,tvoid,NULL,NULL);
+        n->label=goto_target(ident(),0);
+        need(";");
+        return n;
+    }
+    if(take("switch")) {
+        Node *old=switch_node;
+        int prev=brk;
+        Node *x=node(SWITCH,tvoid,test(),NULL);
+        if(x->a->type->kind!=INT) error(tok,"switch requires integer");
+        x->a=cast(x->a,promote(x->a->type));
+        switch_node=x;
+        x->end=brk=label();
+        x->b=statement();
+        switch_node=old; brk=prev;
+        return x;
+    }
+    if(is("case") || is("default")) {
+        if(!switch_node) error(tok,"label outside switch");
+        Node *n=node(LABEL,tvoid,NULL,NULL);
+        n->label=label();
+        if(take("case")) {
+            n->val=normalize(switch_node->a->type,constant_expr(expr(2)));
+            for(Node *p=switch_node->c;p;p=p->case_next)
+                if(p->val==n->val) error(tok,"duplicate case");
+            n->case_next=switch_node->c; switch_node->c=n;
+        } else {
+            need("default");
+            if(switch_node->label) error(tok,"duplicate default");
+            switch_node->label=n->label;
+        }
+        need(":"); n->a=statement();
+        return n;
+    }
+    if(tok->kind==IDENT && !strcmp(tok->next->s,":")) {
+        Node *n=node(LABEL,tvoid,NULL,NULL);
+        n->label=goto_target(ident(),1);
+        need(":"); n->a=statement();
+        return n;
+    }
+
     if(take("{")) {
         enter();
         Node *x=block();
@@ -700,6 +792,7 @@ static Node *statement(void) {
 }
 static void init_types(Token *tokens) {
     tok=tokens; tags=NULL; names=NULL; globals=NULL; fn=NULL;
+    tbool=type(INT,1,1); tbool->boolean=1;
     tdouble=type(REAL,8,0); tfloat=type(REAL,4,0);
     tint=type(INT,4,0); tuint=type(INT,4,1);
     tlong=type(INT,8,0); tulong=type(INT,8,1);
@@ -717,6 +810,7 @@ Function *parse(Token *tokens) {
     init_types(tokens);
     Function *result=NULL,**tail=&result;
     while(tok->kind) {
+        if(take("_Static_assert")) { assertion(); continue; }
         int internal=take("static"), ext=take("extern"), alias=take("typedef");
         Type *base=spec();
         if(take(";")) continue;
@@ -751,7 +845,9 @@ Function *parse(Token *tokens) {
                 *param=local(p->name,p->type);
                 param=&(*param)->param;
             }
+            targets=NULL;
             fn->body=block();
+            for(Target *p=targets;p;p=p->next) if(!p->defined) error(p->name,"undefined label %s",p->name->s);
             leave();
             fn=NULL;
             break;

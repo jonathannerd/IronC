@@ -399,4 +399,13 @@ with tempfile.TemporaryDirectory() as tmp:
     frames=re.findall(rb'movq %rsp, %rbp\s+subq \$(\d+), %rsp',assembly)
     assert len(frames)==4 and max(map(int,frames))<=256,frames
     cases+=1
+    check("""int visited; volatile int v; _Atomic int a;
+    int tick(void){++visited;return 9;}
+    int main(void){int n=tick()*0; n+=0&tick(); n+=tick()%1;
+        n+=0*v; n+=a&0;return visited+n;}""",3)
+    ir=run(cc,'--emit-ir','-O1','--verify-each','unit.c',stdout=None).stdout
+    main=ir.split(b'func main')[1]
+    assert main.count(b'call.')==3 and main.count(b'load.i32')>=3
+    assert b'*.i32' not in main and b'%.i32' not in main
+    cases+=1
     print(f'{cases} independent checks passed')

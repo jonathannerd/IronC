@@ -2,7 +2,7 @@
 
 int opt, verify_each, report, emit_ssa, phi_count, promoted;
 int hoisted;
-static int folded, simplified, branches, unreachable, dead;
+static int folded, simplified, reduced, branches, unreachable, dead;
 
 static int terminal(int op) {
     return op == JUMP || op == BR || op == RET;
@@ -167,14 +167,46 @@ static int *uses(Function *f) {
     }
     return u;
 }
-static void fold(Function *f) {
+// For integer operations, use unsigned bit patterns at the IR width. Signed
+// division rounds toward zero, so only unsigned powers become right shifts.
+// Insert a fresh constant: value numbering may have shared the original.
+static int strength(Function *f, Inst *prev, Inst *i, unsigned long c) {
+    if (!i->from || i->from->kind != INT || i->type->kind != INT || !i->y)
+        return 0;
+    int op = i->op;
+    if ((!c && (op == '*' || op == '&')) || (c == 1 && op == '%')) {
+        i->op = NUM;
+        i->val = i->x = i->y = 0;
+        i->from = NULL;
+        return 1;
+    }
+    if (op != '*' && !((op == '/' || op == '%') && i->from->uns))
+        return 0;
+    if (c < 2 || (c & (c - 1)))
+        return 0;
+    int shift = 0;
+    for (unsigned long bits = c; bits > 1; bits >>= 1)
+        shift++;
+    Inst *literal = alloc(sizeof(Inst));
+    literal->op = NUM;
+    literal->type = op == '%' ? i->from : tint;
+    literal->val = op == '%' ? (long)(c - 1) : shift;
+    literal->dst = slot(f, 8, 8);
+    prev->next = literal;
+    literal->next = i;
+    i->op = op == '%' ? '&' : op == '*' ? SHL : SHR;
+    i->y = literal->dst;
+    return 1;
+}
+static void fold(Function *f, int final) {
     int n = count_slots(f);
     int *defs = alloc(n * sizeof(int));
     Inst **known = alloc(n * sizeof(Inst *));
     for (Inst *i = f->first; i; i = i->next)
         if (i->dst)
             defs[i->dst / 8]++;
-    for (Inst *i = f->first; i; i = i->next) {
+    Inst *prev = NULL;
+    for (Inst *i = f->first; i; prev = i, i = i->next) {
         Inst *a = known[i->x / 8], *b = known[i->y / 8];
         if (i->op == BR && a) {
             i->op = JUMP;
@@ -187,6 +219,15 @@ static void fold(Function *f) {
         if (!i->dst || i->type->kind == REAL || i->type->kind == RECORD ||
             (i->from && i->from->kind == REAL))
             continue;
+        if (a && !b && i->y &&
+            (i->op == '*' || i->op == '&' || i->op == '+' || i->op == '|' || i->op == '^') &&
+            i->from && i->from->kind == INT) {
+            int tmp = i->x;
+            i->x = i->y;
+            i->y = tmp;
+            b = a;
+            a = NULL;
+        }
         long r;
         if (a && (!i->y || b) && evaluate(i->op, i->from, a->val, b ? b->val : 0, &r)) {
             i->op = NUM;
@@ -201,7 +242,8 @@ static void fold(Function *f) {
             i->y = 0;
             i->from = NULL;
             simplified++;
-        }
+        } else if (final && b && strength(f, prev, i, b->val))
+            reduced++;
         if (i->op == NUM && defs[i->dst / 8] == 1) {
             i->val = normalize(i->type, i->val);
             known[i->dst / 8] = i;
@@ -267,7 +309,7 @@ void optimize(Function *f) {
     long before = 0, after = 0;
     hoisted = assigned = spills = 0;
     propagated = numbered = promoted = phi_count = 0;
-    folded = simplified = branches = unreachable = dead = 0;
+    folded = simplified = reduced = branches = unreachable = dead = 0;
     for (; f; f = f->next) {
         verify(f);
         if (!opt) {
@@ -275,7 +317,7 @@ void optimize(Function *f) {
             after = before;
             continue;
         }
-        fold(f);
+        fold(f, 0);
         if (verify_each)
             verify(f);
         prune(f);
@@ -289,8 +331,12 @@ void optimize(Function *f) {
             continue;
         if (verify_each)
             verify(f);
-        fold(f);
+        fold(f, 1);
+        if (verify_each)
+            verify(f);
         prune(f);
+        if (verify_each)
+            verify(f);
         eliminate(f);
         verify(f);
         allocate_registers(f);
@@ -299,10 +345,11 @@ void optimize(Function *f) {
     }
     if (report)
         fprintf(stderr,
-                "O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values "
+                "O%d: folded %d, simplified %d, reduced %d, branches %d, unreachable blocks %d, "
+                "dead values "
                 "%d, promoted %d, phis %d, propagated %d, reused %d, hoisted %d, register values "
                 "%d, spills %d, fixed frames %ld -> %ld bytes\n",
-                opt, folded, simplified, branches, unreachable, dead, promoted, phi_count,
+                opt, folded, simplified, reduced, branches, unreachable, dead, promoted, phi_count,
                 propagated, numbered, hoisted, assigned, spills, before, after);
 }
 void dump_cfg(Function *f) {

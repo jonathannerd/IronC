@@ -15,7 +15,7 @@ ld=build/'iron-ld'
 runner=shutil.which('qemu-x86_64')
 prefix=[runner] if runner else []
 if not runner and (root/'build/emulator/unicorn').is_dir():
-    runner='Unicorn CPU emulation with write/exit hooks'
+    runner='Unicorn CPU emulation with write/exit/memory hooks'
     prefix=[sys.executable,root/'scripts/elf_runner.py']
 linux=platform.system()=='Linux' and platform.machine()=='x86_64'
 def run(*cmd,output=b''):
@@ -27,11 +27,11 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     lib=work/'libiron.a'
     flags=['-fintegrated-as','-O1','--verify-each']
     parts=[root/'runtime/string.c',root/'runtime/io.c']
-    for part in parts:
+    for part in parts+[root/'runtime/heap.c',root/'runtime/math.c',root/'runtime/format.c']:
         run(cc,*flags,'--target=x86_64-linux-gnu','-c',part,'-o',part.stem+'.o')
     run(assembler,root/'runtime/linux.s','-o','system.o')
-    run(ld,'--archive','system.o','string.o','io.o','-o',lib)
-    for source,expected in [('tests/runtime.c',b'hello\n'),('examples/queens.c',b'1 0 0 2 10 4 40 92\n'),
+    run(ld,'--archive','system.o','string.o','io.o','heap.o','math.o','format.o','-o',lib)
+    for source,expected in [('tests/format.c',b'4294967295 00AB test -19\n'),('tests/heap.c',b'heap ok\n'),('tests/runtime.c',b'hello\n'),('examples/queens.c',b'1 0 0 2 10 4 40 92\n'),
                             ('acceptance/03_memory/string.c',b'IronC\n')]:
         path=root/source
         demo=work/path.stem
@@ -46,9 +46,9 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             os.replace(demo,build/'queens-demo')
             os.replace(elf,build/'queens-demo-linux')
     os.replace(lib,build/'libiron.a')
-print('Three host runs and three standalone Linux links passed')
+print('Five host runs and five standalone Linux links passed')
 if not linux and not runner:
     print('Linux runtime execution blocked')
 
 else:
-    print('Executed 3 runtime ELF programs via','native Linux' if linux else runner)
+    print('Executed 5 runtime ELF programs via','native Linux' if linux else runner)

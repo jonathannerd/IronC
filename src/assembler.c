@@ -78,15 +78,16 @@ static void fix(Name *sym, int kind, long addend) {
     write_le(section_data, 0, kind == ABS64 ? 8 : 4);
 }
 static void reg_name(Operand *op) {
-    static char *names[] = {"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi", "r8",  "r9",
-                            "r10", "r11", "r12", "r13", "r14", "r15", "eax", "ecx", "edx", "ebx",
-                            "esp", "ebp", "esi", "edi", "ax",  "cx",  "dx",  "bx",  "sp",  "bp",
-                            "si",  "di",  "al",  "cl",  "dl",  "bl",  NULL};
+    static char *names[] = {"rax",  "rcx",  "rdx",  "rbx",  "rsp",  "rbp", "rsi", "rdi", "r8",
+                            "r9",   "r10",  "r11",  "r12",  "r13",  "r14", "r15", "eax", "ecx",
+                            "edx",  "ebx",  "esp",  "ebp",  "esi",  "edi", "r8d", "r9d", "r10d",
+                            "r11d", "r12d", "r13d", "r14d", "r15d", "ax",  "cx",  "dx",  "bx",
+                            "sp",   "bp",   "si",   "di",   "al",   "cl",  "dl",  "bl",  NULL};
     char *s = word();
     for (int j = 0; names[j]; j++) {
         if (eq(names[j], s)) {
-            op->r = j < 16 ? j : j % 8;
-            op->width = j < 16 ? 8 : j < 24 ? 4 : j < 32 ? 2 : 1;
+            op->r = j < 32 ? j % 16 : j % 8;
+            op->width = j < 16 ? 8 : j < 32 ? 4 : j < 40 ? 2 : 1;
             return;
         }
     }
@@ -189,7 +190,10 @@ static void move(char *op, Operand *a, Operand *b) {
         else
             encode(102, 1, 0x0f6e, b->r, a);
     } else if (a->kind == IMM) {
-        if (b->kind == REG) {
+        if (width == 8 && !eq(op, "movabsq") && a->val >= -2147483648L && a->val <= 2147483647L) {
+            encode(0, 1, 199, 0, b);
+            write_le(section_data, a->val, 4);
+        } else if (b->kind == REG) {
             rex(width == 8, 0, b->r);
             put(184 + (b->r & 7));
             write_le(section_data, a->val, width);
@@ -366,8 +370,9 @@ static void instruction(char *op) {
         if (!eq(base, binary[j]))
             continue;
         if (a->kind == IMM) {
-            encode(0, wide, byte ? 128 : 129, j, b);
-            write_le(section_data, a->val, byte ? 1 : 4);
+            int small = a->val >= -128 && a->val < 128;
+            encode(0, wide, byte ? 128 : small ? 131 : 129, j, b);
+            write_le(section_data, a->val, byte || small ? 1 : 4);
         } else if (a->kind == REG)
             encode(0, wide, j * 8 + !byte, a->r, b);
         else if (b->kind == REG)

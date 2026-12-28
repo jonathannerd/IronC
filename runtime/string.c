@@ -9,7 +9,8 @@ size_t strlen(const char *s) {
 }
 char *strcpy(char *dst, const char *src) {
     char *p = dst;
-    while ((*p++ = *src++) != 0) {}
+    while ((*p++ = *src++) != 0) {
+    }
     return dst;
 }
 char *strchr(const char *s, int c) {
@@ -65,5 +66,51 @@ void *memset(void *dst, int value, size_t n) {
     unsigned char *a = dst;
     for (size_t i = 0; i < n; ++i)
         a[i] = (unsigned char)value;
+    return dst;
+}
+void *memchr(const void *ptr, int c, size_t n) {
+    const unsigned char *p = ptr;
+    for (size_t i = 0; i < n; i++)
+        if (p[i] == (unsigned char)c)
+            return (void *)(p + i);
+    return NULL;
+}
+size_t strspn(const char *s, const char *accept) {
+    size_t i = 0;
+    while (s[i] && strchr(accept, s[i]))
+        i++;
+    return i;
+}
+size_t strcspn(const char *s, const char *reject) {
+    size_t i = 0;
+    while (s[i] && !strchr(reject, s[i]))
+        i++;
+    return i;
+}
+char *strpbrk(const char *s, const char *accept) {
+    s += strcspn(s, accept);
+    return *s ? (char *)s : NULL;
+}
+char *strstr(const char *s, const char *needle) {
+    size_t n = strlen(needle);
+    if (!n)
+        return (char *)s;
+    for (; *s; s++)
+        if (!strncmp(s, needle, n))
+            return (char *)s;
+    return NULL;
+}
+char *strncpy(char *dst, const char *src, size_t n) {
+    size_t i = 0;
+    while (i < n && src[i]) {
+        dst[i] = src[i];
+        i++;
+    }
+    while (i < n)
+        dst[i++] = 0;
+    return dst;
+}
+char *strcat(char *dst, const char *src) {
+    strcpy(dst + strlen(dst), src);
     return dst;
 }

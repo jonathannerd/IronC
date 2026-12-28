@@ -8,6 +8,8 @@ from pathlib import Path
 import argparse
 import os
 import subprocess
+import platform
+import shutil
 import sys
 import tarfile
 import tempfile
@@ -32,6 +34,8 @@ parser.add_argument("--vendor", type=Path, default=root/"build/vendor")
 parser.add_argument("--out", type=Path, default=root/"build/upstream")
 parser.add_argument("--fetch", action="store_true")
 parser.add_argument("--project", choices=projects, action="append")
+parser.add_argument("--linux", action="store_true", help="build freestanding LZ4 + zlib and SQLite")
+parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
 args = parser.parse_args()
 args.out = args.out.resolve()
 args.out.mkdir(exist_ok=True, parents=True)
@@ -137,6 +141,64 @@ def build(name, base, mode):
             assert b"large_inflate(): OK" in output and b"inflate with dictionary: hello, hello!" in output
     return output
 
+def freestanding():
+    if args.project:
+        parser.error("--linux builds both test executables together")
+    cc = args.compiler.resolve()
+    tools = args.tools.resolve() if args.tools else cc.parent
+    subprocess.run([sys.executable, root/"scripts/runtime.py", tools], timeout=120, check=True)
+    native = platform.system()=="Linux" and platform.machine()=="x86_64"
+    runner = shutil.which("qemu-x86_64")
+    if native:
+        prefix = []
+    elif runner:
+        prefix = [runner]
+    elif (root/"build/emulator/unicorn").exists():
+        prefix = [sys.executable, root/"scripts/elf_runner.py", "--large"]
+    else:
+        prefix = None
+    with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+        base = Path(tmp)
+        z = extract("zlib",base)
+        l = extract("lz4",base)
+        db = extract("sqlite",base)
+        parts = "adler32 compress crc32 deflate inffast inflate inftrees trees uncompr zutil".split()
+        comp_sources = [z/(part+".c") for part in parts] + [l/"lz4.c", tests/"compress.c"]
+        comp_flags = ["-I",z,"-I",l,"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
+        sql_flags = ["-I",db,"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
+                     "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME",
+                     "-mlong-double-64"]
+        workloads = [
+            ("compress",comp_flags,comp_sources,
+             b"LZ4 8192 bytes ok\nzlib 8192 bytes ok, bad checksum rejected\n"),
+            ("sqlite",sql_flags,[db/"sqlite3.c",tests/"sql.c"],
+             b"1000|500500|500.5|row-0001|row-1000\n0|199|99699\n1|200|99900\n"
+             b"2|200|100100\n3|200|100300\n4|200|100500\nIronC|3.46.1\nok\n")]
+        def run(*cmd, output=b""):
+            p = subprocess.run(cmd,cwd=base,capture_output=True,timeout=90)
+            if (p.returncode,p.stdout,p.stderr)!=(0,output,b""):
+                raise RuntimeError((cmd,p.returncode,p.stdout[:500],p.stderr[:1000]))
+        for name, flags, files, expected in workloads:
+            for mode in ("-O0","-O1"):
+                exe = base/(name+mode)
+                opts = [mode,"--verify-each","-fintegrated-as","--target=x86_64-linux-gnu"]
+                objects = []
+                for i, file in enumerate(files):
+                    obj = base/f"{name}{mode}.{i}.o"
+                    run(cc,*opts,*flags,"-c",file,"-o",obj)
+                    objects.append(obj)
+                run(cc,"--linux-static","--ld="+str(tools/"iron-ld"),"-fintegrated-as",
+                    *objects,tools/"libiron.a","-o",exe)
+                if prefix is None:
+                    print(name,mode,"linked, execution blocked")
+                else:
+                    run(*prefix,exe,output=expected)
+                    print(name,mode,"matched full output via",prefix or "native Linux",flush=True)
+            os.replace(exe,args.out/(name+"-linux"))
+
+if args.linux:
+    freestanding()
+    sys.exit(0)
 for name in args.project or projects:
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         base = Path(tmp)

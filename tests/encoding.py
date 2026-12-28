@@ -52,7 +52,10 @@ def compare(task):
         asm=d/'unit.s'
         our=d/'ours.o'
         other=d/'clang.o'
-        run(cc,'--target=x86_64-linux-gnu',*flags,'-S',source,'-o',asm)
+        if source.suffix=='.s':
+            asm=source
+        else:
+            run(cc,'--target=x86_64-linux-gnu',*flags,'-S',source,'-o',asm)
         run(build/'iron-as',asm,'-o',our)
         run('clang','--target=x86_64-linux-gnu','-x','assembler','-c',asm,'-o',other)
         a=list(instructions(our))
@@ -65,16 +68,16 @@ def compare(task):
         if source.stem=='dispatch':
             rel=run(dump,'-r',our)
             assert rel.count(b'R_X86_64_64')==2 and b'square' in rel and b'step' in rel
-        if source.stem=='string':
+        if source.parent.name=='03_memory' and source.stem=='string':
             rel=run(dump,'-r',our)
             assert b'R_X86_64_GOTPCREL' in rel and b'puts' in rel
         return len(a)
-cases=[]
+cases=[(root/'runtime/linux.s',[]),(root/'tests/start.s',[])]
 for row in json.loads((build/'compile_commands.json').read_text()):
     if 'CMakeFiles/ironc.dir/' in row['command']:
         flags=[a for a in shlex.split(row['command']) if a.startswith(('-D','-I'))]
         cases.append((Path(row['file']),['-O1',*flags]))
-for f in sorted((root/'acceptance').glob('*/*.c'))+list((root/'tests').glob('abi*.c'))+[root/'tests/conversion.c',root/'tests/atomic.c']:
+for f in sorted((root/'acceptance').glob('*/*.c'))+list((root/'runtime').glob('*.c'))+list((root/'tests').glob('abi*.c'))+[root/'tests/conversion.c',root/'tests/atomic.c']:
     if f.stem not in ('bad_break','missing_semi','unknown_name','const_write'):
         cases.extend([(f,['-O0']),(f,['-O1'])])
 with ThreadPoolExecutor(max_workers=3) as pool:

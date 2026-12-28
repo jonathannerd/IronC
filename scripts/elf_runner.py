@@ -1,4 +1,4 @@
-"""Run trusted static x86-64 ELF tests on Unicorn. Only write and exit are modeled.
+"""Run trusted static x86-64 ELF tests on Unicorn. Only write, exit and private anonymous memory are modeled.
 
 This is an optional CPU emulator test, not a Linux kernel or a C interpreter.
 Install the wheel in an isolated build directory. See docs/STATUS.md.
@@ -12,9 +12,10 @@ root=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(root/'build/emulator'))
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_INSN
 from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RDI,
-                              UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP)
+                              UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP, UC_X86_REG_R8,
+                              UC_X86_REG_R9, UC_X86_REG_R10)
 
-def emulate(file, arguments):
+def emulate(file, arguments, budget=100_000_000):
     image=file.read_bytes()
     if image[:7]!=b'\x7fELF\x02\x01\x01' or image[16:20]!=b'\x02\0>\0':
         raise ValueError('expected x86-64 ELF executable')
@@ -48,13 +49,33 @@ def emulate(file, arguments):
     cpu.mem_write(rsp,struct.pack('<'+'Q'*len(stack),*stack))
     cpu.reg_write(UC_X86_REG_RSP,rsp)
     status=None
+    next_mapping=0x100000000
+    mappings={}
     def syscall(uc,_):
-        nonlocal status
+        nonlocal status,next_mapping
         number=uc.reg_read(UC_X86_REG_RAX)
         arg=uc.reg_read(UC_X86_REG_RDI)
         if number in (60,231):
             status=arg&255
             uc.emu_stop()
+        elif number==9:
+            size=uc.reg_read(UC_X86_REG_RSI)
+            opts=tuple(uc.reg_read(reg) for reg in (UC_X86_REG_RDX,UC_X86_REG_R10,UC_X86_REG_R8,UC_X86_REG_R9))
+            if arg or opts!=(3,34,0xffffffffffffffff,0) or size%4096 or not size:
+                raise RuntimeError("expected private anonymous RW pages")
+            if sum(mappings.values())+size>64*1024*1024:
+                uc.reg_write(UC_X86_REG_RAX, -12)
+                return
+            uc.mem_map(next_mapping,size,3)
+            mappings[next_mapping]=size
+            uc.reg_write(UC_X86_REG_RAX,next_mapping)
+            next_mapping+=size+4096
+        elif number==11:
+            size=uc.reg_read(UC_X86_REG_RSI)
+            if mappings.pop(arg,None)!=size:
+                raise RuntimeError("unexpected munmap")
+            uc.mem_unmap(arg,size)
+            uc.reg_write(UC_X86_REG_RAX,0)
         elif number==1 and arg in (1,2):
             size=uc.reg_read(UC_X86_REG_RDX)
             if size>1048576:
@@ -66,10 +87,17 @@ def emulate(file, arguments):
         else:
             raise RuntimeError(f'unsupported syscall {number}')
     cpu.hook_add(UC_HOOK_INSN,syscall,None,1,0,UC_X86_INS_SYSCALL)
-    cpu.emu_start(entry,0,timeout=12_000_000,count=100_000_000)
+    cpu.emu_start(entry,0,timeout=12_000_000,count=budget)
     if status is None:
         raise RuntimeError('program did not exit before execution limit')
     return status
 
 if __name__=='__main__':
-    sys.exit(emulate(Path(sys.argv[1]),sys.argv[1:]))
+    import argparse
+    parser=argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--large",action="store_true",help="larger bounded workload such as SQLite")
+    parser.add_argument("binary",type=Path)
+    parser.add_argument("args",nargs=argparse.REMAINDER)
+    options=parser.parse_args()
+    budget=1_500_000_000 if options.large else 100_000_000
+    sys.exit(emulate(options.binary,[str(options.binary),*options.args],budget))

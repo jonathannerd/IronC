@@ -8,6 +8,8 @@ static Function *fn;
 static Symbol *func_name;
 Symbol *globals;
 static int brk, cont, serial;
+static int local_bound;
+static Symbol *vla, *break_vla, *continue_vla, *switch_vla;
 int label(void) {
     return ++serial;
 }
@@ -233,20 +235,58 @@ static Type *decaytype(Type *t) {
         return ptr(t);
     return t;
 }
+// Distinguish dynamic bounds before calling the diagnostic constant evaluator.
+// A constant conditional or short circuit need not evaluate the other arm.
+static int fixed_bound(Node *x) {
+    if (x->op == NUM)
+        return 1;
+    if (x->op == CAST || x->op == FNEG)
+        return fixed_bound(x->a);
+    if (x->op == COND || x->op == LAND || x->op == LOR) {
+        if (!fixed_bound(x->a))
+            return 0;
+        long v = constant_expr(x->a);
+        if (x->a->type->kind == REAL)
+            v = (unsigned long)v << (x->a->type->size == 4 ? 33 : 1);
+        if (x->op == COND)
+            return fixed_bound(v ? x->b : x->c);
+        if ((x->op == LAND && !v) || (x->op == LOR && v))
+            return 1;
+        return fixed_bound(x->b);
+    }
+    if ((x->op < 256 && strchr("+-*/%&|^<>", x->op)) || (x->op >= EQ && x->op <= SHR))
+        return fixed_bound(x->a) && fixed_bound(x->b);
+    return 0;
+}
 static Type *suffix(Type *base) {
     if (take("[")) {
         int n = 0;
+        Node *length = NULL;
         if (!take("]")) {
-            Node *length = expr(2);
+            int allow = local_bound;
+            local_bound = 0;
+            length = expr(2);
+            local_bound = allow;
             if (length->type->kind != INT)
                 error(tok, "expected integer array bound");
-            long size = constant_expr(length);
-            if (size <= 0 || size > 100000000)
-                error(tok, "expected constant array bound");
-            n = size;
+            if (!allow || fixed_bound(length)) {
+                long size = constant_expr(length);
+                if (size <= 0 || size > 100000000)
+                    error(tok, "expected positive array bound");
+                n = size;
+            }
             need("]");
         }
-        return array(suffix(base), n);
+        Type *inner = suffix(base);
+        if ((!length || n) && !inner->bound)
+            return array(inner, n);
+        if (!length || (!inner->size && !inner->bound) || inner->flexible)
+            error(tok, "invalid variable array element or bound");
+        Type *t = type(ARRAY, 0, 0);
+        t->base = inner;
+        t->align = inner->align;
+        t->bound = length;
+        return t;
     }
     if (!take("("))
         return base;
@@ -268,7 +308,10 @@ static Type *suffix(Type *base) {
         }
         take("register");
         Param *p = alloc(sizeof(Param));
+        int allow = local_bound;
+        local_bound = 0;
         p->type = decaytype(declarator(spec(), &p->name));
+        local_bound = allow;
         *tail = p;
         tail = &p->next;
     } while (take(","));
@@ -381,10 +424,20 @@ static void writable(Node *x) {
     if (!lvalue(x) || has_const(x->type) || x->type->kind == ARRAY || x->type->kind == FUNC)
         error(tok, "expected modifiable lvalue");
 }
+static Node *object_bytes(Type *t) {
+    if (t->extent)
+        return node(CAST, tulong, var(t->extent), NULL);
+    if (t->bound)
+        return node('*', tulong, cast(t->bound, tulong), object_bytes(t->base));
+    if (!t->size)
+        error(tok, "incomplete object type");
+    return num(t->size, tulong);
+}
 static Node *scale(Node *x, Type *p) {
-    if (x->type->kind != INT || !p->base->size)
+    if (x->type->kind != INT || (!p->base->size && !p->base->extent))
         error(tok, "invalid pointer arithmetic");
-    return node('*', tlong, cast(x, tlong), num(p->base->size, tlong));
+    return node('*', tlong, cast(x, tlong),
+                p->base->extent ? cast(object_bytes(p->base), tlong) : num(p->base->size, tlong));
 }
 static int compatible(Type *a, Type *b);
 static Node *binary(int op, Node *a, Node *b) {
@@ -403,9 +456,11 @@ static Node *binary(int op, Node *a, Node *b) {
         return binary(op, b, a);
     if ((op == '+' || op == '-') && u->kind == PTR) {
         if (op == '-' && v->kind == PTR) {
-            if (!u->base->size || !compatible(u->base, v->base))
+            if ((!u->base->size && !u->base->extent) || !compatible(u->base, v->base))
                 error(tok, "pointer subtraction requires compatible complete types");
-            return node('/', tlong, node('-', tlong, a, b), num(u->base->size, tlong));
+            return node('/', tlong, node('-', tlong, a, b),
+                        u->base->extent ? cast(object_bytes(u->base), tlong)
+                                        : num(u->base->size, tlong));
         }
         return node(op, u, a, scale(b, u));
     }
@@ -906,7 +961,7 @@ static Type *typename_paren(void) {
 static void static_init(Symbol *s);
 static Node *auto_init(Symbol *s);
 static Node *literal(Type *t) {
-    if (t->kind == FUNC || t->kind == VOID)
+    if (t->kind == FUNC || t->kind == VOID || t->bound)
         error(tok, "invalid compound literal");
     if (!fn) {
         Symbol *s = global(fmt("Lcompound%d", label()), t);
@@ -979,10 +1034,23 @@ static Node *unary(void) {
         return num(t->align, tulong);
     }
     if (take("sizeof")) {
-        Type *t = paren_type() ? typename_paren() : unary()->type;
-        if (!t->size || t->bits)
+        Node *operand = NULL;
+        Type *t;
+        if (paren_type()) {
+            int allow = local_bound;
+            local_bound = fn != NULL;
+            t = typename_paren();
+            local_bound = allow;
+        } else {
+            operand = unary();
+            t = operand->type;
+        }
+        if (t->bits)
             error(tok, "invalid sizeof operand");
-        return num(t->size, tulong);
+        Node *size = object_bytes(t);
+        if (operand && t->bound)
+            return node(',', tulong, operand, size);
+        return size;
     }
     if (paren_type()) {
         Type *t = typename_paren();
@@ -1092,7 +1160,20 @@ static Node *expr(int min) {
     }
 }
 
+// A jump may drop any suffix of the active allocation chain. It may
+// never enter the scope of a bound whose declaration has not run.
+static Symbol *unwind_to(Symbol *from, Symbol *to, Token *at) {
+    Symbol *restore = NULL;
+    while (from != to) {
+        if (!from)
+            error(at, "jump enters scope of variably modified declaration");
+        restore = from;
+        from = from->outer_vla;
+    }
+    return restore;
+}
 static Node *block(void) {
+    Symbol *entry = vla;
     Node *x = node(BLOCK, tvoid, NULL, NULL);
     Node **tail = &x->a;
     while (!take("}")) {
@@ -1100,6 +1181,11 @@ static Node *block(void) {
             error(tok, "expected '}'");
         *tail = statement();
         tail = &(*tail)->next;
+    }
+    if (vla != entry) {
+        *tail = node(STACK_RESTORE, tvoid, NULL, NULL);
+        (*tail)->sym = unwind_to(vla, entry, tok);
+        vla = entry;
     }
     return x;
 }
@@ -1366,6 +1452,30 @@ static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext) {
         s->type = t;
     return s;
 }
+// Store a byte extent per dynamic dimension. Evaluate each bound once,
+// including bounds used by both sizeof and later pointer arithmetic.
+static int variable_type(Type *t) {
+    for (; t && (t->kind == ARRAY || t->kind == PTR); t = t->base)
+        if (t->bound)
+            return 1;
+    return 0;
+}
+static Node **extents(Node **tail, Type *t) {
+    if (t->extent || (t->kind != ARRAY && t->kind != PTR))
+        return tail;
+    tail = extents(tail, t->base);
+    if (!t->bound)
+        return tail;
+    Symbol *size = alloc(sizeof(Symbol));
+    size->name = fmt("extent.%d", label());
+    size->local = 1;
+    size->type = tulong;
+    size->offset = slot(fn, 8, 8);
+    t->extent = size;
+    Node *bytes = node('*', tulong, cast(t->bound, tulong), object_bytes(t->base));
+    *tail = node('=', tulong, var(size), bytes);
+    return &(*tail)->next;
+}
 static Node *declaration(void) {
     int align = alignment();
     int internal = take("static"), ext = take("extern");
@@ -1386,12 +1496,37 @@ static Node *declaration(void) {
     Node **tail = &x->a;
     do {
         Token *name = NULL;
+        local_bound = !internal && !ext;
         Type *t = aligned_type(declarator(base, &name), align);
+        local_bound = 0;
         if (!name)
             error(tok, "expected name");
-        if (alias)
-            alias_type(name, t);
-        else if (ext || t->kind == FUNC) {
+        int dynamic = variable_type(t);
+        if (dynamic) {
+            if (internal || ext)
+                error(name, "variable bound requires automatic storage");
+            tail = extents(tail, t);
+            if (alias || !t->bound) {
+                // A typedef or pointer can introduce a runtime bound without
+                // allocating array storage. Jumps must respect its scope too.
+                Symbol *mark = alloc(sizeof(Symbol));
+                mark->local = 1;
+                mark->name = name->s;
+                mark->type = t;
+                mark->saved_stack = slot(fn, 8, 8);
+                mark->outer_vla = vla;
+                vla = mark;
+                *tail = node(STACK_MARK, tvoid, NULL, NULL);
+                (*tail)->sym = mark;
+                tail = &(*tail)->next;
+            }
+        }
+        if (alias) {
+            if (dynamic)
+                bind(name)->alias = t;
+            else
+                alias_type(name, t);
+        } else if (ext || t->kind == FUNC) {
             if (internal || is("="))
                 error(name, "invalid block linkage declaration");
             linked_symbol(name, t, 0, 1);
@@ -1405,7 +1540,17 @@ static Node *declaration(void) {
                 error(name, "incomplete static local");
         } else {
             Symbol *s = local(name, t);
-            if (take("=")) {
+            if (t->bound) {
+                if (is("="))
+                    error(tok, "variable length array cannot have an initializer");
+                s->offset = slot(fn, 8, 8);
+                s->saved_stack = slot(fn, 8, 8);
+                s->outer_vla = vla;
+                vla = s;
+                *tail = node(STACK_ALLOC, tvoid, object_bytes(t), NULL);
+                (*tail)->sym = s;
+                tail = &(*tail)->next;
+            } else if (take("=")) {
                 *tail = auto_init(s);
                 tail = &(*tail)->next;
             } else if (!s->offset)
@@ -1419,11 +1564,13 @@ typedef struct Target Target;
 struct Target {
     Token *name;
     int id, defined;
+    Symbol *scope;
+    Node *jumps;
     Target *next;
 };
 static Target *targets;
 static Node *switch_node;
-static int goto_target(Token *name, int define) {
+static int goto_target(Token *name, Node *jump) {
     Target *p = targets;
     while (p && strcmp(p->name->s, name->s))
         p = p->next;
@@ -1434,10 +1581,16 @@ static int goto_target(Token *name, int define) {
         p->next = targets;
         targets = p;
     }
-    if (define && p->defined)
-        error(name, "duplicate label");
-    if (define)
+    if (jump) {
+        jump->sym = vla;
+        jump->case_next = p->jumps;
+        p->jumps = jump;
+    } else {
+        if (p->defined)
+            error(name, "duplicate label");
         p->defined = 1;
+        p->scope = vla;
+    }
     return p->id;
 }
 static void assertion(void) {
@@ -1452,6 +1605,13 @@ static void assertion(void) {
     need(")");
     need(";");
 }
+static Node *controlled(void) {
+    Symbol *entry = vla;
+    Node *body = statement();
+    if (vla != entry)
+        error(tok, "variable array requires compound statement");
+    return body;
+}
 static Node *statement(void) {
     if (take("_Static_assert")) {
         assertion();
@@ -1459,12 +1619,14 @@ static Node *statement(void) {
     }
     if (take("goto")) {
         Node *n = node(JUMP, tvoid, NULL, NULL);
-        n->label = goto_target(ident(), 0);
+        n->label = goto_target(ident(), n);
         need(";");
         return n;
     }
     if (take("switch")) {
         Node *old = switch_node;
+        Symbol *old_break = break_vla, *old_switch = switch_vla;
+        break_vla = switch_vla = vla;
         int prev = brk;
         Node *x = node(SWITCH, tvoid, test(), NULL);
         if (x->a->type->kind != INT)
@@ -1472,14 +1634,18 @@ static Node *statement(void) {
         x->a = cast(x->a, promote(x->a->type));
         switch_node = x;
         x->end = brk = label();
-        x->b = statement();
+        x->b = controlled();
         switch_node = old;
+        break_vla = old_break;
+        switch_vla = old_switch;
         brk = prev;
         return x;
     }
     if (is("case") || is("default")) {
         if (!switch_node)
             error(tok, "label outside switch");
+        if (switch_vla != vla)
+            error(tok, "switch enters scope of variable length array");
         Node *n = node(LABEL, tvoid, NULL, NULL);
         n->label = label();
         if (take("case")) {
@@ -1501,7 +1667,7 @@ static Node *statement(void) {
     }
     if (tok->kind == IDENT && !strcmp(tok->next->s, ":")) {
         Node *n = node(LABEL, tvoid, NULL, NULL);
-        n->label = goto_target(ident(), 1);
+        n->label = goto_target(ident(), NULL);
         need(":");
         n->a = statement();
         return n;
@@ -1528,14 +1694,15 @@ static Node *statement(void) {
     }
     if (take("if")) {
         Node *x = node(IF, tvoid, test(), NULL);
-        x->b = statement();
+        x->b = controlled();
         if (take("else"))
-            x->c = statement();
+            x->c = controlled();
         return x;
     }
     if (is("for") || is("while") || is("do")) {
         Node *x = node(LOOP, tvoid, NULL, NULL);
         int outer = brk, prev = cont;
+        Symbol *entry = vla, *old_break = break_vla, *old_continue = continue_vla;
         x->end = brk = label();
         x->label = cont = label();
         enter();
@@ -1561,7 +1728,12 @@ static Node *statement(void) {
             need("do");
             x->post = 1;
         }
-        x->d = statement();
+        break_vla = continue_vla = vla;
+        x->d = controlled();
+        x->sym = unwind_to(vla, entry, tok);
+        vla = entry;
+        break_vla = old_break;
+        continue_vla = old_continue;
         if (x->post) {
             need("while");
             x->b = test();
@@ -1575,6 +1747,7 @@ static Node *statement(void) {
     if (is("break") || is("continue")) {
         Node *x = node(JUMP, tvoid, NULL, NULL);
         x->label = is("break") ? brk : cont;
+        x->sym = unwind_to(vla, is("break") ? break_vla : continue_vla, tok);
         if (!x->label)
             error(tok, "invalid jump");
         tok = tok->next;
@@ -1693,9 +1866,12 @@ Function *parse(Token *tokens) {
             targets = NULL;
             func_name = NULL;
             fn->body = block();
-            for (Target *p = targets; p; p = p->next)
+            for (Target *p = targets; p; p = p->next) {
                 if (!p->defined)
                     error(p->name, "undefined label %s", p->name->s);
+                for (Node *jump = p->jumps; jump; jump = jump->case_next)
+                    jump->sym = unwind_to(jump->sym, p->scope, jump->at);
+            }
             leave();
             fn = NULL;
             break;

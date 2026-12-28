@@ -339,4 +339,29 @@ with tempfile.TemporaryDirectory() as tmp:
                 'int foo(void){extern int x;return x;} double x;',
                 'typedef const int T; typedef int T;']:
         reject(src)
+    check(pathlib.Path(__file__).with_name('vla.c').read_text())
+    ir=run(cc,'--emit-ir','-O1','--verify-each','unit.c',stdout=None).stdout
+    assert b'stack_alloc' in ir and b'stack_restore' in ir
+    cases+=1
+    check('''int sum(int n){int a[n];a[0]=42;return a[0];}
+    int main(void){return sum(3);}''',42)
+    check('''int f(int n){int a[n][n+1]; int (*p)[n+1]=a;
+    p[n-1][n]=4; int i=0;
+    if(sizeof a[i++]!=4UL*(n+1) || i!=1) return 1;
+    if(sizeof(int[n++])!=20 || n!=6) return 2;
+    typedef int Row[n++]; Row x, y; x[2]=y[2]=7;
+    if(sizeof x!=24 || sizeof y!=24 || sizeof(Row)!=24 || n!=7) return 3;
+    return x[2]+y[2]+a[4][5];}
+    int main(void){return f(5);}''',18)
+    check('''int main(void){int n=3;int a[n],b[3][n];int s=0;
+    for(int i=0;i<n;i++){a[i]=i; b[i][i]=i+2; s+=a[i]+b[i][i];}
+    return s+sizeof b+sizeof a;}''',60)
+    for src in ['int n; int a[n];','int f(int n){static int a[n];return 1;}',
+                'int f(int n){int a[n]={0};return 1;}',
+                'int f(int n){goto L; int a[n]; L: return 2;}',
+                'int f(int n){switch(n){int a[n];case 2:return 1;}return 0;}',
+                'int f(int n){goto L; {typedef int A[n];L:return sizeof(A);}}',
+                'int f(int n){int a[n][];return 0;}',
+                'int f(int n){int a[0];return 0;}']:
+        reject(src)
     print(f'{cases} independent checks passed')

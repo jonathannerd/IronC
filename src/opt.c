@@ -72,8 +72,47 @@ static void check_slot(Function *f, Type **types, int v) {
     if (v <= 0 || v > f->slots || v % 8 || !types[v / 8])
         fail("IR: invalid v%d in %s", v, f->name);
 }
+// Each reachable edge must agree on the active dynamic stack scope.
+// A return restores the fixed frame directly through the epilogue.
+static void verify_stack(Graph *g) {
+    Symbol **top = alloc(g->n * sizeof(Symbol *));
+    int *queue = alloc(g->n * sizeof(int));
+    char *seen = alloc(g->n);
+    seen[0] = 1;
+    int end = 1;
+    for (int j = 0; j < end; j++) {
+        int k = queue[j];
+        Block *b = &g->blocks[k];
+        Symbol *s = top[k];
+        for (Inst *i = b->start; i != b->end; i = i->next) {
+            if (i->op == STACK_ALLOC || i->op == STACK_MARK) {
+                if (i->sym->outer_vla != s)
+                    fail("IR: wrong enclosing stack in %s", g->fn->name);
+                s = i->sym;
+            } else if (i->op == STACK_RESTORE) {
+                while (s && s != i->sym)
+                    s = s->outer_vla;
+                if (!s)
+                    fail("IR: unbalanced stack restore in %s", g->fn->name);
+                s = s->outer_vla;
+            }
+        }
+        for (int l = 0; l < b->count; l++) {
+            int target = b->succ[l];
+            if (seen[target]) {
+                if (top[target] != s)
+                    fail("IR: inconsistent stack join in %s", g->fn->name);
+            } else {
+                top[target] = s;
+                seen[target] = 1;
+                queue[end++] = target;
+            }
+        }
+    }
+}
 static void verify(Function *f) {
-    graph(f);
+    Graph *g = graph(f);
+    int dynamic = 0;
     Type **types = alloc(count_slots(f) * sizeof(Type *));
     for (Inst *i = f->first; i; i = i->next) {
         if (!i->type)
@@ -93,6 +132,14 @@ static void verify(Function *f) {
             check_slot(f, types, i->y);
         if ((i->op == BR || i->op == STORE || i->op == LOAD || i->op == CALL) && !i->x)
             fail("IR: missing operand");
+        if (i->op == STACK_ALLOC || i->op == STACK_RESTORE || i->op == STACK_MARK) {
+            dynamic = 1;
+            if (!i->sym || !i->sym->local || (i->op == STACK_ALLOC && !i->sym->type->bound) ||
+                !i->sym->saved_stack || i->sym->saved_stack > f->slots ||
+                (i->op == STACK_ALLOC && (!i->x || types[i->x / 8]->size != 8)) ||
+                (i->op != STACK_ALLOC && i->x))
+                fail("IR: invalid dynamic stack operation in %s", f->name);
+        }
         if (i->op == STORE && !i->y)
             fail("IR: store without value");
         if (i->op == RET && i->type != f->sym->type->base)
@@ -105,6 +152,8 @@ static void verify(Function *f) {
                 fail("IR: argument width mismatch in %s", f->name);
         }
     }
+    if (dynamic)
+        verify_stack(g);
 }
 static int *uses(Function *f) {
     int *u = alloc(count_slots(f) * sizeof(int));

@@ -1,43 +1,93 @@
-# IronC checkpoint
-Apple Silicon, Apple Clang 21, x86-64 Mach-O via Rosetta. Linux ELF64 object generation inspected, Linux execution pending.
+# IronC verified state
 
-    cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
-    cmake --build build -j4 && ctest --test-dir build --output-on-failure
-    build/ironc -v acceptance/01_pipeline/answer.c -o build/answer
-    build/answer; echo $?   # 42
-    build/ironc --target=x86_64-linux-gnu -c acceptance/01_pipeline/answer.c -o build/answer.o
-    xcrun llvm-objdump -d build/answer.o
+The reproducible baseline at 8497f66 was built on Apple M4 with Apple Clang 21 and CMake. Hosted output is Darwin x86-64 via Rosetta. ELF output is Linux x86-64 tested with Unicorn 2.1.4 and bounded syscall hooks. Native Linux, Linux system libc, GCC and a Linux kernel were unavailable. Later changes and reruns appear below.
 
-First checkpoint passed 4/4 through Level 1. Trailing garbage preserved an existing binary. Next, lower expressions and branches.
+## Rebuild and demo
 
-Level 3 checkpoint passed 16/16 supplied, 12 independent and 16 differential programs (2027–2042) at default optimization. Use scripts/clang-x86 for --cc here. First self-compile attempt stops at #include in src/ir.c.
+```sh
+cmake -S . -B build-verified -DCMAKE_BUILD_TYPE=Release
+cmake --build build-verified -j4 && ctest --test-dir build-verified -j4 --output-on-failure
+build-verified/ironc -v acceptance/01_pipeline/answer.c -o build-verified/answer
+build-verified/answer; echo $?    # 42
+build-verified/queens-demo         # 1 0 0 2 10 4 40 92
+python3 scripts/explore.py --compiler build-verified/ironc -o build-verified/explorer.html
+BUILD=build-verified scripts/verify-bootstrap.sh >build-verified/boot.log
+stage=$(tail -1 build-verified/boot.log)/stage3/ironc
+python3 scripts/upstream.py "$stage" --out build-verified/upstream
+build-verified/upstream/sqlite
+build-verified/upstream/lua -E tests/upstream/queens.lua
+```
 
-Level 4 checkpoint passed 19/19 supplied and 12 independent. ELF nm shows local bias and external update/visited. Self-build reaches missing stdio.h in iron.h. Next, initializers, target headers and variadic calls.
+Add `--fetch` to the upstream command if the four archives are absent from build/vendor. Source URLs and verified digests are in scripts/upstream.py. Third-party project source stays in ignored build directories. The in-memory SQL demo creates a table and index, rolls back a deletion, runs an aggregate and a self-join, extracts JSON and checks database integrity.
 
-Self-build checkpoint on x86-64 Darwin. Mixed builds with 1/7 and 5/7 IronC objects passed 19 supplied and 12 independent tests each. All three self-built generations then passed those tests, with 7/7 compiler units. Initial executable differences isolated to LC_UUID (16 bytes). Suppressing UUID broke dyld, so the driver now links under a stable basename in a private unique directory. Repeating python3 scripts/bootstrap.py produced identical executables across stages and queens returned 92 each time. Floating point and aggregate ABI remain open.
+```text
+1000|500500|500.5|row-0001|row-1000
+0|199|99699
+1|200|99900
+2|200|100100
+3|200|100300
+4|200|100500
+IronC|3.46.1
+ok
+```
 
-Level 5 checkpoint passed 24/24 supplied plus 19 independent checks. Clang in both directions covers integer and SSE exhaustion, mixed record, two SSE chunks, two integer chunks, hidden-result returns and mixed variadic lists. Self-build still reaches Stage 3. Next, verified IR optimization.
+## Independent Linux route
 
-First optimizer checkpoint passed all 28 supplied plus the 24 cases through Level 5 under -O1 and 25 independent checks per mode. The same suites passed with the host compiler instrumented by ASan/UBSan. Stage 3 rebuilt all 8 units with -O1 --verify-each. Next, SSA promotion and C17 statement gaps.
+Unicorn is optional and installed only in build/emulator. The guest filesystem is virtual and limited to the supplied files. The freestanding runtime uses single-threaded allocation and I/O, with a subset of formatting and other libc functions. The normal build, hosted tests and hosted bootstrap do not require it.
 
-SSA checkpoint rebuilt 9/9 units through Stage 3 under -O1 --verify-each. CTest passes all four suites. Use build/ironc --emit-ssa acceptance/02_control/loops.c for phi operands and predecessor labels. The pre-SSA optimized compiler matched 100 programs starting at seed 3000.
+```sh
+# Only when the local emulator is absent
+python3.12 -m pip --isolated install --no-deps --only-binary=:all: --target "$PWD/build/emulator" unicorn==2.1.4
+python3.12 scripts/linux_bootstrap.py build-verified >build-verified/elf-boot.log
+python3.12 scripts/guest_checks.py "$(head -1 build-verified/elf-boot.log)/stage3"
+python3.12 scripts/upstream.py "$stage" --linux --tools build-verified --out build-verified/upstream
+python3.12 scripts/elf_runner.py --large build-verified/upstream/sqlite-linux
+python3.12 scripts/elf_runner.py build-verified/upstream/compress-linux
+```
 
-Release build at the SSA checkpoint matched 1,000 distinct optimized programs, seeds 4000–4999. Added switch/goto, static assertions, compound literals, nested designators, #line, __func__ and an opt-in -fvoid-return extension. Nokogiri 1.13.8 Gumbo, unmodified, 17/17 objects. python3 scripts/gumbo.py builds two IronC variants and a Clang reference and compares 64 HTML parse trees. build/html prints "greeting: A & B (2 items)".
+## Bootstrap evidence
 
-Full bootstrap checks are now one command with scripts/verify-bootstrap.sh. First run passed on all four generations with identical Stage 1/2/3 executables. scripts/linux.py cross-built 9 units, linked them with ld.lld -r, and inspected 18 static x86-64 executables per optimization mode including queens. Linux execution remains blocked.
+- Hosted Stage 0 uses Apple Clang. Stages 1–3 compiled all 15 compiler C units with the preceding compiler at -O1 --verify-each -fintegrated-as. Each ran queens with status 92 and passed the same fixed and independent configurations as Stage 0. The 15 Stage 2 and 3 objects matched byte for byte. All three executable SHA-256 digests were 113dae215d05d0619cb8de3ceaff1a1a9795f409b86562328bcbdc6ecc75369d. External components were the platform link driver, linker, SDK startup support, libSystem and Rosetta. The earlier 1/7 and 5/7 mixed builds were partial.
+- Linux Stage 1 was cross-built by hosted IronC, iron-as and iron-ld. Stages 2 and 3 ran the previous ELF tools in Unicorn. Python orchestrated the processes and supplied in-memory files. Each compiled 25 C units including 15 compiler units and eight runtime units, assembled two .s files, archived libiron.a and linked three tools. All 31 products matched across the three stages. Compiler digest f853e2fdb382fedfb024f8ef202a469cfd6bc1ebc5c3550705eeabb1e8fa47fe. This configuration changes IRON_HEADERS to include and defines IRON_COMPILE_ONLY. It has no subprocess launcher. Each stage passed 14 compile-link-run tests and one failed-output preservation test. Stage 3 also passed 19 supplied source groups and four diagnostic checks per level, -O0 and -O1, plus IR folding inspection. The standalone and integrated object outputs matched in each run.
+- Commands and per-generation logs are under the unique bootstrap directories printed by the scripts. Hosted and ELF identities are separate claims. No system assembler or system linker participated in the freestanding bootstrap.
 
-Optimizer now includes executable-edge propagation, local expression numbering, natural-loop hoisting and local linear scan. The pressure regression triggers four spills. All 11 compiler units reached Stage 3 and both Gumbo builds still matched Clang.
+## Test ledger at 8497f66
 
-A standalone iron-as and the -fintegrated-as path now encode the emitted x86-64 subset and write ELF64 relocatable objects independently. The first encoding comparison matched 115,189 decoded instructions across 61 objects, including branch target checks. scripts/linux.py --integrated also passed all link inspections. Linux execution still pending.
+| Check | Result |
+|---|---|
+| Release and ASan/UBSan CTest | 12/12 groups each, zero failures or skips |
+| Unchanged acceptance suite on each hosted generation | 28/28 default -O0, 24/24 through level 5 at -O1, 28/28 integrated -O1. The four level 6 cases explicitly select their own flags. |
+| Independent hosted tests | 116 checks each at -O0, -O1 and integrated -O1 per generation, including threaded integer atomics and bidirectional Clang ABI |
+| Stage 3 differential vs Clang x86-64 | 1,000 distinct programs at -O1 with integrated assembly and verification, seeds 7000–7999, 6,000 input pairs. Another 128 two-unit programs at both levels, seeds 97128–97255. |
+| Constant and optimizer checks | 1,050 literal encodings matched Clang. 65,536 input pairs matched the independent arithmetic model at each level. |
+| Damaged inputs under sanitizers | 4,096 mutations, 3,809 diagnosed, 287 accepted, no crashes, timeouts or sanitizer findings. Some mutations remain valid. |
+| Object encoders | 172,342 decoded instructions and branch targets matched Clang across 83 objects. Standalone tools passed 14 rejection checks plus archive and image comparisons. |
+| Linux execution under emulation | 18 programs × 2 levels × 4 assembler/linker combinations passed. 72 iron-ld image payloads matched LLD. Eight mixed Clang ELF runs passed in both ABI directions. Five runtime ELF tests passed. |
+| Hosted Stage 3 real projects | 55/55 unmodified C units at each level, outputs matched Clang. Gumbo added 17/17 library objects per level and matched 64 trees plus demo. |
+| Standalone project runs | LZ4 + zlib core and SQLite each matched expected output as Linux ELF at both levels, four runs total. |
 
-The same encoder now writes Darwin x86-64 Mach-O too. The first integrated build compiled all 14 compiler units through Stage 3 without a system assembler. All three executables identical and queens passed. The host linker and libc remain external.
+```sh
+python3 scripts/compare.py "$stage" --flag=-O1 --flag=--verify-each --flag=-fintegrated-as --seed 7000 --count 1000 --jobs 4
+python3 tests/differential.py "$stage" --count 128 --seed 97128 --jobs 4
+python3 tests/tools.py build-verified "$stage"
+python3.12 tests/elf_abi.py build-verified "$stage"
+python3 scripts/gumbo.py "$stage" --output build-verified/html
+python3.12 scripts/linux.py build-verified --integrated --native-link
+# Repeat the last command dropping either or both switches for the other three combinations
+cmake -S . -B build-san -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-sanitize-recover=all"
+cmake --build build-san -j4 && ctest --test-dir build-san -j3 --output-on-failure
+python3 tests/malformed.py build-san/ironc 4096
+```
 
-iron-ld now writes static Linux x86-64 ET_EXEC images. Both clang-assembled and integrated objects (18 programs × 2 modes × 2 assemblers) matched LLD-linked memory payloads using tests/layout.ld. The standalone tools also rebuilt with IronC and matched host-built output. tests/tools.py verified 12 clean rejections. Linux runtime still unverified.
+The Linux comparison uses installed NDK LLD 21 and Apple Clang as independent tools. Object comparisons use llvm-objdump. The mixed ABI, reference, sanitizer and stage-0 builds are the only C compilations delegated to a host compiler. Generated candidate C always goes through IronC.
 
-GNU indexed archive creation and lazy static linking pass with LLVM-produced archives and external LLD. Added bit-fields, alignments, generic selection, more pointer diagnostics and sequentially consistent integer atomics. Four Clang-created threads performed 24,000 updates on each of two IronC atomic objects. All eight CTest groups passed.
+## Workload boundaries
 
-Optional Unicorn 2.1.4 installed only under build/emulator. 144 ELF runs passed (18 sources or source groups × 2 optimization modes × 4 assembler/linker combinations). Three runtime programs also ran as ELF, including build/queens-demo-linux. This is CPU emulation with write/exit hooks. There was no Linux kernel or target libc involved.
+- Lua 5.4.8, 34 objects. Both source and luac output printed `1 0 0 2 10 4 40 92 352 724` and then `10000 001234 3141` with tabs. The script checks recursion, table sorting, collection, error handling and coroutines.
+- zlib 1.3.1, 15 objects with Z_HAVE_UNISTD_H. Upstream example covers compression, dictionary handling, gzip, seeking and recovery. LZ4 1.10.0, five objects with LZ4_DISABLE_DEPRECATE_WARNINGS. 36 block round trips and a 128 KiB frame, XXH32 29816daf. The freestanding workload uses only the compression cores, checks 8,192-byte round trips and rejects corrupted data.
+- SQLite 3.46.1 amalgamation, one object. SQLITE_THREADSAFE=0, SQLITE_OMIT_LOAD_EXTENSION, SQLITE_OS_OTHER=1, SQLITE_OMIT_WAL, hosted SQLITE_WITHOUT_ZONEMALLOC, freestanding SQLITE_OMIT_LOCALTIME, and -mlong-double-64. Clang reference uses LONGDOUBLE_TYPE=double. The test-only VFS has no persistent storage. No upstream full test suite, disk database, extension loading or general thread safety claim.
+- Local Nokogiri 1.13.8 Gumbo fork from the Command Line Tools SDK. IronC used -fvoid-return. Clang emitted two upstream pointer-to-enum warnings. The demo prints `greeting: A & B (2 items)`.
 
-All 55 unmodified project units now build at both levels. Run python3 scripts/upstream.py (add --fetch for missing archives). The optimized demos live under build/upstream. Lua and luac both ran tests/upstream/queens.lua, zlib example passed, LZ4 round-tripped 36 blocks and a frame, SQLite executed in-memory relational and JSON queries with integrity_check ok. All stdout matched Clang reference builds. See scripts/upstream.py for exact options. SQLite uses an in-memory test VFS and -mlong-double-64. Stage 3 now passes the system and integrated assembler suites, 72 independent tests per configuration, identical to Stage 2 across 14 objects and the executable.
+## Subsequent changes
 
-Linux ELF bootstrap reached Stage 3. Run python3.12 scripts/linux_bootstrap.py build with Unicorn present. All 25 C objects including 15 compiler units, both assembly objects, libiron.a and all three executables are byte-identical throughout. Stages 2 and 3 used ELF tools under CPU emulation with in-memory files. IRON_COMPILE_ONLY forbids spawning tools, and Python orchestrates each independent tool. 14 compile-link-run checks and one failure-preservation check per stage. Eight extra Clang mixed ELF checks passed.
+Local variable-length arrays now work with multiple dimensions, pointer arithmetic, typedefs, declaration-time side effects and dynamic sizeof. The former blocker `int f(int n){int a[n]; a[0]=42; return a[0];}` returns 42 when called with 3. The stack verifier checks lexical lifetime at control-flow joins. Debug CTest passed 12/12 groups with 129 independent checks per configuration. See tests/vla.c.

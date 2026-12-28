@@ -31,8 +31,11 @@ static int addr(Node *n) {
         return lower_node(n);
     if (n->op != VAR)
         error(n->at, "not addressable");
-    Inst *i = value(ADDR, ptr(n->type), 0, 0);
+    Type *address = ptr(n->type);
+    Inst *i = value(ADDR, n->type->bound ? ptr(address) : address, 0, 0);
     i->sym = n->sym;
+    if (n->type->bound)
+        return value(LOAD, address, i->dst, 0)->dst;
     return i->dst;
 }
 static int ended(void) {
@@ -137,6 +140,11 @@ static int lower_node(Node *n) {
         int raw = value(LOAD, storage(t), a, 0)->dst;
         return t->bits ? extract_bits(t, raw, t->shift) : raw;
     }
+    if (op == STACK_ALLOC || op == STACK_RESTORE || op == STACK_MARK) {
+        int size = lower_node(n->a);
+        emit(op, tvoid, size, 0)->sym = n->sym;
+        return 0;
+    }
     if (op == ZERO) {
         emit(ZERO, t, addr(n->a), 0);
         return 0;
@@ -180,9 +188,13 @@ static int lower_node(Node *n) {
         lower_node(n->c);
         jump(check);
         mark(n->end);
+        if (n->sym)
+            emit(STACK_RESTORE, tvoid, 0, 0)->sym = n->sym;
         return 0;
     }
     if (op == JUMP) {
+        if (n->sym)
+            emit(STACK_RESTORE, tvoid, 0, 0)->sym = n->sym;
         jump(n->label);
         return 0;
     }
@@ -356,7 +368,10 @@ char *opname(int op) {
                             "fneg",
                             "atomic_fetch_add",
                             "atomic_exchange",
-                            "atomic_compare_exchange"};
+                            "atomic_compare_exchange",
+                            "stack_alloc",
+                            "stack_restore",
+                            "stack_mark"};
     return names[op - NUM];
 }
 void dump(Function *f) {
@@ -402,6 +417,8 @@ static char *describe(Type *t) {
         return "void";
     if (t->kind == PTR)
         return fmt("%s*", describe(t->base));
+    if (t->bound)
+        return fmt("%s[*]", describe(t->base));
     if (t->kind == ARRAY)
         return fmt("%s[%d]", describe(t->base), t->len);
     if (t->kind == FUNC)

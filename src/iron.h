@@ -46,6 +46,8 @@ struct Type {
     Param *params;
     int variadic, unspecified, len, isunion, flexible;
     Field *fields;
+    Node *bound;
+    Symbol *extent;
 };
 enum {
     NUM = 256,
@@ -83,7 +85,10 @@ enum {
     FNEG,
     FETCH,
     EXCHANGE,
-    COMPARE
+    COMPARE,
+    STACK_ALLOC,
+    STACK_RESTORE,
+    STACK_MARK
 };
 struct Symbol {
     char *name;
@@ -91,7 +96,8 @@ struct Symbol {
     int offset, local, defined, internal, escapes;
     char *bytes;
     Reloc *relocs;
-    Symbol *next, *param;
+    Symbol *next, *param, *outer_vla;
+    int saved_stack;
 };
 struct Node {
     int op;

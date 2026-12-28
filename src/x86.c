@@ -333,6 +333,21 @@ static void instruction(Inst *i) {
         line("  jmp L%d", i->no);
         return;
     }
+    if (op == STACK_ALLOC || op == STACK_MARK) {
+        // Fixed-size homes and the saved pointer stay relative to rbp.
+        line("  movq %%rsp, -%d(%%rbp)", i->sym->saved_stack);
+        if (op == STACK_MARK)
+            return;
+        line("  addq $15, %%rax");
+        line("  andq $-16, %%rax");
+        line("  subq %%rax, %%rsp");
+        line("  movq %%rsp, -%d(%%rbp)", i->sym->offset);
+        return;
+    }
+    if (op == STACK_RESTORE) {
+        line("  movq -%d(%%rbp), %%rsp", i->sym->saved_stack);
+        return;
+    }
     if (op == RET) {
         result_code(i, current);
         return;

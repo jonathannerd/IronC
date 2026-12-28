@@ -279,6 +279,7 @@ static void instruction(Inst *i) {
         line("  set%s %%al",cc);
         line("  movzbq %%al, %%rax");
     }
+    if(i->type->boolean && (op==LOAD || op==CALL)) line("  movzbq %%al, %%rax");
     widen(i->type);
     line("  movq %%rax, -%d(%%rbp)",i->dst);
 }

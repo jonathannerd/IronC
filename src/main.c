@@ -5,7 +5,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 
-int darwin, verbose;
+int darwin, verbose, void_return;
 FILE *out;
 static char *temps[1024];
 static int ntemp;
@@ -71,6 +71,7 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(a,"--emit-ssa")) { emit_ssa=1; mode=2; }
         else if (!strcmp(a,"--emit-cfg")) mode=5;
+        else if (!strcmp(a,"-fvoid-return")) void_return=1;
         else if (!strcmp(a,"-O0")) opt=0;
         else if (!strcmp(a,"-O1")) opt=1;
         else if (!strcmp(a,"--verify-each")) verify_each=1;

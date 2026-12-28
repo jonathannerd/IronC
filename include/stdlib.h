@@ -13,6 +13,9 @@ long strtol(const char *,char **,int);
 unsigned long strtoul(const char *,char **,int);
 double strtod(const char *,char **);
 int atoi(const char *);
+#define RAND_MAX 2147483647
+int rand(void);
+void srand(unsigned int);
 char *getenv(const char *);
 #endif
 char *mkdtemp(char *);

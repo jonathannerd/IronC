@@ -30,6 +30,8 @@ int putchar(int);
 int fputc(int,FILE *);
 int fputs(const char *,FILE *);
 int puts(const char *);
+int scanf(const char *,...);
+void perror(const char *);
 int rename(const char *,const char *);
 int remove(const char *);
 #endif

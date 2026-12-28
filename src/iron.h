@@ -77,7 +77,7 @@ int slot(Function *f,int size,int align);
 int label(void);
 char *decode(Token *t, int *len);
 char *opname(int op);
-extern int darwin, verbose;
+extern int darwin, verbose, void_return;
 extern FILE *out;
 extern Type *tint;
 void *alloc(int n);

@@ -4,6 +4,7 @@ static Type *tdouble,*tfloat,*tbool;
 static Type *tshort,*tuchar,*tushort;
 static Token *tok;
 static Function *fn;
+static Symbol *func_name;
 Symbol *globals;
 static int brk,cont,serial;
 int label(void) { return ++serial; }
@@ -152,6 +153,7 @@ static Type *suffix(Type *base) {
     if(is("void") && !strcmp(tok->next->s,")")) { tok=tok->next->next; return t; }
     do {
         if(take("...")) { t->variadic=1; break; }
+        take("register");
         Param *p=alloc(sizeof(Param));
         p->type=decaytype(declarator(spec(),&p->name));
         *tail=p; tail=&p->next;
@@ -317,6 +319,13 @@ static Node *atom(void) {
         return var(g);
     }
     Token *name=ident();
+    if(fn && !strcmp(name->s,"__func__")) {
+        if(!func_name) {
+            func_name=global(fmt("Lfunc%d",label()),array(qualify(tchar,1,0),strlen(fn->name)+1));
+            func_name->bytes=fn->name; func_name->internal=func_name->defined=1;
+        }
+        return var(func_name);
+    }
     Binding *b=lookup(name->s);
     if(b && b->value) return num(b->value->val,tint);
     if(!b || !b->sym) error(name,"undeclared identifier '%s'",name->s);
@@ -543,6 +552,23 @@ static Init *leaf(Init *tail,Type *t,int offset,Node *value) {
     tail->next=i;
     return i;
 }
+static Init *initializer(Init *tail,Type *t,int off);
+static Init *designated(Init *tail,Type *t,int off) {
+    while(is(".") || is("[")) {
+        if(take(".")) {
+            Field *f=field(t,ident());
+            off+=f->offset; t=f->type;
+        } else {
+            need("[");
+            long k=constant_expr(expr(2));
+            if(t->kind!=ARRAY || k<0 || k>=t->len) error(tok,"invalid array designator");
+            off+=k*t->base->size; t=t->base;
+            need("]");
+        }
+    }
+    need("=");
+    return initializer(tail,t,off);
+}
 static Init *initializer(Init *tail,Type *t,int off) {
     if(t->kind==ARRAY && t->base->size==1 && tok->kind==STR) {
         Symbol *s=atom()->sym;
@@ -560,19 +586,23 @@ static Init *initializer(Init *tail,Type *t,int off) {
     Field *f=t->fields;
     while(!take("}")) {
         if(t->kind==ARRAY) {
-            if(take("[")) {
+            int explicit_index=take("[");
+            if(explicit_index) {
                 long pos=constant_expr(expr(2));
                 if(pos<0 || pos>=100000000/t->base->size) error(tok,"invalid index");
-                index=pos; need("]"); need("=");
+                index=pos; need("]");
             }
             if(t->len && index>=t->len) error(tok,"too many array initializers");
-            tail=initializer(tail,t->base,off+index*t->base->size);
+            if(explicit_index) tail=designated(tail,t->base,off+index*t->base->size);
+            else tail=initializer(tail,t->base,off+index*t->base->size);
             index++;
             if(index>max) max=index;
         } else if(t->kind==RECORD) {
-            if(take(".")) { f=field(t,ident()); need("="); }
+            int named=take(".");
+            if(named) f=field(t,ident());
             if(!f) error(tok,"too many record initializers");
-            tail=initializer(tail,f->type,off+f->offset);
+            if(named) tail=designated(tail,f->type,off+f->offset);
+            else tail=initializer(tail,f->type,off+f->offset);
             f=t->isunion?NULL:f->next;
         } else {
             if(index++) error(tok,"too many scalar initializers");
@@ -641,6 +671,7 @@ static Node *auto_init(Symbol *s) {
 
 static Node *declaration(void) {
     int internal=take("static");
+    if(!internal) { if(!take("register")) take("auto"); }
     int alias=take("typedef");
     Type *base=spec();
     Node *x=node(BLOCK,tvoid,NULL,NULL);
@@ -746,8 +777,12 @@ static Node *statement(void) {
     if(take("return")) {
         Type *t=fn->sym->type->base;
         Node *x=node(RET,t,NULL,NULL);
-        if(!is(";")) x->a=cast(decay(expr(1)),t);
-        if((t->kind==VOID)!=(x->a==NULL)) error(tok,"return type mismatch");
+        if(!is(";")) {
+            Node *value=decay(expr(1));
+            if(t->kind==VOID && (!void_return || value->type->kind!=VOID))
+                error(tok,"return expression in void function");
+            x->a=cast(value,t);
+        } else if(t->kind!=VOID) error(tok,"expected return value");
         need(";");
         return x;
     }
@@ -784,7 +819,7 @@ static Node *statement(void) {
         need(";");
         return x;
     }
-    if(typename_start() || is("typedef") || is("static")) return declaration();
+    if(typename_start() || is("typedef") || is("static") || is("register") || is("auto")) return declaration();
     if(take(";")) return node(BLOCK,tvoid,NULL,NULL);
     Node *x=expr(1);
     need(";");
@@ -812,6 +847,10 @@ Function *parse(Token *tokens) {
     while(tok->kind) {
         if(take("_Static_assert")) { assertion(); continue; }
         int internal=take("static"), ext=take("extern"), alias=take("typedef");
+        if(take("inline") && !internal) {
+            if(!take("static")) error(tok,"external inline semantics not supported");
+            internal=1;
+        }
         Type *base=spec();
         if(take(";")) continue;
         int definition=0;
@@ -845,7 +884,7 @@ Function *parse(Token *tokens) {
                 *param=local(p->name,p->type);
                 param=&(*param)->param;
             }
-            targets=NULL;
+            targets=NULL; func_name=NULL;
             fn->body=block();
             for(Target *p=targets;p;p=p->next) if(!p->defined) error(p->name,"undefined label %s",p->name->s);
             leave();

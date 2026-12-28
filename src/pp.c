@@ -233,11 +233,16 @@ struct IfState { int outer,done,other; IfState *prev; };
 static Token *process(Token *list,int depth) {
     Token root={0}; Token *tail=&root,*t=list;
     IfState *state=NULL;
-    int active=1;
+    int active=1,delta=0;
+    char *logical=NULL;
     while(t->kind) {
         Token *at=t;
         if(!(t->bol && same(t,"#"))) {
-            while(t->kind && !(t->bol && same(t,"#"))) t=t->next;
+            while(t->kind && !(t->bol && same(t,"#"))) {
+                t->line+=delta;
+                if(logical) t->file=logical;
+                t=t->next;
+            }
             if(active) tail=append(tail,expand(range(at,t)));
             continue;
         }
@@ -264,7 +269,19 @@ static Token *process(Token *list,int depth) {
             if(!state) error(at,"unmatched #endif");
             active=state->outer; state=state->prev;
         } else if(active) {
-            if(same(key,"define")) define(at,arg);
+            if(same(key,"line")) {
+                arg=expand(arg);
+                if(!arg || arg->kind!=NUMBER) error(at,"expected #line number");
+                long n=strtol(arg->s,NULL,10);
+                if(n<1 || n>2147483647L) error(at,"invalid line number");
+                delta=n-at->line-1;
+                if(arg->next) {
+                    if(arg->next->kind!=STR || arg->next->next) error(at,"invalid #line filename");
+                    int len;
+                    logical=decode(arg->next,&len);
+                }
+            }
+            else if(same(key,"define")) define(at,arg);
             else if(same(key,"undef") && arg) undefine(arg->s);
             else if(same(key,"include")) tail=append(tail,include_file(at,arg,depth));
             else if(same(key,"error")) error(at,"#error %s",arg?arg->s:"");

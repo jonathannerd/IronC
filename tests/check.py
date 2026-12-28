@@ -170,4 +170,14 @@ with tempfile.TemporaryDirectory() as tmp:
     ssa=run(cc,'--emit-ssa',loops,stdout=None).stdout
     assert b'phi.i32 [B' in ssa
     cases+=1
+    check('''static inline int add(register int a){return a+__func__[0]-'a';}
+    #line 40 "virtual.c"
+    int main(void){return add(__LINE__)+(__FILE__[0]=='v');}''',41)
+    check('''typedef struct { int a[3]; } Row;
+    static Row r[3]={[2].a[1]=7};int main(void){return r[2].a[1];}''',7)
+    check('''#include <stdbool.h>
+    bool test(bool x){return x;}
+    int main(void){bool a=false; return a || test(false) || !test(true);}''')
+    reject('void f(void){} void g(void){return f();}')
+    check('void f(void){} void g(void){return f();} int main(void){g();return 0;}',extra=['-fvoid-return'])
     print(f'{cases} independent checks passed')

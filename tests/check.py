@@ -325,4 +325,18 @@ with tempfile.TemporaryDirectory() as tmp:
                 'unsigned long x=18446744073709551616UL;','long x=9223372036854775808;',
                 'float x=0x1.8;', 'float x=1.0e+;', 'double x=1.0e999;']:
         reject(src)
+    check('''int main(void){ extern int value; int plus(int); return plus(value); }
+    int value=37; int plus(int n){return n+5;}''',42)
+    check('''int v=13; int main(void){ int v=5; int n=v;
+    {extern int v; n+=v;} return n+v;}''',23)
+    check('''typedef int A; typedef int A;
+    int a[4]; int a[]={2,3}; int main(void){A x=sizeof a;return x+a[1]+a[3];}''',19)
+    check('''int a[]; int main(void){return a[0];}''')
+    check('''static int x=42; int main(void){extern int x;return x;}''',42)
+    for src in ['void obj;','struct T obj;', 'static extern int x;', 'extern int x; static int x;',
+                'const int x; int x;', 'int f(void){extern int x=1;return x;}',
+                'int main(void){{extern int x;}return x;} int x=1;',
+                'int foo(void){extern int x;return x;} double x;',
+                'typedef const int T; typedef int T;']:
+        reject(src)
     print(f'{cases} independent checks passed')

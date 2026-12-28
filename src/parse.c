@@ -76,7 +76,7 @@ struct Binding {
     int level;
     Binding *next, *chain;
 };
-static Binding *names, *bindings[NAME_BUCKETS];
+static Binding *names, *bindings[NAME_BUCKETS], *linked[NAME_BUCKETS];
 static int depth;
 static void enter(void) {
     depth++;
@@ -1327,9 +1327,48 @@ static Node *auto_init(Symbol *s) {
     return x;
 }
 
+static int same_declaration(Type *a, Type *b) {
+    return a->ro == b->ro && a->vol == b->vol && a->atomic == b->atomic && compatible(a, b);
+}
+static void alias_type(Token *name, Type *t) {
+    Binding *old = lookup(name->s);
+    if (old && old->level == depth && old->alias && same_declaration(old->alias, t))
+        return;
+    bind(name)->alias = t;
+}
+// Lexical visibility ends at the closing brace. Objects and functions with
+// linkage must still resolve to the same symbol on a later declaration.
+static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext) {
+    unsigned k = name_bucket(name->s);
+    Binding *entry = linked[k];
+    while (entry && strcmp(entry->name, name->s))
+        entry = entry->chain;
+    if (!entry) {
+        entry = alloc(sizeof(Binding));
+        entry->name = name->s;
+        entry->sym = global(name->s, t);
+        entry->sym->internal = internal;
+        entry->chain = linked[k];
+        linked[k] = entry;
+    }
+    Symbol *s = entry->sym;
+    if (!same_declaration(s->type, t))
+        error(name, "conflicting declaration of %s", name->s);
+    if ((internal && !s->internal) || (s->internal && !internal && !ext && t->kind != FUNC))
+        error(name, "conflicting linkage of %s", name->s);
+    Binding *b = lookup(name->s);
+    if (!b || b->level != depth)
+        bind(name)->sym = s;
+    else if (b->sym != s)
+        error(name, "conflicting declaration of %s", name->s);
+    if ((t->kind == FUNC && s->type->unspecified && !t->unspecified) ||
+        (t->kind == ARRAY && !s->type->len && t->len))
+        s->type = t;
+    return s;
+}
 static Node *declaration(void) {
     int align = alignment();
-    int internal = take("static");
+    int internal = take("static"), ext = take("extern");
     if (!align)
         align = alignment();
     if (!internal) {
@@ -1337,6 +1376,8 @@ static Node *declaration(void) {
             take("auto");
     }
     int alias = take("typedef");
+    if (internal + ext + alias > 1)
+        error(tok, "conflicting storage classes");
     int tag_only = is("enum") || is("struct") || is("union");
     Type *base = spec();
     Node *x = node(BLOCK, tvoid, NULL, NULL);
@@ -1349,13 +1390,19 @@ static Node *declaration(void) {
         if (!name)
             error(tok, "expected name");
         if (alias)
-            bind(name)->alias = t;
-        else if (internal) {
+            alias_type(name, t);
+        else if (ext || t->kind == FUNC) {
+            if (internal || is("="))
+                error(name, "invalid block linkage declaration");
+            linked_symbol(name, t, 0, 1);
+        } else if (internal) {
             Symbol *s = global(fmt("Lstatic%d", label()), t);
             s->internal = s->defined = 1;
             bind(name)->sym = s;
             if (take("="))
                 static_init(s);
+            if (!t->size)
+                error(name, "incomplete static local");
         } else {
             Symbol *s = local(name, t);
             if (take("=")) {
@@ -1534,8 +1581,8 @@ static Node *statement(void) {
         need(";");
         return x;
     }
-    if (typename_start() || is("_Alignas") || is("typedef") || is("static") || is("register") ||
-        is("auto"))
+    if (typename_start() || is("extern") || is("_Alignas") || is("typedef") || is("static") ||
+        is("register") || is("auto"))
         return declaration();
     if (take(";"))
         return node(BLOCK, tvoid, NULL, NULL);
@@ -1580,6 +1627,7 @@ int pp_eval(Token *tokens) {
 }
 Function *parse(Token *tokens) {
     init_types(tokens);
+    memset(linked, 0, sizeof linked);
     Function *result = NULL, **tail = &result;
     while (tok->kind) {
         if (take("_Static_assert")) {
@@ -1590,6 +1638,8 @@ Function *parse(Token *tokens) {
         int internal = take("static"), ext = take("extern"), alias = take("typedef");
         if (!align)
             align = alignment();
+        if (internal + ext + alias > 1)
+            error(tok, "conflicting storage classes");
         if (alias && align)
             error(tok, "alignment on typedef");
         if (take("inline") && !internal) {
@@ -1607,27 +1657,18 @@ Function *parse(Token *tokens) {
             if (!name)
                 error(tok, "expected identifier");
             if (alias) {
-                bind(name)->alias = t;
+                alias_type(name, t);
                 continue;
             }
-            Binding *b = lookup(name->s);
-            if (!b) {
-                b = bind(name);
-                b->sym = global(name->s, t);
-                b->sym->internal = internal;
-            }
-            Symbol *s = b->sym;
-            if (!s || !compatible(s->type, t))
-                error(name, "conflicting declaration of %s", name->s);
-            if (s->type->kind == FUNC && s->type->unspecified && !t->unspecified)
-                s->type = t;
-            if (s->type->kind == ARRAY && !s->type->len && t->len)
-                s->type = t;
+            if (t->kind == VOID)
+                error(name, "object has void type");
+            Symbol *s = linked_symbol(name, t, internal, ext);
             if (t->kind != FUNC) {
                 if (!ext)
                     s->defined = 1;
                 if (take("=")) {
-                    s->type = t;
+                    if (t->kind != ARRAY || t->len)
+                        s->type = t;
                     static_init(s);
                 }
                 continue;
@@ -1661,6 +1702,15 @@ Function *parse(Token *tokens) {
         } while (take(","));
         if (!definition)
             need(";");
+    }
+    // At end of translation unit a tentative incomplete array has one
+    // zero-initialized element. Other incomplete definitions are invalid.
+    for (Symbol *s = globals; s; s = s->next) {
+        if (!s->defined || s->type->kind == FUNC || s->type->size)
+            continue;
+        if (s->type->kind != ARRAY || s->internal || s->bytes)
+            error(tok, "incomplete definition of %s", s->name);
+        s->type = array(s->type->base, 1);
     }
     return result;
 }

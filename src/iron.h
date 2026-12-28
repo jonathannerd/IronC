@@ -44,7 +44,7 @@ struct Type {
     int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor, atomic;
     Type *base, *origin, *variants;
     Param *params;
-    int variadic, unspecified, len, isunion;
+    int variadic, unspecified, len, isunion, flexible;
     Field *fields;
 };
 enum {

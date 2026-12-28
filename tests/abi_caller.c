@@ -28,5 +28,9 @@ int main(void) {
         return 8;
     if (records(7, p, q, p, q, p, q, p, 13.5, t) != 68)
         return 9;
+    Entry entry = {.lo = 3, .hi = 5, .value = 1.25};
+    Entry result = change(entry);
+    if (result.lo != 8 || result.hi != 5 || result.value != 6.25)
+        return 10;
     return 0;
 }

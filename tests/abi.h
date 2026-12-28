@@ -28,3 +28,13 @@ typedef struct {
 } Flags;
 Flags flip(Flags f);
 int records(int count, ...);
+typedef struct {
+    union {
+        long id;
+        struct {
+            int lo, hi;
+        };
+    };
+    double value;
+} Entry;
+Entry change(Entry v);

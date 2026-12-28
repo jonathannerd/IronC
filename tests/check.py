@@ -282,4 +282,27 @@ with tempfile.TemporaryDirectory() as tmp:
     (work/'line.c').write_bytes(b'int x = '+b'\\\n'+b'\\\r\n'+b'  xyz;')
     assert b'line.c:3:3:' in run(cc,*flags,'-S','line.c',status=1).stderr
     cases+=1
+    check('''#include <stddef.h>
+    typedef struct { char k; union { long n; struct { int x; int y; }; }; } R;
+    _Static_assert(offsetof(R,y)==12,"anonymous offset");
+    static R a={.k=9,.x=7,.y=11};
+    int main(void){R b={.n=23};return a.x+a.y+b.n+1;}''',42)
+    check('''#include <stdlib.h>
+    #include <stddef.h>
+    struct Packet { _Static_assert(sizeof(int)==4,"int"); int n; double v[]; };
+    int main(void){struct Packet *p=malloc(sizeof *p + 3*sizeof(double));
+    p->n=3;p->v[2]=23;int n=p->v[2]+p->n+sizeof *p+offsetof(struct Packet,v);
+    free(p);return n;}''',42)
+    check('''struct A {int a[2];int b;};
+    static int x[][3]={1,2,3,4,5,6,7};
+    int main(void){struct A a[2]={1,2,3,4,5,6};struct A b[2]={a[0],a[1]};
+    return x[2][1]+x[2][0]+x[1][2]+b[0].b+b[1].a[1];}''',21)
+    check('''struct R{int v[3]; int x;};
+    int main(void){struct R r={4,7,.x=31};return r.v[0]+r.v[1]+r.v[2]+r.x;}''',42)
+    for source in ['struct T {int a[];};', 'struct T {int n; int a[]; int k;};',
+                   'union T {int n; int a[];};','struct T{int n;int a[];} data[2];',
+                   'struct T {int k; int a[];} t={1,{2}};',
+                   'struct T {int k; union {long v; int k;};};',
+                   'struct T; union T { double f; };']:
+        reject(source)
     print(f'{cases} independent checks passed')

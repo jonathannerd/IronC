@@ -50,7 +50,7 @@ Type *ptr(Type *base) {
     return t;
 }
 static Type *array(Type *base, int n) {
-    if (base->size <= 0 || n < 0 || n > 100000000 / base->size)
+    if (base->flexible || base->size <= 0 || n < 0 || n > 100000000 / base->size)
         error(tok, "invalid array size");
     Type *t = type(ARRAY, base->size * n, 0);
     t->base = base;
@@ -63,7 +63,7 @@ struct Tag {
     char *name;
     Type *type;
     Tag *next;
-    int level;
+    int level, isunion, enumeration, complete;
 };
 static Tag *tags;
 typedef struct Binding Binding;
@@ -643,6 +643,36 @@ static Type *aligned_type(Type *base, int align) {
     copy->align = align;
     return copy;
 }
+// Keep anonymous containers in the physical layout for ABI classification.
+// Lookup synthesizes an offset relative to the outermost containing record.
+static Field *member(Type *record_type, char *name) {
+    for (Field *f = record_type->fields; f; f = f->next) {
+        if (f->name) {
+            if (!strcmp(f->name, name))
+                return f;
+        } else {
+            Field *inside = member(f->type, name);
+            if (inside) {
+                Field *copy = alloc(sizeof(Field));
+                *copy = *inside;
+                copy->offset += f->offset;
+                copy->type = qualify(copy->type, f->type->ro, f->type->vol);
+                copy->next = f->next;
+                return copy;
+            }
+        }
+    }
+    return NULL;
+}
+static void unique_members(Type *outer, Field *list, Token *at) {
+    for (Field *f = list; f; f = f->next) {
+        if (!f->name)
+            unique_members(outer, f->type->fields, at);
+        else if (member(outer, f->name))
+            error(at, "duplicate field %s", f->name);
+    }
+}
+static void assertion(void);
 static Type *record(void) {
     int un = is("union"), en = is("enum");
     tok = tok->next;
@@ -653,6 +683,8 @@ static Type *record(void) {
     if (!tag || (is("{") && tag->level != depth)) {
         tag = alloc(sizeof(Tag));
         tag->name = name ? name->s : "";
+        tag->isunion = un;
+        tag->enumeration = en;
         tag->type = en ? tint : type(RECORD, 0, 0);
         if (!en)
             tag->type->origin = tag->type;
@@ -662,12 +694,17 @@ static Type *record(void) {
             tags = tag;
         }
     }
+    if (un != tag->isunion || en != tag->enumeration)
+        error(name, "conflicting tag kind");
     Type *t = tag->type;
     if (!take("{")) {
         if (!name)
             error(tok, "expected tag or definition");
         return t;
     }
+    if (tag->complete)
+        error(tok, "duplicate tag definition");
+    tag->complete = 1;
     if (en) {
         long v = 0;
         while (!take("}")) {
@@ -690,12 +727,24 @@ static Type *record(void) {
     int cursor = 0;
     Field **tail = &t->fields;
     while (!take("}")) {
+        if (take("_Static_assert")) {
+            assertion();
+            continue;
+        }
+        if (t->flexible)
+            error(tok, "flexible member must be last");
         int align = alignment();
+        Token *start = tok;
+        int anonymous = (is("struct") || is("union")) && !strcmp(tok->next->s, "{");
         Type *base = spec();
         do {
             Token *id = NULL;
             Type *ft = aligned_type(declarator(base, &id), align);
-            if (ft == t || !ft->size || ft->size > 100000000)
+            if (ft->kind == ARRAY && !ft->len) {
+                if (un || !t->fields || !id || !is(";"))
+                    error(tok, "invalid flexible array member");
+                t->flexible = 1;
+            } else if (ft == t || !ft->size || ft->size > 100000000 || ft->flexible)
                 error(tok, "invalid field");
             Field *f = alloc(sizeof(Field));
             if (take(":")) {
@@ -724,7 +773,7 @@ static Type *record(void) {
                 if (!id)
                     continue;
             } else {
-                if (!id)
+                if (!id && !(anonymous && is(";") && ft->kind == RECORD))
                     error(tok, "expected member name");
                 f->offset = un ? 0 : align_up(t->size, ft->align);
                 if (f->offset + ft->size > t->size)
@@ -733,11 +782,9 @@ static Type *record(void) {
                     error(tok, "record too large");
                 cursor = t->size * 8;
             }
-            for (Field *prev = t->fields; prev; prev = prev->next)
-                if (!strcmp(prev->name, id->s))
-                    error(id, "duplicate field");
-            f->name = id->s;
+            f->name = id ? id->s : NULL;
             f->type = ft;
+            unique_members(t, f, id ? id : start);
             if (ft->align > t->align)
                 t->align = ft->align;
             *tail = f;
@@ -751,13 +798,14 @@ static Type *record(void) {
         q->size = t->size;
         q->align = t->align;
         q->isunion = t->isunion;
+        q->flexible = t->flexible;
     }
     return t;
 }
 static Field *field(Type *t, Token *name) {
-    for (Field *f = t->fields; f; f = f->next)
-        if (!strcmp(f->name, name->s))
-            return f;
+    Field *f = member(t, name->s);
+    if (f)
+        return f;
     error(name, "no field named %s", name->s);
     return NULL;
 }
@@ -1012,10 +1060,45 @@ static Init *leaf(Init *tail, Type *t, int offset, Node *value) {
     return i;
 }
 static Init *initializer(Init *tail, Type *t, int off);
+// Brace elision applies inside an enclosing initializer list. Consume just
+// enough comma-separated expressions to fill this subobject. The next
+// designator or closing brace always belongs to the nearest explicit list.
+static Init *element(Init *tail, Type *t, int off, Node *pending) {
+    if (!pending && (is("{") || (t->kind == ARRAY && t->base->size == 1 && tok->kind == STR)))
+        return initializer(tail, t, off);
+    if (t->kind == ARRAY || t->kind == RECORD) {
+        if (t->kind == RECORD) {
+            if (!pending)
+                pending = expr(2);
+            if (compatible(t, pending->type))
+                return leaf(tail, t, off, convert(pending, t));
+        }
+        Field *f = t->fields;
+        for (int index = 0; t->kind == ARRAY ? index < t->len : f && f->type->size; index++) {
+            if (index) {
+                if (!is(",") || !strcmp(tok->next->s, "}") || !strcmp(tok->next->s, ".") ||
+                    !strcmp(tok->next->s, "["))
+                    break;
+                need(",");
+            }
+            if (t->kind == ARRAY)
+                tail = element(tail, t->base, off + index * t->base->size, pending);
+            else {
+                tail = element(tail, f->type, off + f->offset, pending);
+                f = t->isunion ? NULL : f->next;
+            }
+            pending = NULL;
+        }
+        return tail;
+    }
+    return leaf(tail, t, off, convert(decay(pending ? pending : expr(2)), t));
+}
 static Init *designated(Init *tail, Type *t, int off) {
     while (is(".") || is("[")) {
         if (take(".")) {
             Field *f = field(t, ident());
+            if (!f->type->size)
+                error(tok, "cannot initialize flexible member");
             off += f->offset;
             t = f->type;
         } else {
@@ -1029,7 +1112,7 @@ static Init *designated(Init *tail, Type *t, int off) {
         }
     }
     need("=");
-    return initializer(tail, t, off);
+    return element(tail, t, off, NULL);
 }
 static Init *initializer(Init *tail, Type *t, int off) {
     if (t->kind == ARRAY && t->base->size == 1 && is("{") && tok->next->kind == STR) {
@@ -1072,7 +1155,7 @@ static Init *initializer(Init *tail, Type *t, int off) {
             if (explicit_index)
                 tail = designated(tail, t->base, off + index * t->base->size);
             else
-                tail = initializer(tail, t->base, off + index * t->base->size);
+                tail = element(tail, t->base, off + index * t->base->size, NULL);
             index++;
             if (index > max)
                 max = index;
@@ -1080,12 +1163,12 @@ static Init *initializer(Init *tail, Type *t, int off) {
             int named = take(".");
             if (named)
                 f = field(t, ident());
-            if (!f)
-                error(tok, "too many record initializers");
+            if (!f || !f->type->size)
+                error(tok, "invalid or excess record initializer");
             if (named)
                 tail = designated(tail, f->type, off + f->offset);
             else
-                tail = initializer(tail, f->type, off + f->offset);
+                tail = element(tail, f->type, off + f->offset, NULL);
             f = t->isunion ? NULL : f->next;
         } else {
             if (index++)

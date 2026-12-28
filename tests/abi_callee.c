@@ -61,3 +61,8 @@ int records(int count, ...) {
     va_end(ap);
     return total + (int)x + t.x + t.z + first.i;
 }
+Entry change(Entry v) {
+    v.lo += v.hi;
+    v.value += v.hi;
+    return v;
+}

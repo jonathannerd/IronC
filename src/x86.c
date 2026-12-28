@@ -251,6 +251,25 @@ static void instruction(Inst *i) {
         line("  xorl %%eax, %%eax");
         line("  rep stosb");
         return;
+    } else if(op==STORE && i->type->atomic) {
+        line(i->type->size==8?"  xchgq %%rcx, (%%rax)":"  xchgl %%ecx, (%%rax)");
+        return;
+    } else if(op==FETCH || op==EXCHANGE) {
+        if(op==FETCH) line(i->type->size==8?"  lock xaddq %%rcx, (%%rax)":"  lock xaddl %%ecx, (%%rax)");
+        else line(i->type->size==8?"  xchgq %%rcx, (%%rax)":"  xchgl %%ecx, (%%rax)");
+        line("  movq %%rcx, %%rax");
+    } else if(op==COMPARE) {
+        int done=label();
+        int wide=i->from->size==8;
+        line("  movq %%rax, %%rdi");
+        line("  movq %s, %%rdx",home(i->args[0]));
+        line("  mov (%%rdx), %s",reg(i->from->size));
+        line(wide?"  lock cmpxchgq %%rcx, (%%rdi)":"  lock cmpxchgl %%ecx, (%%rdi)");
+        line("  je L%d",done);
+        line("  mov %s, (%%rdx)",reg(i->from->size));
+        line("L%d:",done);
+        line("  sete %%al");
+        line("  movzbq %%al, %%rax");
     } else if(op==STORE && i->type->kind==RECORD) {
         line("  movq %%rax, %%rdi");
         line("  movq %%rcx, %%rsi");

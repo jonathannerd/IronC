@@ -137,7 +137,7 @@ void propagate(Graph *g) {
 // Exact-expression numbering, scoped to one basic block. No loads, calls,
 // observable accesses or floating operations are candidates.
 static int reusable(Inst *i) {
-    if(!i->dst || i->type->kind==REAL || (i->from && i->from->kind==REAL)) return 0;
+    if(!i->dst || i->op>=FETCH || i->type->kind==REAL || (i->from && i->from->kind==REAL)) return 0;
     return i->op==NUM || i->op==ADDR || i->op==CAST || (i->y && i->op!=STORE);
 }
 void number_values(Graph *g) {

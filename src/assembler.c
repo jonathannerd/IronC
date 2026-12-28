@@ -143,7 +143,9 @@ static void move(char *op,Operand *a,Operand *b) {
 }
 struct Encoding { char *op; int code,prefix,wide,reverse; };
 static struct Encoding forms[]={
-    {"leaq",141,0,1,1},{"imulq",0x0faf,0,1,1},{"xchgq",135,0,1,0},
+    {"leaq",141,0,1,1},{"imulq",0x0faf,0,1,1},{"xchgq",135,0,1,0},{"xchgl",135,0,0,0},
+    {"xaddq",0x0fc1,0,1,0},{"xaddl",0x0fc1,0,0,0},
+    {"cmpxchgq",0x0fb1,0,1,0},{"cmpxchgl",0x0fb1,0,0,0},
     {"movslq",99,0,1,1},{"movzbq",0x0fb6,0,1,1},{"movzwq",0x0fb7,0,1,1},
     {"movsbq",0x0fbe,0,1,1},{"movswq",0x0fbf,0,1,1},{"movaps",0x0f29,0,0,0},
     {"addsd",0x0f58,242,0,1},{"addss",0x0f58,243,0,1},
@@ -166,6 +168,11 @@ static void instruction(char *op) {
         char *s=word();
         if(!eq(s,"movsb") && !eq(s,"stosb")) bad("unsupported repeat");
         put(243); put(eq(s,"movsb")?164:170); return;
+    }
+    if(eq(op,"lock")) {
+        op=word();
+        if(strncmp(op,"xadd",4) && strncmp(op,"cmpxchg",7)) bad("invalid lock prefix");
+        put(240);
     }
     Operand *a=operand();
     if(*op=='j') {

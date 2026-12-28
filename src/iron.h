@@ -27,14 +27,14 @@ struct Reloc { int offset; long addend; Symbol *sym; Reloc *next; };
 typedef struct Param Param;
 struct Param { Type *type; Token *name; Param *next; };
 struct Type {
-    int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor;
+    int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor, atomic;
     Type *base,*origin,*variants;
     Param *params;
     int variadic, unspecified, len, isunion;
     Field *fields;
 };
 enum { NUM=256, RET, VAR, DEREF, ADDR, CAST, CALL, COND, BLOCK, IF, LOOP, JUMP, LABEL,
-    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG, PHI, SWITCH, LITERAL, FNEG };
+    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG, PHI, SWITCH, LITERAL, FNEG, FETCH, EXCHANGE, COMPARE };
 struct Symbol {
     char *name;
     Type *type;

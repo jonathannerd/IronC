@@ -86,7 +86,7 @@ static Node *statement(void);
 static Type *declarator(Type *base,Token **name);
 static int typename_start(void) {
     Binding *b=lookup(tok->s);
-    return (b && b->alias) || is("_Bool") || is("double") || is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
+    return (b && b->alias) || is("_Atomic") || is("_Bool") || is("double") || is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
         is("unsigned") || is("signed") || is("void") || is("const") || is("volatile");
 }
 static Type *qualify(Type *t,int ro,int vol) {
@@ -103,10 +103,18 @@ static Type *qualify(Type *t,int ro,int vol) {
 static Type *record(void);
 static Type *spec(void) {
     Type *t=NULL;
-    int ro=0,vol=0,u=0,sg=0,n=0,sh=0,l=0;
+    int ro=0,vol=0,atomic=0,u=0,sg=0,n=0,sh=0,l=0;
     for(;;) {
         if(take("const")) ro=1;
         else if(take("volatile")) vol=1;
+        else if(take("_Atomic")) {
+            atomic=1;
+            if(take("(")) {
+                if(t || u || n || sh || l || sg) error(tok,"invalid atomic type");
+                t=declarator(spec(),NULL);
+                need(")");
+            }
+        }
         else if(t) break;
         else if(take("unsigned")) u++;
         else if(take("signed")) sg++;
@@ -128,6 +136,11 @@ static Type *spec(void) {
     if(u+sg>1 || n>1 || sh>1 || l>2 || (sh && l)) error(tok,"invalid type combination");
     if(!t && !u && !sg && !n && !sh && !l) error(tok,"expected type");
     if(!t) t=l==2?(u?tull:tll):l?(u?tulong:tlong):sh?(u?tushort:tshort):(u?tuint:tint);
+    if(atomic) {
+        if(t->atomic || t->kind!=INT || (t->size!=4 && t->size!=8)) error(tok,"only 32/64-bit integer atomics supported");
+        t=qualify(t,0,1);
+        t->atomic=1;
+    }
     return qualify(t,ro,vol);
 }
 static Type *decaytype(Type *t) {
@@ -264,6 +277,8 @@ static Node *binary(int op,Node *a,Node *b) {
 }
 static Node *update(Node *x,int op,Node *y,int post) {
     writable(x);
+    if(x->type->atomic && (op!='+' && op!='-')) error(tok,"unsupported atomic update");
+    if(x->type->atomic && y->type->kind!=INT) error(tok,"expected integer increment");
     Node *m=binary(op,x,y);
     if(x->type->kind==PTR && m->type->kind!=PTR) error(tok,"invalid pointer update");
     Node *r=node(UPDATE,x->type,x,m->b);
@@ -456,7 +471,7 @@ static Type *record(void) {
             if(ft==t || !ft->size || ft->size>100000000) error(tok,"invalid field");
             Field *f=alloc(sizeof(Field));
             if(take(":")) {
-                if(align) error(tok,"alignment on bit-field");
+                if(align || ft->atomic) error(tok,"invalid bit-field type or alignment");
                 if(ft->kind!=INT || (ft->size!=4 && !ft->boolean)) error(tok,"unsupported bit-field base");
                 int unit=ft->size*8;
                 long width=constant_expr(expr(2));
@@ -563,6 +578,29 @@ static Node *literal(Type *t) {
     return x;
 }
 static Node *unary(void) {
+    if(is("__iron_fetch_add") || is("__iron_fetch_sub") || is("__iron_exchange") || is("__iron_compare_exchange")) {
+        int op=is("__iron_fetch_add")?'+':is("__iron_fetch_sub")?'-':is("__iron_exchange")?EXCHANGE:COMPARE;
+        tok=tok->next;
+        need("(");
+        Node *obj=deref(expr(2));
+        writable(obj);
+        Type *t=obj->type;
+        if(!t->atomic) error(tok,"expected atomic object");
+        need(",");
+        Node *expect=NULL;
+        if(op==COMPARE) {
+            expect=decay(expr(2));
+            if(expect->type->kind!=PTR || expect->type->base->ro ||
+               !compatible(t,expect->type->base)) error(tok,"expected pointer to matching scalar");
+            need(",");
+        }
+        Node *arg=convert(decay(expr(2)),t);
+        need(")");
+        if(op=='+' || op=='-') return update(obj,op,arg,1);
+        Node *x=node(op,op==COMPARE?tbool:t,obj,arg);
+        x->c=expect;
+        return x;
+    }
     if(is("__builtin_va_start") || is("__builtin_va_arg")) {
         int start=is("__builtin_va_start");
         tok=tok->next;

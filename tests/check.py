@@ -243,4 +243,10 @@ with tempfile.TemporaryDirectory() as tmp:
     return a+r.x+c;}''',15)
     reject('_Alignas(3) int x;')
     reject('_Alignas(1) long x;')
+    run(cc,*flags,'-c',pathlib.Path(__file__).resolve().with_name('atomic.c'),'-o','atomic.o')
+    run(ref,'-pthread',pathlib.Path(__file__).resolve().with_name('threads.c'),'atomic.o','-o','threads')
+    run(work/'threads')
+    cases+=1
+    reject('_Atomic(double) a;')
+    reject('_Atomic int x;int f(void){return x*=2;}')
     print(f'{cases} independent checks passed')

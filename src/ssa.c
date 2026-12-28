@@ -245,7 +245,7 @@ static void destroy(Graph *g) {
 // Find natural loops by their backedges and hoist non-trapping operations
 // only when a unique unconditional preheader already exists.
 static int movable(Inst *i) {
-    if(!i->dst || i->type->kind==REAL || i->type->kind==RECORD ||
+    if(!i->dst || i->op>=FETCH || i->type->kind==REAL || i->type->kind==RECORD ||
        (i->from && i->from->kind==REAL)) return 0;
     if(i->op==NUM || i->op==ADDR || i->op==MOVE || i->op==CAST) return 1;
     return i->y && i->op!='/' && i->op!='%';

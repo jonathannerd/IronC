@@ -151,6 +151,21 @@ static int lower_node(Node *n) {
         mark(join);
         return dst;
     }
+    if(op==EXCHANGE || op==COMPARE || (op==UPDATE && t->atomic)) {
+        int a=addr(n->a);
+        int b=lower_node(n->b);
+        int expected=lower_node(n->c);
+        if(op==UPDATE && n->val=='-') b=word_op('-',constant(t,0),b,t);
+        Inst *i=value(op==UPDATE?FETCH:op,t,a,b);
+        i->from=n->a->type;
+        if(op==COMPARE) {
+            i->argc=1;
+            i->args=alloc(sizeof(int)); i->args[0]=expected;
+            i->types=alloc(sizeof(Type *)); i->types[0]=n->c->type;
+        }
+        if(op==UPDATE && !n->post) return word_op('+',i->dst,b,t);
+        return i->dst;
+    }
     if(op=='=' || op==UPDATE) {
         int a=addr(n->a), old=0;
         if(op==UPDATE) {
@@ -221,7 +236,7 @@ void lower(Function *f) {
 char *opname(int op) {
     if(op<256) return fmt("%c",op);
     static char *names[]={"const","ret","var","deref","addr","cast","call","cond","block",
-        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi","switch","literal","fneg"};
+        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg","phi","switch","literal","fneg","atomic_fetch_add","atomic_exchange","atomic_compare_exchange"};
     return names[op-NUM];
 }
 void dump(Function *f) {

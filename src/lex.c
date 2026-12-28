@@ -52,6 +52,41 @@ char *fmt(char *format,...) {
     va_end(ap);
     return s;
 }
+static char *ops[]={"<<=",">>=","...","++","--","->","==","!=","<=",">=","&&","||",
+    "+=","-=","*=","/=","%=","|=","&=","^=","<<",">>","##",NULL};
+
+char *decode(Token *t,int *len) {
+    char *p=t->s+1, *r=alloc(strlen(p)+1);
+    int n=0;
+    while(p[1]) {
+        int c=*p++;
+        if(c=='\\') {
+            c=*p++;
+            if(c=='n') c='\n';
+            else if(c=='t') c='\t';
+            else if(c=='r') c='\r';
+            else if(c=='b') c='\b';
+            else if(c=='a') c='\a';
+            else if(c=='f') c='\f';
+            else if(c=='v') c='\v';
+            else if(c>='0' && c<='7') {
+                c-='0';
+                for(int i=1;i<3 && *p>='0' && *p<='7';i++) c=c*8+*p++-'0';
+            } else if(c=='x') {
+                if(!isxdigit((unsigned char)*p)) error(t,"missing hex digit");
+                c=0;
+                while(isxdigit((unsigned char)*p)) {
+                    int d=tolower((unsigned char)*p++);
+                    c=(c*16+(d>='a'?d-'a'+10:d-'0'))&255;
+                }
+            } else if(!strchr("\\\"'?",c)) error(t,"invalid escape");
+        }
+        r[n++]=c;
+    }
+    *len=n;
+    return r;
+}
+
 Token *lex(char *name) {
     FILE *f=fopen(name,"rb");
     if (!f) fail("cannot open %s",name);
@@ -87,8 +122,22 @@ Token *lex(char *name) {
             while (isalnum((unsigned char)*p) || *p=='_') p++;
         } else if (isdigit((unsigned char)*p)) {
             t->kind=NUMBER;
-            while (isdigit((unsigned char)*p)) p++;
-        } else { t->kind=PUNCT; p++; }
+            while (isalnum((unsigned char)*p) || *p=='.') p++;
+        } else if(*p=='"' || *p=='\'') {
+            int quote=*p++;
+            t->kind=quote=='"'?STR:CHARACTER;
+            while(*p && *p!=quote && *p!='\n') {
+                if(*p=='\\' && p[1]) p++;
+                p++;
+            }
+            if(*p!=quote) error(t,"unclosed literal");
+            p++;
+        } else {
+            t->kind=PUNCT;
+            int i=0;
+            while(ops[i] && strncmp(p,ops[i],strlen(ops[i]))) i++;
+            p+=ops[i]?strlen(ops[i]):1;
+        }
         t->s=slice(s,p-s);
         col+=p-s;
     }

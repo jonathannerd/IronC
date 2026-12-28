@@ -1,20 +1,171 @@
 #include "iron.h"
-static Inst *emit(Function *f,int op,Type *t) {
+
+static Function *fun;
+static Inst *emit(int op,Type *t,int x,int y) {
     Inst *i=alloc(sizeof(Inst));
-    i->op=op; i->type=t;
-    if(f->last) f->last->next=i; else f->first=i;
-    f->last=i;
+    i->op=op; i->type=t; i->x=x; i->y=y;
+    if(fun->last) fun->last->next=i; else fun->first=i;
+    fun->last=i;
     return i;
 }
+static Inst *value(int op,Type *t,int x,int y) {
+    Inst *i=emit(op,t,x,y);
+    i->dst=slot(fun,8,8);
+    return i;
+}
+static int lower_node(Node *n);
+static int addr(Node *n) {
+    if(n->op==DEREF) return lower_node(n->a);
+    if(n->op!=VAR) error(n->at,"not addressable");
+    Inst *i=value(ADDR,ptr(n->type),0,0);
+    i->sym=n->sym;
+    return i->dst;
+}
+static int ended(void) {
+    Inst *i=fun->last;
+    return i && (i->op==JUMP || i->op==BR || i->op==RET);
+}
+static void jump(int dest) {
+    if(!ended()) emit(JUMP,tvoid,0,0)->yes=dest;
+}
+static void mark(int id) {
+    if(fun->last) jump(id);
+    emit(LABEL,tvoid,0,0)->yes=id;
+}
+static void condition(Node *n,int yes,int no) {
+    if(!n) { jump(yes); return; }
+    if(n->op==LAND || n->op==LOR) {
+        int mid=label();
+        if(n->op==LAND) condition(n->a,mid,no);
+        else condition(n->a,yes,mid);
+        mark(mid);
+        condition(n->b,yes,no);
+        return;
+    }
+    int x=lower_node(n);
+    Inst *i=emit(BR,n->type,x,0);
+    i->yes=yes; i->no=no;
+}
+static int constant(Type *t,long val) {
+    Inst *i=value(NUM,t,0,0);
+    i->val=val;
+    return i->dst;
+}
+static int lower_node(Node *n) {
+    if(!n) return 0;
+    if(ended()) mark(label());
+    Type *t=n->type;
+    int op=n->op;
+    if(op==NUM) return constant(t,n->val);
+    if(op==ADDR) return addr(n->a);
+    if(op==VAR || op==DEREF) {
+        int a=addr(n);
+        if(t->kind==ARRAY || t->kind==FUNC) return a;
+        return value(LOAD,t,a,0)->dst;
+    }
+    if(op==BLOCK) {
+        for(Node *p=n->a;p;p=p->next) lower_node(p);
+        return 0;
+    }
+    if(op==LOOP) {
+        int check=label(), body=label();
+        lower_node(n->a);
+        jump(n->post?body:check);
+        mark(check);
+        condition(n->b,body,n->end);
+        mark(body);
+        lower_node(n->d);
+        mark(n->label);
+        lower_node(n->c);
+        jump(check);
+        mark(n->end);
+        return 0;
+    }
+    if(op==JUMP) { jump(n->label); return 0; }
+    if(op==IF || op==COND || op==LAND || op==LOR) {
+        int yes=label(),no=label(),join=label();
+        int logic=op==LAND || op==LOR;
+        int dst=t->kind==VOID?0:slot(fun,8,8);
+        condition(logic?n:n->a,yes,no);
+        mark(yes);
+        int a=logic?constant(t,1):lower_node(n->b);
+        if(dst) emit(MOVE,t,a,0)->dst=dst;
+        jump(join);
+        mark(no);
+        int b=logic?constant(t,0):lower_node(n->c);
+        if(dst) emit(MOVE,t,b,0)->dst=dst;
+        mark(join);
+        return dst;
+    }
+    if(op=='=' || op==UPDATE) {
+        int a=addr(n->a), old=0;
+        if(op==UPDATE) old=value(LOAD,t,a,0)->dst;
+        int b=lower_node(n->b);
+        if(op==UPDATE) {
+            Inst *calc=value(n->val,t,old,b);
+            calc->from=n->b->type;
+            b=calc->dst;
+        }
+        emit(STORE,t,a,b);
+        return n->post?old:b;
+    }
+    int x=lower_node(n->a);
+    if(op==RET) { emit(RET,t,x,0); return 0; }
+    if(op==CAST && t->kind==VOID) return 0;
+    if(op==CALL) {
+        int count=0;
+        for(Node *p=n->b;p;p=p->next) count++;
+        int *args=alloc(count*sizeof(int));
+        Type **types=alloc(count*sizeof(Type *));
+        int j=0;
+        for(Node *p=n->b;p;p=p->next) {
+            types[j]=p->type;
+            args[j++]=lower_node(p);
+        }
+        Inst *call=value(CALL,t,x,0);
+        call->argc=count; call->args=args; call->types=types;
+        return call->dst;
+    }
+    int y=lower_node(n->b);
+    if(op==',') return y;
+    Inst *i=value(op,t,x,y);
+    i->from=n->a->type;
+    return i->dst;
+}
 void lower(Function *f) {
-    Node *r=f->body;
-    Inst *v=emit(f,NUM,r->a->type);
-    v->dst=++f->slots; v->val=r->a->val;
-    emit(f,RET,r->type)->x=v->dst;
+    for(;f;f=f->next) {
+        fun=f;
+        mark(label());
+        lower_node(f->body);
+        if(!ended()) {
+            Type *t=f->sym->type->base;
+            int x=t->kind==VOID?0:constant(t,0);
+            emit(RET,t,x,0);
+        }
+    }
+}
+char *opname(int op) {
+    if(op<256) return fmt("%c",op);
+    static char *names[]={"const","ret","var","deref","addr","cast","call","cond","block",
+        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br"};
+    return names[op-NUM];
 }
 void dump(Function *f) {
-    fprintf(out,"func %s\nentry:\n",f->name);
-    for(Inst *i=f->first;i;i=i->next)
-        if(i->op==NUM) fprintf(out,"  v%d = i32 %ld\n",i->dst,i->val);
-        else fprintf(out,"  ret v%d\n",i->x);
+    for(;f;f=f->next) {
+        fprintf(out,"func %s\n",f->name);
+        for(Inst *i=f->first;i;i=i->next) {
+            if(i->op==LABEL) { fprintf(out,"B%d:\n",i->yes); continue; }
+            fprintf(out,"  ");
+            if(i->dst) fprintf(out,"v%d = ",i->dst);
+            fprintf(out,"%s.%c%d",opname(i->op),i->type->uns?'u':'i',i->type->size*8);
+            if(i->op==NUM) fprintf(out," %ld",i->val);
+            if(i->sym) fprintf(out," %s",i->sym->name);
+            if(i->x) fprintf(out," v%d",i->x);
+            if(i->y) fprintf(out," v%d",i->y);
+            for(int j=0;j<i->argc;j++) fprintf(out," v%d",i->args[j]);
+            if(i->yes) fprintf(out," B%d",i->yes);
+            if(i->no) fprintf(out," B%d",i->no);
+            fprintf(out,"\n");
+        }
+    }
 }

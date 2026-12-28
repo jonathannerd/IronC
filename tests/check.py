@@ -1,0 +1,99 @@
+"""Independent compiler, ABI and driver regressions. Run from any directory."""
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+
+cc = pathlib.Path(sys.argv[1]).resolve()
+ref = sys.argv[2]
+flags = sys.argv[3:]
+darwin = sys.platform == "darwin"
+cases = 0
+
+def run(*cmd, status=0, stdout=b'', env=None):
+    r = subprocess.run(cmd, cwd=work, timeout=20, capture_output=True, env=env)
+    assert (r.returncode == status and (stdout is None or r.stdout == stdout)
+            and (status or not r.stderr)), (cmd, r.returncode, r.stdout[:500], r.stderr[:1000])
+    return r
+
+def check(code, status=0, stdout=b'', extra=()):
+    global cases
+    (work/'unit.c').write_text(code)
+    exe = work / f'program{cases}'
+    run(cc, *flags, 'unit.c', *extra, '-o', exe)
+    run(exe, status=status, stdout=stdout)
+    cases += 1
+
+def reject(code):
+    global cases
+    (work/'bad.c').write_text(code)
+    dest = work/'preserved'
+    dest.write_bytes(b'old')
+    p = run(cc,*flags,'bad.c','-o',dest,status=1)
+    assert b'bad.c:' in p.stderr and dest.read_bytes() == b'old'
+    assert not list(work.glob('preserved.*'))
+    cases += 1
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = pathlib.Path(tmp)
+    check('int main(void){ int x=7; int y=3; do { y--; } while(y); return y?++x:x++; }',7)
+    check('int main(void){int a[2][3]; int (*p)[3]=a; p[1][2]=9; return a[1][2]+sizeof a;}',33)
+    check('int main(void){unsigned char x=255; signed char s=-5; return (++x==0 && s/2==-2 && s%2==-1)?47:0;}',47)
+    check('int plus(int x){return x+1;} int main(void){int (*f)(int)=plus; return (*f)(f(23));}',25)
+    for src in ['int main(void){return 1;} !', 'int f(void){continue;}', '/* open',
+                'int main(void){ int x; int x; }', 'int f(int n); int main(void){return f();}']:
+        reject(src)
+    prefix = '_' if darwin else ''
+    (work/'probe.s').write_text(f""".text
+.globl {prefix}align_probe
+{prefix}align_probe:
+ movq %rsp,%rax
+ andl $15,%eax
+ ret
+.globl {prefix}saved
+{prefix}saved:
+ pushq %rbx
+ pushq %r12
+ pushq %r13
+ pushq %r14
+ pushq %r15
+ movq $7,%rbx
+ movq $11,%r12
+ movq $13,%r13
+ movq $17,%r14
+ movq $19,%r15
+ call {prefix}through
+ addq %rbx,%rax
+ addq %r12,%rax
+ addq %r13,%rax
+ addq %r14,%rax
+ addq %r15,%rax
+ popq %r15
+ popq %r14
+ popq %r13
+ popq %r12
+ popq %rbx
+ ret
+""" + ('' if darwin else '.section .note.GNU-stack,"",@progbits\n'))
+    run(ref,'-c','probe.s','-o','probe.o')
+    check('''long align_probe(int,int,int,int,int,int,int); long saved(void);
+    int id(int i){return i;} long through(void){return align_probe(1,2,3,4,5,6,id(7));}
+    int main(void){return saved()!=75;}''',extra=['probe.o'])
+    # Interpose a recording driver. A user C file must never be a tool argument.
+    tool='clang' if darwin else 'cc'
+    import shutil
+    shim = work/tool
+    shim.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >>args\nexec "{shutil.which(tool)}" "$@"\n')
+    shim.chmod(0o755)
+    env=dict(os.environ, PATH=str(work)+os.pathsep+os.environ['PATH'])
+    (work/'file ; echo.c').write_text('int main(void){return 12;}')
+    run(cc,*flags,'file ; echo.c','-o','app',env=env)
+    args=(work/'args').read_text().splitlines()
+    assert 'assembler' in args and not any(a.endswith(('.c','.i','.ll')) for a in args)
+    run(work/'app',status=12)
+    run(cc,*flags,'--target=x86_64-linux-gnu','-c','unit.c','-o','cross.o')
+    obj=(work/'cross.o').read_bytes()
+    assert obj[:6]==b'\x7fELF\x02\x01' and obj[16:20]==b'\1\0>\0'
+    cases += 2
+    print(f'{cases} independent checks passed')

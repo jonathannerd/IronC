@@ -1,30 +1,527 @@
 #include "iron.h"
-Type *tint;
+Type *tint,*tlong,*tuint,*tulong,*tchar,*tvoid;
+static Type *tshort,*tuchar,*tushort;
 static Token *tok;
+static Function *fn;
+Symbol *globals;
+static int brk,cont,serial;
+int label(void) { return ++serial; }
+int align_up(int n,int a) {
+    if(n<0 || n>1000000000 || a<=0) fail("object too large or incomplete");
+    return (n+a-1)/a*a;
+}
+int slot(Function *f,int size,int align) {
+    if(size<=0 || size>100000000 || f->slots>100000000) fail("invalid frame size");
+    f->slots=align_up(f->slots+size,align);
+    return f->slots;
+}
+static int is(char *s) { return !strcmp(tok->s,s); }
 static int take(char *s) {
-    if(strcmp(tok->s,s)) return 0;
+    if(!is(s)) return 0;
     tok=tok->next;
     return 1;
 }
 static void need(char *s) {
-    if(!take(s)) error(tok,"expected '%s'",s);
+    if(!take(s)) error(tok,"expected '%s', got '%s'",s,tok->s);
+}
+static Token *ident(void) {
+    Token *t=tok;
+    if(t->kind!=IDENT) error(t,"expected identifier");
+    tok=tok->next;
+    return t;
+}
+static Type *type(int kind,int size,int uns) {
+    Type *t=alloc(sizeof(Type));
+    t->kind=kind; t->size=size; t->align=size; t->uns=uns;
+    return t;
+}
+Type *ptr(Type *base) {
+    Type *t=type(PTR,8,1);
+    t->base=base;
+    return t;
+}
+static Type *array(Type *base,int n) {
+    if(base->size<=0 || n<0 || n>100000000/base->size) error(tok,"invalid array size");
+    Type *t=type(ARRAY,base->size*n,0);
+    t->base=base; t->len=n; t->align=base->align;
+    return t;
+}
+typedef struct Binding Binding;
+struct Binding { char *name; Symbol *sym; Type *alias; int level; Binding *next; };
+static Binding *names;
+static int depth;
+static void enter(void) { depth++; }
+static void leave(void) {
+    while(names && names->level==depth) names=names->next;
+    depth--;
+}
+static Binding *lookup(char *name) {
+    for(Binding *b=names;b;b=b->next) if(!strcmp(b->name,name)) return b;
+    return NULL;
+}
+static Binding *bind(Token *t) {
+    Binding *old=lookup(t->s);
+    if(old && old->level==depth) error(t,"duplicate declaration of %s",t->s);
+    Binding *b=alloc(sizeof(Binding));
+    b->name=t->s; b->next=names; b->level=depth; names=b;
+    return b;
+}
+static Symbol *global(char *name,Type *t) {
+    Symbol *s=alloc(sizeof(Symbol));
+    s->name=name; s->type=t; s->next=globals; globals=s;
+    return s;
+}
+static Symbol *local(Token *name,Type *t) {
+    if(!name || !t->size) error(tok,"expected named complete object");
+    Symbol *s=alloc(sizeof(Symbol));
+    s->local=1; s->name=name->s; s->type=t;
+    s->offset=slot(fn,t->size,t->align);
+    bind(name)->sym=s;
+    return s;
+}
+static Node *expr(int min);
+static Node *statement(void);
+static Type *declarator(Type *base,Token **name);
+static int typename_start(void) {
+    Binding *b=lookup(tok->s);
+    return (b && b->alias) || is("int") || is("char") || is("long") || is("short") ||
+        is("unsigned") || is("signed") || is("void") || is("const") || is("volatile");
+}
+static Type *qualify(Type *t,int ro,int vol) {
+    if(!ro && !vol) return t;
+    Type *q=alloc(sizeof(Type)); *q=*t; q->ro|=ro; q->vol|=vol;
+    return q;
+}
+static Type *spec(void) {
+    Type *t=NULL;
+    int ro=0,vol=0,u=0,sg=0,n=0,sh=0,l=0;
+    for(;;) {
+        if(take("const")) ro=1;
+        else if(take("volatile")) vol=1;
+        else if(t) break;
+        else if(take("unsigned")) u++;
+        else if(take("signed")) sg++;
+        else if(take("int")) n++;
+        else if(take("short")) sh++;
+        else if(take("long")) l++;
+        else if(take("char")) t=u?tuchar:tchar;
+        else if(take("void")) t=tvoid;
+        else {
+            Binding *b=lookup(tok->s);
+            if(!n && !sh && !l && !u && !sg && b && b->alias) { t=b->alias; tok=tok->next; }
+            else break;
+        }
+    }
+    if(u+sg>1 || n>1 || sh>1 || l>2 || (sh && l)) error(tok,"invalid type combination");
+    if(!t && !u && !sg && !n && !sh && !l) error(tok,"expected type");
+    if(!t) t=l?(u?tulong:tlong):sh?(u?tushort:tshort):(u?tuint:tint);
+    return qualify(t,ro,vol);
+}
+static Type *decaytype(Type *t) {
+    if(t->kind==ARRAY) return ptr(t->base);
+    if(t->kind==FUNC) return ptr(t);
+    return t;
+}
+static Type *suffix(Type *base) {
+    if(take("[")) {
+        int n=0;
+        if(!take("]")) {
+            Node *length=expr(2);
+            if(length->op!=NUM || length->val<=0 || length->val>100000000) error(tok,"expected constant array bound");
+            n=length->val;
+            need("]");
+        }
+        return array(suffix(base),n);
+    }
+    if(!take("(")) return base;
+    Type *t=type(FUNC,0,0);
+    t->base=base;
+    Param **tail=&t->params;
+    if(take(")")) { t->unspecified=1; return t; }
+    if(is("void") && !strcmp(tok->next->s,")")) { tok=tok->next->next; return t; }
+    do {
+        if(take("...")) { t->variadic=1; break; }
+        Param *p=alloc(sizeof(Param));
+        p->type=decaytype(declarator(spec(),&p->name));
+        *tail=p; tail=&p->next;
+    } while(take(","));
+    need(")");
+    return t;
+}
+static Type *declarator(Type *base,Token **name) {
+    while(take("*")) {
+        base=ptr(base);
+        while(is("const") || is("volatile") || is("restrict")) {
+            if(take("const")) base->ro=1;
+            else if(take("volatile")) base->vol=1;
+            else tok=tok->next;
+        }
+    }
+    if(take("(")) {
+        Type *hole=alloc(sizeof(Type));
+        hole->size=hole->align=1;
+        Type *inner=declarator(hole,name);
+        need(")");
+        *hole=*suffix(base);
+        return inner;
+    }
+    if(name && tok->kind==IDENT) *name=ident();
+    return suffix(base);
+}
+
+static Node *node(int op,Type *t,Node *a,Node *b) {
+    Node *x=alloc(sizeof(Node));
+    x->op=op; x->type=t; x->a=a; x->b=b; x->at=tok;
+    return x;
+}
+static Node *num(long val,Type *t) {
+    Node *x=node(NUM,t,NULL,NULL);
+    x->val=val;
+    return x;
+}
+static Node *var(Symbol *s) {
+    Node *x=node(VAR,s->type,NULL,NULL);
+    x->sym=s;
+    return x;
+}
+static Node *cast(Node *x,Type *t) {
+    if(x->type==t) return x;
+    if(x->type->kind==VOID && t->kind!=VOID) error(tok,"void value used");
+    return node(CAST,t,x,NULL);
+}
+static Node *decay(Node *x) {
+    Type *t=decaytype(x->type);
+    return t==x->type?x:node(ADDR,t,x,NULL);
+}
+static Type *promote(Type *t) {
+    return t->kind==INT && t->size<4?tint:t;
+}
+static Type *common(Type *a,Type *b) {
+    a=promote(a); b=promote(b);
+    if(a->kind==PTR) return a;
+    if(b->kind==PTR) return b;
+    if(a->size!=b->size) return a->size>b->size?a:b;
+    return a->uns?a:b;
+}
+static Node *deref(Node *x) {
+    x=decay(x);
+    if(x->type->kind!=PTR || x->type->base->kind==VOID) error(tok,"expected pointer to object or function");
+    return node(DEREF,x->type->base,x,NULL);
+}
+static int lvalue(Node *x) { return x->op==VAR || x->op==DEREF; }
+static void writable(Node *x) {
+    if(!lvalue(x) || x->type->ro || x->type->kind==ARRAY || x->type->kind==FUNC)
+        error(tok,"expected modifiable lvalue");
+}
+static Node *scale(Node *x,Type *p) {
+    if(x->type->kind!=INT || !p->base->size) error(tok,"invalid pointer arithmetic");
+    return node('*',tlong,cast(x,tlong),num(p->base->size,tlong));
+}
+static Node *binary(int op,Node *a,Node *b) {
+    a=decay(a); b=decay(b);
+    Type *u=a->type,*v=b->type;
+    if(op==',') return node(op,v,a,b);
+    if(u->kind==VOID || v->kind==VOID) error(tok,"void operand");
+    if(op==LAND || op==LOR) return node(op,tint,a,b);
+    if(op=='+' && v->kind==PTR && u->kind!=PTR) return binary(op,b,a);
+    if((op=='+' || op=='-') && u->kind==PTR) {
+        if(op=='-' && v->kind==PTR) {
+            if(!u->base->size) error(tok,"incomplete type");
+            return node('/',tlong,node('-',tlong,a,b),num(u->base->size,tlong));
+        }
+        return node(op,u,a,scale(b,u));
+    }
+    int cmp=op==EQ || op==NE || op=='<' || op=='>' || op==LE || op==GE;
+    if(!cmp && (u->kind==PTR || v->kind==PTR)) error(tok,"invalid pointer operator");
+    Type *t=(op==SHL || op==SHR)?promote(u):common(u,v);
+    return node(op,cmp?tint:t,cast(a,t),cast(b,t));
+}
+static Node *update(Node *x,int op,Node *y,int post) {
+    writable(x);
+    Node *m=binary(op,x,y);
+    Node *r=node(UPDATE,x->type,x,m->b);
+    r->val=op; r->post=post;
+    return r;
+}
+static Node *atom(void) {
+    Token *t=tok;
+    if(take("(")) {
+        Node *x=expr(1);
+        need(")");
+        return x;
+    }
+    if(t->kind==NUMBER) {
+        char *end;
+        unsigned long v=strtoul(t->s,&end,0);
+        int u=0,l=0;
+        while(*end) {
+            if(*end=='u' || *end=='U') u++;
+            else if(*end=='l' || *end=='L') l++;
+            else error(t,"invalid number");
+            end++;
+        }
+        if(u>1 || l>2) error(t,"invalid suffix");
+        tok=t->next;
+        if(v>4294967295UL || (v>2147483647 && !u && t->s[0]!='0')) l=1;
+        if(v>9223372036854775807UL || (!l && v>2147483647)) u=1;
+        return num(v,l?(u?tulong:tlong):(u?tuint:tint));
+    }
+    if(t->kind==STR || t->kind==CHARACTER) {
+        int n;
+        char *s=decode(t,&n);
+        tok=t->next;
+        if(t->kind==CHARACTER) {
+            if(n!=1) error(t,"expected one character");
+            return num(*s,tint);
+        }
+        while(tok->kind==STR) {
+            int m;
+            char *part=decode(tok,&m), *both=alloc(n+m+1);
+            memcpy(both,s,n); memcpy(both+n,part,m);
+            n+=m; s=both; tok=tok->next;
+        }
+        Symbol *g=global(fmt("Lstr%d",label()),array(tchar,n+1));
+        g->bytes=s; g->internal=g->defined=1;
+        return var(g);
+    }
+    Token *name=ident();
+    Binding *b=lookup(name->s);
+    if(!b || !b->sym) error(name,"undeclared identifier '%s'",name->s);
+    return var(b->sym);
+}
+static Node *postfix(Node *x) {
+    for(;;) {
+        if(take("[")) {
+            x=deref(binary('+',x,expr(1)));
+            need("]");
+        } else if(take("(")) {
+            x=decay(x);
+            if(x->type->kind!=PTR || x->type->base->kind!=FUNC) error(tok,"expected function");
+            Type *ft=x->type->base;
+            Param *p=ft->params;
+            x=node(CALL,ft->base,x,NULL);
+            Node **tail=&x->b;
+            if(!take(")")) {
+                do {
+                    Node *arg=decay(expr(2));
+                    if(!p && !ft->variadic && !ft->unspecified) error(tok,"too many arguments");
+                    *tail=cast(arg,p?p->type:promote(arg->type));
+                    tail=&(*tail)->next;
+                    if(p) p=p->next;
+                } while(take(","));
+                need(")");
+            }
+            if(p) error(tok,"too few arguments");
+        } else if(take("++")) x=update(x,'+',num(1,tint),1);
+        else if(take("--")) x=update(x,'-',num(1,tint),1);
+        else return x;
+    }
+}
+static int paren_type(void) {
+    if(!is("(")) return 0;
+    Token *save=tok;
+    tok=tok->next;
+    int ok=typename_start();
+    tok=save;
+    return ok;
+}
+static Type *typename_paren(void) {
+    need("(");
+    Type *t=declarator(spec(),NULL);
+    need(")");
+    return t;
+}
+static Node *unary(void) {
+    if(take("sizeof")) {
+        Type *t=paren_type()?typename_paren():unary()->type;
+        if(!t->size) error(tok,"invalid sizeof operand");
+        return num(t->size,tulong);
+    }
+    if(paren_type()) {
+        Type *t=typename_paren();
+        return cast(decay(unary()),t);
+    }
+    if(take("&")) {
+        Node *x=unary();
+        if(!lvalue(x)) error(tok,"expected lvalue");
+        return node(ADDR,ptr(x->type),x,NULL);
+    }
+    if(take("*")) return deref(unary());
+    if(take("!")) return binary(EQ,unary(),num(0,tint));
+    if(take("-")) return binary('-',num(0,tint),unary());
+    if(take("+")) return binary('+',num(0,tint),unary());
+    if(take("~")) return binary('^',num(-1,tint),unary());
+    if(take("++")) return update(unary(),'+',num(1,tint),0);
+    if(take("--")) return update(unary(),'-',num(1,tint),0);
+    return postfix(atom());
+}
+struct Operator { char *s; int op,prec; };
+static struct Operator ops[]={
+    {",",',',1},{"=",'=',2},{"+=",'+',2},{"-=",'-',2},{"*=",'*',2},{"/=",'/',2},
+    {"%=",'%',2},{"&=",'&',2},{"|=",'|',2},{"^=",'^',2},{"<<=",SHL,2},{">>=",SHR,2},
+    {"?",'?',3},{"||",LOR,4},{"&&",LAND,5},{"|",'|',6},{"^",'^',7},{"&",'&',8},
+    {"==",EQ,9},{"!=",NE,9},{"<",'<',10},{">",'>',10},{"<=",LE,10},{">=",GE,10},
+    {"<<",SHL,11},{">>",SHR,11},{"+",'+',12},{"-",'-',12},{"*",'*',13},{"/",'/',13},{"%",'%',13},{NULL,0,0}};
+static Node *expr(int min) {
+    Node *x=unary();
+    for(;;) {
+        struct Operator *o=ops;
+        while(o->s && !is(o->s)) o++;
+        int p=o->prec,op=o->op;
+        if(p<min) return x;
+        tok=tok->next;
+        if(op=='?') {
+            Node *a=decay(expr(1));
+            need(":");
+            Node *b=decay(expr(3));
+            Type *t=common(a->type,b->type);
+            x=node(COND,t,decay(x),cast(a,t)); x->c=cast(b,t);
+        } else if(p==2) {
+            writable(x);
+            Node *y=decay(expr(p));
+            if(op=='=') x=node('=',x->type,x,cast(y,x->type));
+            else x=update(x,op,y,0);
+        } else x=binary(op,x,expr(p+1));
+    }
+}
+
+static Node *block(void) {
+    Node *x=node(BLOCK,tvoid,NULL,NULL);
+    Node **tail=&x->a;
+    while(!take("}")) {
+        if(!tok->kind) error(tok,"expected '}'");
+        *tail=statement();
+        tail=&(*tail)->next;
+    }
+    return x;
+}
+static Node *test(void) {
+    need("(");
+    Node *x=decay(expr(1));
+    need(")");
+    return x;
+}
+static Node *declaration(void) {
+    int alias=take("typedef");
+    Type *base=spec();
+    Node *x=node(BLOCK,tvoid,NULL,NULL);
+    Node **tail=&x->a;
+    do {
+        Token *name=NULL;
+        Type *t=declarator(base,&name);
+        if(!name) error(tok,"expected name");
+        if(alias) bind(name)->alias=t;
+        else {
+            Symbol *s=local(name,t);
+            if(take("=")) {
+                *tail=node('=',t,var(s),cast(decay(expr(2)),t));
+                tail=&(*tail)->next;
+            }
+        }
+    } while(take(","));
+    need(";");
+    return x;
+}
+static Node *statement(void) {
+    if(take("{")) {
+        enter();
+        Node *x=block();
+        leave();
+        return x;
+    }
+    if(take("return")) {
+        Type *t=fn->sym->type->base;
+        Node *x=node(RET,t,NULL,NULL);
+        if(!is(";")) x->a=cast(decay(expr(1)),t);
+        if((t->kind==VOID)!=(x->a==NULL)) error(tok,"return type mismatch");
+        need(";");
+        return x;
+    }
+    if(take("if")) {
+        Node *x=node(IF,tvoid,test(),NULL);
+        x->b=statement();
+        if(take("else")) x->c=statement();
+        return x;
+    }
+    if(is("for") || is("while") || is("do")) {
+        Node *x=node(LOOP,tvoid,NULL,NULL);
+        int outer=brk, prev=cont;
+        x->end=brk=label(); x->label=cont=label();
+        enter();
+        if(take("for")) {
+            need("(");
+            if(typename_start()) x->a=declaration();
+            else if(!take(";")) { x->a=expr(1); need(";"); }
+            if(!take(";")) { x->b=decay(expr(1)); need(";"); }
+            if(!take(")")) { x->c=expr(1); need(")"); }
+        } else if(take("while")) x->b=test();
+        else { need("do"); x->post=1; }
+        x->d=statement();
+        if(x->post) { need("while"); x->b=test(); need(";"); }
+        leave();
+        brk=outer; cont=prev;
+        return x;
+    }
+    if(is("break") || is("continue")) {
+        Node *x=node(JUMP,tvoid,NULL,NULL);
+        x->label=is("break")?brk:cont;
+        if(!x->label) error(tok,"invalid jump");
+        tok=tok->next;
+        need(";");
+        return x;
+    }
+    if(typename_start() || is("typedef")) return declaration();
+    if(take(";")) return node(BLOCK,tvoid,NULL,NULL);
+    Node *x=expr(1);
+    need(";");
+    return x;
 }
 Function *parse(Token *tokens) {
-    tok=tokens;
-    tint=alloc(sizeof(Type));
-    tint->kind=INT; tint->size=4; tint->align=4;
-    Function *fn=alloc(sizeof(Function));
-    need("int");
-    if(tok->kind!=IDENT) error(tok,"expected name");
-    fn->name=tok->s; tok=tok->next;
-    need("("); take("void"); need(")"); need("{"); need("return");
-    if(tok->kind!=NUMBER) error(tok,"expected integer");
-    Node *r=alloc(sizeof(Node)), *x=alloc(sizeof(Node));
-    r->op=RET; r->type=tint; r->a=x;
-    x->op=NUM; x->type=tint; x->at=tok; x->val=strtol(tok->s,NULL,10);
-    tok=tok->next;
-    need(";"); need("}");
-    if(tok->kind) error(tok,"unexpected token '%s'",tok->s);
-    fn->body=r;
-    return fn;
+    tok=tokens; names=NULL; globals=NULL; fn=NULL;
+    tint=type(INT,4,0); tuint=type(INT,4,1);
+    tlong=type(INT,8,0); tulong=type(INT,8,1);
+    tshort=type(INT,2,0); tushort=type(INT,2,1);
+    tchar=type(INT,1,0); tuchar=type(INT,1,1); tvoid=type(VOID,0,0);
+    Function *result=NULL,**tail=&result;
+    while(tok->kind) {
+        int internal=take("static"), ext=take("extern"), alias=take("typedef");
+        Type *base=spec();
+        int definition=0;
+        do {
+            Token *name=NULL;
+            Type *t=declarator(base,&name);
+            if(!name) error(tok,"expected identifier");
+            if(alias) { bind(name)->alias=t; continue; }
+            Binding *b=lookup(name->s);
+            if(!b) {
+                b=bind(name);
+                b->sym=global(name->s,t);
+                b->sym->internal=internal;
+            }
+            Symbol *s=b->sym;
+            if(!s || s->type->kind!=t->kind) error(name,"conflicting declaration");
+            if(t->kind!=FUNC) {
+                if(!ext) s->defined=1;
+                continue;
+            }
+            if(!take("{")) continue;
+            if(s->defined) error(name,"function redefinition");
+            s->type=t; s->defined=definition=1;
+            fn=alloc(sizeof(Function));
+            fn->sym=s; fn->name=s->name;
+            *tail=fn; tail=&fn->next;
+            enter();
+            Symbol **param=&fn->params;
+            for(Param *p=t->params;p;p=p->next) {
+                *param=local(p->name,p->type);
+                param=&(*param)->param;
+            }
+            fn->body=block();
+            leave();
+            fn=NULL;
+            break;
+        } while(take(","));
+        if(!definition) need(";");
+    }
+    return result;
 }

@@ -19,30 +19,57 @@ struct Token {
     Token *next;
 };
 enum { VOID, INT, PTR, ARRAY, FUNC, RECORD, REAL };
+typedef struct Param Param;
+struct Param { Type *type; Token *name; Param *next; };
 struct Type {
     int kind, size, align, uns, ro, vol;
     Type *base;
+    Param *params;
+    int variadic, unspecified, len;
 };
-enum { NUM, RET };
+enum { NUM=256, RET, VAR, DEREF, ADDR, CAST, CALL, COND, BLOCK, IF, LOOP, JUMP, LABEL,
+    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR };
+struct Symbol {
+    char *name;
+    Type *type;
+    int offset, local, defined, internal;
+    char *bytes;
+    Symbol *next, *param;
+};
 struct Node {
     int op;
     Type *type;
     Token *at;
-    Node *a, *b, *c, *next;
+    Node *a, *b, *c, *d, *next;
+    Symbol *sym;
     long val;
+    int label, end, post;
 };
 struct Function {
     char *name;
+    Symbol *sym, *params;
     Node *body;
     Inst *first, *last;
     int slots;
+    Function *next;
 };
 struct Inst {
     int op, dst, x, y;
-    Type *type;
+    Type *type, *from;
     long val;
     Inst *next;
+    Symbol *sym;
+    int *args, argc, yes, no;
+    Type **types;
 };
+extern Symbol *globals;
+extern Type *tlong, *tuint, *tulong, *tchar, *tvoid;
+Type *ptr(Type *base);
+int align_up(int n,int a);
+int slot(Function *f,int size,int align);
+int label(void);
+char *decode(Token *t, int *len);
+char *opname(int op);
 extern int darwin, verbose;
 extern FILE *out;
 extern Type *tint;

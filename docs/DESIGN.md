@@ -48,3 +48,34 @@ The ELF writer emits relocatable x86-64 code with symbol and relocation tables. 
 The Linux runtime supplies private anonymous mappings, C-locale character tests, integer conversion, selected string, file and formatted I/O functions and exit handlers. An allocation has a 16-byte header and its own page-rounded mapping. This keeps free simple and makes small allocations expensive. Raw syscall wrappers have a restricted error interface. Formatting handles integer, string and character conversions. There is no general libc, locale system, floating printf or threading implementation. The compiler explicitly calls exit in the compile-only build to run its cleanup handlers.
 
 Hosted self-compilation uses platform linking and system libc. The freestanding bootstrap takes its compiler list and flags from CMake, changes the header root to the virtual working directory and defines IRON_COMPILE_ONLY. The test fixture maps only explicitly supplied inputs, implements the regular-file operations used by the tools in memory and limits guest time and mapped heap. No guest file path triggers an operation on the host filesystem. The checked ELF stage outputs are ordinary x86 machine code. A comparison across stages tests reproducibility but cannot detect a shared wrong-code bug, which motivates the independent ABI, differential and constant-bit tests.
+
+## Variable-length arrays
+
+For `int a[n][m]`, the declaration saves `4*m` and `n*(4*m)` in hidden locals. A later change to m cannot change the stride of a previously declared array. Adding one to a pointer to a row advances by the saved row size. Parameters undergo the array-to-pointer adjustment, with their bound expressions evaluated at entry. A prototype has its own name scope so `int f(int n, int a[][n])` uses the parameter n even if a file-scope n exists.
+
+A dynamic allocation records the old stack pointer in a fixed slot and rounds the space up to 16 bytes. Each branch out of a scope restores the appropriate saved pointer. A return uses the normal epilogue. A typedef with a variable bound also introduces a scope barrier. Jumping into its scope would skip the evaluation that supplies the stride. The verifier propagates the active declaration chain along reachable edges and checks that incoming chains agree at every join. Its work is linear in the graph and instructions plus the cost of walking the scopes being exited. There is no runtime bounds or stack-overflow check.
+
+## Compact frames and integer rewrites
+
+During lowering, a value gets a virtual number measured in bytes. After linear scan, a register value needs no stack storage. Record snapshots, return buffers, locals, saved stack pointers and ABI save areas get stable addresses. A single-definition temporary confined to one block can return its eight-byte slot to a free list at its last use. Call arguments are read before the result is written, so the result may reuse an argument slot. Values used across edges keep distinct slots. Otherwise the last textual use on a loop backedge could incorrectly free a value needed on the next iteration. The allocation pass is linear in instructions and operands, with storage proportional to the virtual slot count.
+
+At commit 0d36903, compiling SQLite 3.46.1 with the hosted flags in scripts/upstream.py and `-O1 --verify-each -S` produced 2,300 functions. The largest fixed prologue reservation fell from 227,920 to 17,424 bytes. The sum across functions fell from 4,009,792 to 515,936. For examples/queens.c the largest fell from 736 to 160 bytes. These static counts exclude dynamic allocations and outgoing arguments. Peak runtime stack usage depends on the call graph and inputs.
+
+The late integer pass reduces `x / 256UL` to a logical right shift by eight and `x % 256UL` to a mask of 255. It creates a new constant because a previous pass can make the divisor shared. Signed division stays intact since C rounds toward zero and an arithmetic right shift of −1 still gives −1. Zero products and masks can discard a result while leaving the call, volatile load or atomic read that computed the operand. tests/rewrite.py compares both optimization levels against Python for every pair of input bytes, mixing 32-bit and 64-bit arithmetic.
+
+## Control-flow construction
+
+The graph builder maps sparse label numbers to dense per-function block indices. It detects duplicates while inserting, then resolves forward edges once all labels are known. Linear probing at less than half occupancy makes lookup constant-time on average. Collisions can still cause quadratic behavior. Before this change, each edge and label required a linear search even for sequential IDs.
+
+On the Apple M4 host at 57bf4ab and 90f6ce4, two Release builds compiled the same inputs using `-O1 --verify-each -fintegrated-as -c` and the hosted SQLite defines. The synthetic function initialized unsigned x to zero, tested `if (n == k) x += k;` for 2,000 consecutive constants starting at zero, then returned x. The two builds produced identical Mach-O objects on both inputs.
+
+| Input | Before, seconds | After, seconds | Peak RSS before → after, MiB |
+|---|---|---|---|
+| 2,000 branches | 3.14, 3.26, 3.51 | 0.20, 0.11, 0.10 | 29.3 → 29.9 |
+| SQLite | 5.98, 5.65, 6.10 | 3.02, 3.07, 3.08 | 642.1 → 645.9 |
+
+These wall times include other test activity on the host and vary with system load. The extra mapping costs memory. Compare only within this run.
+
+## Character encodings
+
+Source literals use UTF-8. Adjacent tokens are scanned first to pick the common prefix, then decoded into the requested code units. A numeric escape writes one unit. A universal character name names a scalar. For U+1F642 the UTF-16 encoder subtracts 0x10000 and splits the result into ten-bit halves, yielding 0xd83d and 0xde42. A UTF-16 string can contain both, but a char16_t character constant must fit one unit. Invalid UTF-8, surrogate scalar values and out-of-range escapes are diagnosed. Decoding and concatenation take linear work in the literal bytes. The target uses 32-bit signed wchar_t, 16-bit unsigned char16_t and 32-bit unsigned char32_t. The runtime currently supplies wcslen and wcscmp.

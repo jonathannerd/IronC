@@ -1,0 +1,124 @@
+#define _POSIX_C_SOURCE 200809L
+#include "iron.h"
+#include <unistd.h>
+#include <sys/wait.h>
+#include <errno.h>
+#include <sys/stat.h>
+
+int darwin, verbose;
+FILE *out;
+static char *temps[1024];
+static int ntemp;
+
+static void cleanup(void) {
+    while (ntemp) unlink(temps[--ntemp]);
+}
+
+static char *temp(char *base) {
+    if (ntemp == 1024) fail("too many files");
+    char *p = fmt("%s.XXXXXX", base);
+    int fd = mkstemp(p);
+    if (fd < 0) fail("cannot create temporary file for %s", base);
+    close(fd);
+    temps[ntemp++] = p;
+    return p;
+}
+
+static void run(char **args) {
+    if (verbose) {
+        for (int i=0; args[i]; i++) fprintf(stderr, " %s", args[i]);
+        fprintf(stderr, "\n");
+    }
+    int pid = fork();
+    if (pid < 0) fail("fork failed");
+    if (!pid) {
+        execvp(args[0],args);
+        _exit(127);
+    }
+    int status;
+    while (waitpid(pid,&status,0)<0) if (errno != EINTR) fail("waitpid failed");
+    if (status != 0) fail("%s failed (wait status %d)",args[0],status);
+}
+
+static int prefix(char **av) {
+#ifdef __APPLE__
+    av[0]="clang";
+    if (darwin) { av[1]="-arch"; av[2]="x86_64"; return 3; }
+    av[1]="--target=x86_64-linux-gnu";
+    return 2;
+#else
+    av[0]="cc";
+    return 1;
+#endif
+}
+
+int main(int argc, char **argv) {
+#ifdef __APPLE__
+    darwin=1;
+#endif
+    atexit(cleanup);
+    int mode=0, count=0;
+    char *input[512], *dest=NULL;
+    for(int i=1;i<argc;i++) {
+        char *a=argv[i];
+        if (!strcmp(a,"-v")) verbose=1;
+        else if (!strcmp(a,"-S")) mode=1;
+        else if (!strcmp(a,"--emit-ir")) mode=2;
+        else if (!strcmp(a,"-c")) mode=3;
+        else if (!strcmp(a,"--target=x86_64-linux-gnu")) darwin=0;
+        else if (!strcmp(a,"-o") && i+1<argc) dest=argv[++i];
+        else if (*a=='-') fail("unknown or incomplete option %s",a);
+        else if(count<500) input[count++]=a;
+        else fail("too many inputs");
+    }
+    if (!count || (mode && count!=1)) fail("expected input .c files (one for compile-only modes)");
+    char *link[520];
+    int n=prefix(link);
+    if (!dest && (!mode || mode==3 || mode==1)) {
+        dest="a.out";
+        if (mode) {
+            char *p=strrchr(input[0],'/');
+            p=p?p+1:input[0];
+            if (strlen(p)<3) fail("invalid input");
+            dest=fmt("%s.%s",slice(p,strlen(p)-2),mode==1?"s":"o");
+        }
+    }
+    for(int i=0;i<count;i++) {
+        if (dest && !strcmp(input[i],dest)) fail("output matches input");
+    }
+    char *final=dest?temp(dest):NULL;
+    for(int i=0;i<count;i++) {
+        char *file=input[i], *ext=strrchr(file,'.');
+        if (!mode && ext && !strcmp(ext,".o")) {
+            link[n++]=*file=='/'?file:fmt("./%s",file);
+            continue;
+        }
+        if (!ext || strcmp(ext,".c")) fail("expected .c or .o file: %s",file);
+        Function *fn=parse(lex(file));
+        lower(fn);
+        char *path=mode==1 || mode==2 ? final : temp("/tmp/ironc");
+        out=path?fopen(path,"w"):stdout;
+        if (!out) fail("cannot open output");
+        if (mode==2) dump(fn);
+        else assembly(fn);
+        if (ferror(out) || (path && fclose(out))) fail("output write failed");
+        if (!mode || mode==3) {
+            char *obj=mode?final:temp("/tmp/ironc");
+            char *av[16];
+            int j=prefix(av);
+            av[j++]="-x"; av[j++]="assembler"; av[j++]="-c";
+            av[j++]=path; av[j++]="-o"; av[j++]=obj; av[j]=NULL;
+            run(av);
+            link[n++]=obj;
+        }
+    }
+    if (!mode) {
+#ifdef __APPLE__
+        if (!darwin) fail("Linux linking requires a Linux toolchain; use -c for ELF");
+#endif
+        link[n++]="-o"; link[n++]=final; link[n]=NULL;
+        run(link);
+    }
+    if (final && rename(final,dest)) fail("cannot install %s",dest);
+    return 0;
+}

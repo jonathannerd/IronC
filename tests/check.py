@@ -190,4 +190,17 @@ with tempfile.TemporaryDirectory() as tmp:
       for(int i=0;i<m;i++){int t=x;x=y;y=t;if(i%3==1)n=bump(&x);else n+=y;}
       return n+x*3+y*5;}
     int main(void){return test(5);}''',40)
+    check('''int f(int x,int y,int z){return x+(y+(z+(x+(y+(z+(y+x))))));}
+    int main(void){return f(1,2,3);}''',15)
+    check('''int visits;int effect(int x){visits++;return x*3;}
+    int main(void){int n=2;int acc=0;for(int i=0;i<6;i++) {
+        if(i%2==0) acc+=effect(n)+n*7;
+        else acc-=n;
+    } return acc+visits;}''',57)
+    # Supplying the input through another path must not destroy it.
+    src=work/'unit.c'
+    old=src.read_bytes()
+    r=run(cc,'unit.c','-o','./unit.c',status=1)
+    assert src.read_bytes()==old and b'input' in r.stderr
+    cases+=1
     print(f'{cases} independent checks passed')

@@ -242,6 +242,65 @@ static void destroy(Graph *g) {
         while(start->next->op==PHI) start->next=start->next->next;
     }
 }
+// Find natural loops by their backedges and hoist non-trapping operations
+// only when a unique unconditional preheader already exists.
+static int movable(Inst *i) {
+    if(!i->dst || i->type->kind==REAL || i->type->kind==RECORD ||
+       (i->from && i->from->kind==REAL)) return 0;
+    if(i->op==NUM || i->op==ADDR || i->op==MOVE || i->op==CAST) return 1;
+    return i->y && i->op!='/' && i->op!='%';
+}
+static void hoist(Graph *g) {
+    Block *b=g->blocks;
+    int *where=alloc((g->fn->slots/8+1)*sizeof(int));
+    for(int j=0;j<g->n;j++)
+        for(Inst *i=b[j].start;i!=b[j].end;i=i->next)
+            if(i->dst) where[i->dst/8]=j;
+    int *queue=alloc(g->n*sizeof(int));
+    char *inside=alloc(g->n);
+    for(int head=1;head<g->n;head++) {
+        if(b[head].npred<2) continue;
+        int end=0,pre=-1,exits=0;
+        memset(inside,0,g->n);
+        inside[head]=1;
+        for(int k=0;k<b[head].npred;k++) {
+            int p=b[head].pred[k];
+            if(meet(b,p,head)==head) {
+                if(!inside[p]) { inside[p]=1; queue[end++]=p; }
+            } else { pre=p; exits++; }
+        }
+        if(exits!=1 || b[pre].count!=1) continue;
+        for(int k=0;k<end;k++) {
+            Block *x=&b[queue[k]];
+            for(int p=0;p<x->npred;p++) {
+                int j=x->pred[p];
+                if(!inside[j]) { inside[j]=1; queue[end++]=j; }
+            }
+        }
+        Inst *before=b[pre].start;
+        while(before->next!=b[pre].end) before=before->next;
+        int changed=1;
+        while(changed) {
+            changed=0;
+            for(int j=0;j<g->n;j++) {
+                if(!inside[j]) continue;
+                Inst *prev=b[j].start;
+                while(prev->next!=b[j].end) {
+                    Inst *i=prev->next;
+                    if(!movable(i) || (i->x && inside[where[i->x/8]]) || (i->y && inside[where[i->y/8]])) {
+                        prev=i; continue;
+                    }
+                    prev->next=i->next;
+                    i->next=before->next;
+                    before->next=i; before=i;
+                    where[i->dst/8]=pre;
+                    changed=1; hoisted++;
+                }
+            }
+        }
+    }
+}
+
 void ssa(Function *f) {
     Graph *g=graph(f);
     // Bound the dense frontier matrix on extremely large functions.
@@ -255,6 +314,8 @@ void ssa(Function *f) {
         propagate(g);
         if(verify_each) verify_ssa(g);
         number_values(g);
+        if(verify_each) verify_ssa(g);
+        hoist(g);
         if(verify_each) verify_ssa(g);
         destroy(g);
     }

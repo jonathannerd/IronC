@@ -57,6 +57,7 @@ struct Function {
     Symbol *sym, *params;
     Node *body;
     Inst *first, *last;
+    int *reg;
     int slots, sret, save, ngp, nfp, nstack;
     Function *next;
 };
@@ -100,7 +101,8 @@ typedef struct Graph Graph;
 struct Graph { Function *fn; Block *blocks; int n; };
 Graph *graph(Function *f);
 extern int opt,verify_each,report,emit_ssa,phi_count,promoted;
-extern int propagated,numbered;
+extern int propagated,numbered,hoisted,assigned,spills;
+void allocate_registers(Function *f);
 void propagate(Graph *g);
 void number_values(Graph *g);
 void ssa(Function *f);

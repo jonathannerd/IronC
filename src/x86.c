@@ -212,12 +212,17 @@ static void va_arg_code(Type *t) {
     line("L%d:",done);
     line("  movq (%%rcx), %%rax");
 }
+static char *home(int v) {
+    static char *scratch[]={NULL,"%r8","%r9","%r10","%r11"};
+    if(current->reg && current->reg[v/8]) return scratch[current->reg[v/8]];
+    return fmt("-%d(%%rbp)",v);
+}
 static void instruction(Inst *i) {
     int op=i->op;
     if(op==LABEL) { line("L%d:",i->yes); return; }
     if(op==JUMP) { line("  jmp L%d",i->yes); return; }
-    if(i->x) line("  movq -%d(%%rbp), %%rax",i->x);
-    if(i->y) line("  movq -%d(%%rbp), %%rcx",i->y);
+    if(i->x && op!=CALL) line("  movq %s, %%rax",home(i->x));
+    if(i->y) line("  movq %s, %%rcx",home(i->y));
     if(op==BR) {
         if(i->type->kind==REAL) line(i->type->size==4?"  shll $1, %%eax":"  shlq $1, %%rax");
         line("  testq %%rax, %%rax");
@@ -281,7 +286,7 @@ static void instruction(Inst *i) {
     }
     if(i->type->boolean && (op==LOAD || op==CALL)) line("  movzbq %%al, %%rax");
     widen(i->type);
-    line("  movq %%rax, -%d(%%rbp)",i->dst);
+    line("  movq %%rax, %s",home(i->dst));
 }
 void assembly(Function *f) {
     line(".data");

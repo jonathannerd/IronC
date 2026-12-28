@@ -1,6 +1,7 @@
 #include "iron.h"
 
 int opt,verify_each,report,emit_ssa,phi_count,promoted;
+int hoisted;
 static int folded,simplified,branches,unreachable,dead;
 
 static int terminal(int op) { return op==JUMP || op==BR || op==RET; }
@@ -163,6 +164,7 @@ static void eliminate(Function *f) {
     }
 }
 void optimize(Function *f) {
+    hoisted=assigned=spills=0;
     propagated=numbered=promoted=phi_count=0;
     folded=simplified=branches=unreachable=dead=0;
     for(;f;f=f->next) {
@@ -181,9 +183,10 @@ void optimize(Function *f) {
         prune(f);
         eliminate(f);
         verify(f);
+        allocate_registers(f);
     }
-    if(report) fprintf(stderr,"O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values %d, promoted %d, phis %d, propagated %d, reused %d\n",
-        opt,folded,simplified,branches,unreachable,dead,promoted,phi_count,propagated,numbered);
+    if(report) fprintf(stderr,"O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values %d, promoted %d, phis %d, propagated %d, reused %d, hoisted %d, register values %d, spills %d\n",
+        opt,folded,simplified,branches,unreachable,dead,promoted,phi_count,propagated,numbered,hoisted,assigned,spills);
 }
 void dump_cfg(Function *f) {
     fprintf(out,"digraph IronC {\n");

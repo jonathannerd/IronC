@@ -1,0 +1,38 @@
+#include "abi.h"
+#include <stdarg.h>
+Mixed adjust(Mixed p,double scale,int inc) {
+    p.d *= scale;
+    p.i += inc;
+    return p;
+}
+Vec vector(Vec v,float scale) {
+    v.a += scale;
+    v.b -= scale;
+    v.c *= 2.0;
+    return v;
+}
+Triple big(Triple v,int k) {
+    v.x += k; v.y -= k; v.z *= k;
+    return v;
+}
+Two reverse(Two v) {
+    Two result={v.b,v.a};
+    return result;
+}
+double sum(int n,...) {
+    va_list ap;
+    va_start(ap,n);
+    double total=0.0;
+    for(int i=0;i<n;i++) {
+        int m=va_arg(ap,int);
+        total += m*va_arg(ap,double);
+    }
+    va_end(ap);
+    return total;
+}
+long overflow(long a,long b,long c,long d,long e,Two v,long k) {
+    return a+2*b+3*c+4*d+5*e+v.a-v.b+k;
+}
+double sse(double a,double b,double c,double d,double e,double f,double g,double h,double i) {
+    return a-b+c-d+e-f+g-h+i;
+}

@@ -14,20 +14,171 @@ static char *reg(int size) {
     return "%rax";
 }
 static void widen(Type *t) {
-    if(t->kind==RECORD) return;
+    if(t->kind==RECORD || t->kind==REAL) return;
     if(t->size==1) line("  mov%cbq %%al, %%rax",t->uns?'z':'s');
     if(t->size==2) line("  mov%cwq %%ax, %%rax",t->uns?'z':'s');
     if(t->size==4) line(t->uns?"  movl %%eax, %%eax":"  movslq %%eax, %%rax");
 }
 static char *gp[]={"%rdi","%rsi","%rdx","%rcx","%r8","%r9"};
+// Allocate complete arguments. If either register bank is exhausted the
+// entire aggregate moves to the stack and neither bank advances.
+typedef struct Abi Abi;
+struct Abi { int gp,fp,stack; };
+typedef struct Place Place;
+struct Place { int count,cls[2],index[2],memory,offset; };
+static void classify(Type *t,int off,int *cls) {
+    if(t->kind==RECORD) {
+        for(Field *f=t->fields;f;f=f->next) classify(f->type,off+f->offset,cls);
+    } else if(t->kind==ARRAY) {
+        for(int i=0;i<t->len;i++) classify(t->base,off+i*t->base->size,cls);
+    } else if(t->kind!=REAL || !cls[off/8]) cls[off/8]=t->kind==REAL?2:1;
+}
+static Place *place(Abi *a,Type *t) {
+    Place *p=alloc(sizeof(Place));
+    p->count=(t->size+7)/8;
+    int g=a->gp,f=a->fp;
+    if(p->count<=2) {
+        classify(t,0,p->cls);
+        for(int i=0;i<p->count;i++) p->index[i]=p->cls[i]==2?f++:g++;
+    }
+    if(p->count>2 || g>6 || f>8) {
+        p->memory=1; p->offset=a->stack;
+        a->stack+=p->count;
+    } else { a->gp=g; a->fp=f; }
+    return p;
+}
+static char *bank(Place *p,int k,int result) {
+    int j=p->index[k];
+    if(p->cls[k]==2) return fmt("%%xmm%d",j);
+    if(result) return j?"%rdx":"%rax";
+    return gp[j];
+}
+static void arguments(Function *f) {
+    Abi a={0};
+    if(f->sret) {
+        line("  movq %%rdi, -%d(%%rbp)",f->sret);
+        a.gp=1;
+    }
+    for(Symbol *s=f->params;s;s=s->param) {
+        Place *p=place(&a,s->type);
+        for(int k=0;k<p->count;k++) {
+            if(p->memory) line("  movq %d(%%rbp), %%rax",16+8*(p->offset+k));
+            else line("  movq %s, %%rax",bank(p,k,0));
+            line("  mov %s, -%d(%%rbp)",reg(s->type->kind==RECORD?8:s->type->size),s->offset-8*k);
+        }
+    }
+    f->ngp=a.gp; f->nfp=a.fp; f->nstack=a.stack;
+}
 static void call(Inst *i) {
-    int stack=i->argc>6?i->argc-6:0;
-    if(stack%2) line("  subq $8, %%rsp");
-    for(int j=i->argc-1;j>=6;j--) line("  pushq -%d(%%rbp)",i->args[j]);
-    for(int j=0;j<i->argc && j<6;j++) line("  movq -%d(%%rbp), %s",i->args[j],gp[j]);
-    line("  xorl %%eax, %%eax");
+    Abi a={0};
+    if(i->type->kind==RECORD && i->type->size>16) {
+        line("  leaq -%d(%%rbp), %%rdi",i->result);
+        a.gp=1;
+    }
+    Place **places=alloc(i->argc*sizeof(Place *));
+    for(int j=0;j<i->argc;j++) places[j]=place(&a,i->types[j]);
+    int bytes=align_up(a.stack*8,16);
+    if(bytes) line("  subq $%d, %%rsp",bytes);
+    for(int j=0;j<i->argc;j++) {
+        Place *p=places[j];
+        int rec=i->types[j]->kind==RECORD;
+        if(rec) line("  movq -%d(%%rbp), %%r10",i->args[j]);
+        for(int k=0;k<p->count;k++) {
+            char *src=rec?fmt("%d(%%r10)",k*8):fmt("-%d(%%rbp)",i->args[j]);
+            if(p->memory) {
+                line("  movq %s, %%rax",src);
+                line("  movq %%rax, %d(%%rsp)",(p->offset+k)*8);
+            } else line("  movq %s, %s",src,bank(p,k,0));
+        }
+    }
+    line("  movl $%d, %%eax",a.fp);
     line("  call *-%d(%%rbp)",i->x);
-    if(stack) line("  addq $%d, %%rsp",align_up(stack*8,16));
+    if(bytes) line("  addq $%d, %%rsp",bytes);
+    if(i->type->kind==REAL) line("  movq %%xmm0, %%rax");
+    if(i->type->kind==RECORD) {
+        Abi ret={0};
+        Place *p=place(&ret,i->type);
+        if(!p->memory) {
+            for(int j=0;j<p->count;j++) line("  movq %s, -%d(%%rbp)",bank(p,j,1),i->result-j*8);
+        }
+        line("  leaq -%d(%%rbp), %%rax",i->result);
+    }
+}
+static void result_code(Inst *i,Function *f) {
+    if(i->type->kind==REAL) line("  movq %%rax, %%xmm0");
+    if(i->type->kind==RECORD && i->x) {
+        Abi ret={0};
+        Place *p=place(&ret,i->type);
+        if(p->memory) {
+            line("  movq %%rax, %%rsi");
+            line("  movq -%d(%%rbp), %%rdi",f->sret);
+            line("  movq %%rdi, %%rax");
+            line("  movl $%d, %%ecx",i->type->size);
+            line("  rep movsb");
+        } else {
+            line("  movq %%rax, %%r10");
+            for(int j=0;j<p->count;j++) line("  movq %d(%%r10), %s",8*j,bank(p,j,1));
+        }
+    }
+    line("  leave");
+    line("  ret");
+}
+static void floating(Inst *i) {
+    char *s=i->from->size==4?"ss":"sd";
+    char *d=i->type->size==4?"ss":"sd";
+    int op=i->op;
+    line("  movq %%rax, %%xmm0");
+    if(op==CAST) {
+        if(i->from->kind!=REAL) {
+            if(i->from->size==8 && i->from->uns) {
+                int small=label(),done=label();
+                line("  testq %%rax, %%rax");
+                line("  jns L%d",small);
+                line("  movq %%rax, %%rcx");
+                line("  andl $1, %%ecx");
+                line("  shrq $1, %%rax");
+                line("  orq %%rcx, %%rax");
+                line("  cvtsi2%sq %%rax, %%xmm0",d);
+                line("  add%s %%xmm0, %%xmm0",d);
+                line("  jmp L%d",done);
+                line("L%d:",small);
+                line("  cvtsi2%sq %%rax, %%xmm0",d);
+                line("L%d:",done);
+            } else line("  cvtsi2%sq %%rax, %%xmm0",d);
+        } else if(i->type->kind!=REAL) {
+            if(i->type->size==8 && i->type->uns) {
+                int small=label(),done=label();
+                line("  movabsq $%ld, %%rax",i->from->size==4?0x5f000000L:0x43e0000000000000L);
+                line("  movq %%rax, %%xmm1");
+                line("  ucomi%s %%xmm1, %%xmm0",s);
+                line("  jb L%d",small);
+                line("  sub%s %%xmm1, %%xmm0",s);
+                line("  cvtt%s2siq %%xmm0, %%rax",s);
+                line("  btsq $63, %%rax");
+                line("  jmp L%d",done);
+                line("L%d:",small);
+                line("  cvtt%s2siq %%xmm0, %%rax",s);
+                line("L%d:",done);
+            } else line("  cvtt%s2siq %%xmm0, %%rax",s);
+            return;
+        } else if(i->from->size!=i->type->size) line("  cvt%s2%s %%xmm0, %%xmm0",s,d);
+    } else {
+        line("  movq %%rcx, %%xmm1");
+        if(op=='+') line("  add%s %%xmm1, %%xmm0",s);
+        else if(op=='-') line("  sub%s %%xmm1, %%xmm0",s);
+        else if(op=='*') line("  mul%s %%xmm1, %%xmm0",s);
+        else if(op=='/') line("  div%s %%xmm1, %%xmm0",s);
+        else {
+            line("  ucomi%s %%xmm1, %%xmm0",s);
+            char *cc=op==EQ?"e":op==NE?"ne":op=='<'?"b":op=='>'?"a":op==LE?"be":"ae";
+            line("  set%s %%al",cc);
+            line(op==NE?"  setp %%cl":"  setnp %%cl");
+            line(op==NE?"  orb %%cl, %%al":"  andb %%cl, %%al");
+            line("  movzbq %%al, %%rax");
+            return;
+        }
+    }
+    line("  movq %%xmm0, %%rax");
 }
 static Function *current;
 static void va_start_code(void) {
@@ -61,12 +212,13 @@ static void instruction(Inst *i) {
     if(i->x) line("  movq -%d(%%rbp), %%rax",i->x);
     if(i->y) line("  movq -%d(%%rbp), %%rcx",i->y);
     if(op==BR) {
+        if(i->type->kind==REAL) line(i->type->size==4?"  shll $1, %%eax":"  shlq $1, %%rax");
         line("  testq %%rax, %%rax");
         line("  jne L%d",i->yes);
         line("  jmp L%d",i->no);
         return;
     }
-    if(op==RET) { line("  leave"); line("  ret"); return; }
+    if(op==RET) { result_code(i,current); return; }
     int u=i->from && i->from->uns;
     if(op==VASTART) { va_start_code(); return; }
     if(op==VAARG) va_arg_code(i->type);
@@ -94,6 +246,7 @@ static void instruction(Inst *i) {
         line("  mov %s, (%%rcx)",reg(i->type->size));
         return;
     } else if(op==CALL) call(i);
+    else if(i->from && (i->from->kind==REAL || i->type->kind==REAL)) floating(i);
     else if(op=='+') line("  addq %%rcx, %%rax");
     else if(op=='-') line("  subq %%rcx, %%rax");
     else if(op=='*') line("  imulq %%rcx, %%rax");
@@ -153,15 +306,7 @@ void assembly(Function *f) {
             for(int k=0;k<6;k++) line("  movq %s, -%d(%%rbp)",gp[k],f->save-8*k);
             for(int k=0;k<8;k++) line("  movaps %%xmm%d, -%d(%%rbp)",k,f->save-48-16*k);
         }
-        int j=0;
-        for(Symbol *p=f->params;p;p=p->param) {
-            if(j<6) line("  movq %s, %%rax",gp[j]);
-            else line("  movq %d(%%rbp), %%rax",16+(j-6)*8);
-            line("  mov %s, -%d(%%rbp)",reg(p->type->size),p->offset);
-            j++;
-        }
-        f->ngp=j<6?j:6;
-        f->nstack=j-f->ngp;
+        arguments(f);
         for(Inst *i=f->first;i;i=i->next) instruction(i);
     }
     if(!darwin) line(".section .note.GNU-stack,\"\",@progbits");

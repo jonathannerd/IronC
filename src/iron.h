@@ -57,7 +57,7 @@ struct Function {
     Symbol *sym, *params;
     Node *body;
     Inst *first, *last;
-    int slots, save, ngp, nfp, nstack;
+    int slots, sret, save, ngp, nfp, nstack;
     Function *next;
 };
 struct Inst {
@@ -66,7 +66,7 @@ struct Inst {
     long val;
     Inst *next;
     Symbol *sym;
-    int *args, argc, yes, no;
+    int result, *args, argc, yes, no;
     Type **types;
 };
 extern Symbol *globals;

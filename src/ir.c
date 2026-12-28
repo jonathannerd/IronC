@@ -16,6 +16,7 @@ static Inst *value(int op,Type *t,int x,int y) {
 static int lower_node(Node *n);
 static int addr(Node *n) {
     if(n->op==DEREF) return lower_node(n->a);
+    if(n->type->kind==RECORD && n->op!=VAR) return lower_node(n);
     if(n->op!=VAR) error(n->at,"not addressable");
     Inst *i=value(ADDR,ptr(n->type),0,0);
     i->sym=n->sym;
@@ -129,6 +130,7 @@ static int lower_node(Node *n) {
             args[j++]=lower_node(p);
         }
         Inst *call=value(CALL,t,x,0);
+        if(t->kind==RECORD) call->result=slot(fun,align_up(t->size,8),8);
         call->argc=count; call->args=args; call->types=types;
         return call->dst;
     }
@@ -141,6 +143,7 @@ static int lower_node(Node *n) {
 void lower(Function *f) {
     for(;f;f=f->next) {
         fun=f;
+        if(f->sym->type->base->kind==RECORD && f->sym->type->base->size>16) f->sret=slot(f,8,8);
         if(f->sym->type->variadic) f->save=slot(f,176,16);
         mark(label());
         lower_node(f->body);
@@ -164,7 +167,7 @@ void dump(Function *f) {
             if(i->op==LABEL) { fprintf(out,"B%d:\n",i->yes); continue; }
             fprintf(out,"  ");
             if(i->dst) fprintf(out,"v%d = ",i->dst);
-            fprintf(out,"%s.%c%d",opname(i->op),i->type->uns?'u':'i',i->type->size*8);
+            fprintf(out,"%s.%c%d",opname(i->op),i->type->kind==REAL?'f':i->type->uns?'u':'i',i->type->size*8);
             if(i->op==NUM) fprintf(out," %ld",i->val);
             if(i->sym) fprintf(out," %s",i->sym->name);
             if(i->x) fprintf(out," v%d",i->x);

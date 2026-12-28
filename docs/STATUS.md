@@ -15,3 +15,5 @@ Level 3 checkpoint passed 16/16 supplied, 12 independent and 16 differential pro
 Level 4 checkpoint passed 19/19 supplied and 12 independent. ELF nm shows local bias and external update/visited. Self-build reaches missing stdio.h in iron.h. Next, initializers, target headers and variadic calls.
 
 Self-build checkpoint on x86-64 Darwin. Mixed builds with 1/7 and 5/7 IronC objects passed 19 supplied and 12 independent tests each. All three self-built generations then passed those tests, with 7/7 compiler units. Initial executable differences isolated to LC_UUID (16 bytes). Suppressing UUID broke dyld, so the driver now links under a stable basename in a private unique directory. Repeating python3 scripts/bootstrap.py produced identical executables across stages and queens returned 92 each time. Floating point and aggregate ABI remain open.
+
+Level 5 checkpoint passed 24/24 supplied plus 19 independent checks. Clang in both directions covers integer and SSE exhaustion, mixed record, two SSE chunks, two integer chunks, hidden-result returns and mixed variadic lists. Self-build still reaches Stage 3. Next, verified IR optimization.

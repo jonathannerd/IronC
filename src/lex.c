@@ -143,7 +143,10 @@ Token *tokenize(char *name,char *raw) {
             while (isalnum((unsigned char)*p) || *p=='_') p++;
         } else if (isdigit((unsigned char)*p) || (*p=='.' && isdigit((unsigned char)p[1]))) {
             t->kind=NUMBER;
-            while (isalnum((unsigned char)*p) || *p=='.') p++;
+            while (isalnum((unsigned char)*p) || *p=='.') {
+                if(strchr("eEpP",*p) && (p[1]=='-' || p[1]=='+')) p++;
+                p++;
+            }
         } else if(*p=='"' || *p=='\'') {
             int quote=*p++;
             t->kind=quote=='"'?STR:CHARACTER;

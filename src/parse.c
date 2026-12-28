@@ -1,5 +1,6 @@
 #include "iron.h"
 Type *tint,*tlong,*tuint,*tulong,*tchar,*tvoid;
+static Type *tdouble,*tfloat;
 static Type *tshort,*tuchar,*tushort;
 static Token *tok;
 static Function *fn;
@@ -79,7 +80,7 @@ static Symbol *local(Token *name,Type *t) {
     if(!name || (!t->size && t->kind!=ARRAY)) error(tok,"expected named complete object");
     Symbol *s=alloc(sizeof(Symbol));
     s->local=1; s->name=name->s; s->type=t;
-    if(t->size) s->offset=slot(fn,t->size,t->align);
+    if(t->size) s->offset=slot(fn,t->kind==RECORD?align_up(t->size,8):t->size,t->align);
     bind(name)->sym=s;
     return s;
 }
@@ -88,7 +89,7 @@ static Node *statement(void);
 static Type *declarator(Type *base,Token **name);
 static int typename_start(void) {
     Binding *b=lookup(tok->s);
-    return (b && b->alias) || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
+    return (b && b->alias) || is("double") || is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
         is("unsigned") || is("signed") || is("void") || is("const") || is("volatile");
 }
 static Type *qualify(Type *t,int ro,int vol) {
@@ -109,6 +110,8 @@ static Type *spec(void) {
         else if(take("int")) n++;
         else if(take("short")) sh++;
         else if(take("long")) l++;
+        else if(take("double")) { if(l) error(tok,"long double not supported"); t=tdouble; }
+        else if(take("float")) t=tfloat;
         else if(take("char")) t=u?tuchar:tchar;
         else if(take("void")) t=tvoid;
         else if(is("struct") || is("union") || is("enum")) t=record();
@@ -205,6 +208,11 @@ static Type *promote(Type *t) {
 }
 static Type *common(Type *a,Type *b) {
     a=promote(a); b=promote(b);
+    if(a->kind==REAL || b->kind==REAL) {
+        if(a->kind!=REAL) return b;
+        if(b->kind!=REAL) return a;
+        return a->size>b->size?a:b;
+    }
     if(a->kind==PTR) return a;
     if(b->kind==PTR) return b;
     if(a->size!=b->size) return a->size>b->size?a:b;
@@ -239,6 +247,8 @@ static Node *binary(int op,Node *a,Node *b) {
         return node(op,u,a,scale(b,u));
     }
     int cmp=op==EQ || op==NE || op=='<' || op=='>' || op==LE || op==GE;
+    if(!cmp && (u->kind==REAL || v->kind==REAL) && (op>=256 || !strchr("+-*/",op)))
+        error(tok,"invalid floating point operator");
     if(!cmp && (u->kind==PTR || v->kind==PTR)) error(tok,"invalid pointer operator");
     Type *t=(op==SHL || op==SHR)?promote(u):common(u,v);
     return node(op,cmp?tint:t,cast(a,t),cast(b,t));
@@ -259,6 +269,20 @@ static Node *atom(void) {
     }
     if(t->kind==NUMBER) {
         char *end;
+        int hex=!strncmp(t->s,"0x",2) || !strncmp(t->s,"0X",2);
+        if(strchr(t->s,'.') || strchr(t->s,hex?'p':'e') || strchr(t->s,hex?'P':'E')) {
+            double d=strtod(t->s,&end);
+            long bits=0;
+            tok=t->next;
+            if((*end=='f' || *end=='F') && !end[1]) {
+                float f=(float)d;
+                memcpy(&bits,&f,4);
+                return num(bits,tfloat);
+            }
+            if(*end) error(t,"invalid floating constant");
+            memcpy(&bits,&d,8);
+            return num(bits,tdouble);
+        }
         unsigned long v=strtoul(t->s,&end,0);
         int u=0,l=0;
         while(*end) {
@@ -371,7 +395,7 @@ static Node *postfix(Node *x) {
                 do {
                     Node *arg=decay(expr(2));
                     if(!p && !ft->variadic && !ft->unspecified) error(tok,"too many arguments");
-                    *tail=cast(arg,p?p->type:promote(arg->type));
+                    *tail=cast(arg,p?p->type:arg->type->kind==REAL?tdouble:promote(arg->type));
                     tail=&(*tail)->next;
                     if(p) p=p->next;
                 } while(take(","));
@@ -676,6 +700,7 @@ static Node *statement(void) {
 }
 static void init_types(Token *tokens) {
     tok=tokens; tags=NULL; names=NULL; globals=NULL; fn=NULL;
+    tdouble=type(REAL,8,0); tfloat=type(REAL,4,0);
     tint=type(INT,4,0); tuint=type(INT,4,1);
     tlong=type(INT,8,0); tulong=type(INT,8,1);
     tshort=type(INT,2,0); tushort=type(INT,2,1);

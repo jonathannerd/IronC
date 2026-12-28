@@ -96,4 +96,33 @@ with tempfile.TemporaryDirectory() as tmp:
     obj=(work/'cross.o').read_bytes()
     assert obj[:6]==b'\x7fELF\x02\x01' and obj[16:20]==b'\1\0>\0'
     cases += 2
+    for direction in (0,1):
+        objs=[]
+        for j,part in enumerate(('caller','callee')):
+            tool=[cc,*flags] if direction==j else [ref]
+            obj=f'{part}{direction}.o'
+            run(*tool,'-c',pathlib.Path(__file__).resolve().with_name(f'abi_{part}.c'),'-o',obj)
+            objs.append(obj)
+        run(ref,*objs,'-o',f'abi{direction}')
+        run(work/f'abi{direction}')
+        cases+=1
+    check('''#include <stdio.h>
+    int main(void){double d=4.25; float f=1.5f; printf("%.2f %ld\\n",d+f,(long)(d*f));return 0;}''',stdout=b'5.75 6\n')
+    check('''#define APPLY(F,...) F(__VA_ARGS__)
+    #define PASS(x) x
+    #define ADD(x,y) ((x)+(y))
+    #define SELF SELF
+    #if !defined(OFF) && (2*3==6)
+    int main(void){int SELF=7;return APPLY(ADD, PASS(SELF),
+    3);}
+    #else
+    #error incorrect branch
+    #endif''',10)
+    check('''#include <stddef.h>
+    typedef union { long x; int y; } U;
+    typedef struct {char c; U u; int z;} A;
+    int main(void){A a={.z=9,.u={.x=11}}; return a.z+a.u.y+offsetof(A,z)+sizeof(U);}''',44)
+    check('''int next(void){static int a[4]={[3]=17,[1]=3};return ++a[1]+a[3];}
+    int main(void){int n=next();return n+next();}''',43)
+    reject('int main(void){const int a=2;const int *p=&a; *p=4;}')
     print(f'{cases} independent checks passed')

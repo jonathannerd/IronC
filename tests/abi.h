@@ -11,3 +11,4 @@ long overflow(long a,long b,long c,long d,long e,Two v,long k);
 double sse(double a,double b,double c,double d,double e,double f,double g,double h,double i);
 typedef struct { unsigned a:3; signed b:5; unsigned c:9; char d; } Flags;
 Flags flip(Flags f);
+int records(int count,...);

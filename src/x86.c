@@ -46,6 +46,7 @@ static Place *place(Abi *a,Type *t) {
         for(int i=0;i<p->count;i++) p->index[i]=p->cls[i]==2?f++:g++;
     }
     if(p->count>2 || g>6 || f>8) {
+        if(t->align>8) a->stack=align_up(a->stack,2);
         p->memory=1; p->offset=a->stack;
         a->stack+=p->count;
     } else { a->gp=g; a->fp=f; }
@@ -200,6 +201,34 @@ static void va_start_code(void) {
     line("  leaq -%d(%%rbp), %%rcx",current->save);
     line("  movq %%rcx, 16(%%rax)");
 }
+static void va_record(Inst *i) {
+    Abi a={0};
+    Place *p=place(&a,i->type);
+    int stack=label(),done=label();
+    if(!p->memory) {
+        // Do not advance either cursor unless both classes fit.
+        if(a.gp) { line("  cmpl $%d, (%%rax)",48-8*a.gp); line("  ja L%d",stack); }
+        if(a.fp) { line("  cmpl $%d, 4(%%rax)",176-16*a.fp); line("  ja L%d",stack); }
+        for(int k=0;k<p->count;k++) {
+            int fp=p->cls[k]==2;
+            int offset=fp?4:0;
+            line("  movl %d(%%rax), %%ecx",offset);
+            line("  addq 16(%%rax), %%rcx");
+            line("  movq (%%rcx), %%rdx");
+            line("  movq %%rdx, -%d(%%rbp)",i->result-k*8);
+            line("  addl $%d, %d(%%rax)",fp?16:8,offset);
+        }
+        line("  leaq -%d(%%rbp), %%rax",i->result);
+        line("  jmp L%d",done);
+    }
+    line("L%d:",stack);
+    line("  movq 8(%%rax), %%rcx");
+    if(i->type->align>8) { line("  addq $15, %%rcx"); line("  andq $-16, %%rcx"); }
+    line("  leaq %d(%%rcx), %%rdx",p->count*8);
+    line("  movq %%rdx, 8(%%rax)");
+    line("  movq %%rcx, %%rax");
+    line("L%d:",done);
+}
 static void va_arg_code(Type *t) {
     int stack=label(),done=label();
     int fp=t->kind==REAL;
@@ -237,7 +266,8 @@ static void instruction(Inst *i) {
     if(op==RET) { result_code(i,current); return; }
     int u=i->from && i->from->uns;
     if(op==VASTART) { va_start_code(); return; }
-    if(op==VAARG) va_arg_code(i->type);
+    if(op==VAARG && i->type->kind==RECORD) va_record(i);
+    else if(op==VAARG) va_arg_code(i->type);
     else if(op==NUM) line("  movabsq $%ld, %%rax",i->val);
     else if(op==ADDR) {
         Symbol *s=i->sym;

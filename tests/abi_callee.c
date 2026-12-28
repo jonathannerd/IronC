@@ -42,3 +42,19 @@ Flags flip(Flags f) {
     f.c^=63;
     return f;
 }
+int records(int count,...) {
+    va_list ap,copy;
+    va_start(ap,count);
+    va_copy(copy,ap);
+    int total=0;
+    for(int i=0;i<count;i++) {
+        Mixed v=va_arg(ap,Mixed);
+        total+=v.i+(int)v.d;
+    }
+    double x=va_arg(ap,double);
+    Triple t=va_arg(ap,Triple);
+    Mixed first=va_arg(copy,Mixed);
+    va_end(copy);
+    va_end(ap);
+    return total+(int)x+t.x+t.z+first.i;
+}

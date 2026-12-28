@@ -83,6 +83,17 @@ static int store_bits(Type *t,int addr_id,int val) {
     emit(STORE,storage(t),addr_id,merged);
     return extract_bits(t,val,0);
 }
+// Capture a by-value aggregate at its evaluation point, including a
+// padded final eightbyte so register moves never read past a C object.
+static int snapshot(Type *t,int src) {
+    Symbol *s=alloc(sizeof(Symbol));
+    s->type=t; s->name="aggregate.tmp"; s->local=1;
+    s->offset=slot(fun,align_up(t->size,8),t->align>8?t->align:8);
+    Inst *p=value(ADDR,ptr(t),0,0);
+    p->sym=s;
+    emit(STORE,t,p->dst,src);
+    return p->dst;
+}
 static int lower_node(Node *n) {
     if(!n) return 0;
     if(ended()) mark(label());
@@ -194,7 +205,12 @@ static int lower_node(Node *n) {
     }
     int x=lower_node(n->a);
     if(op==VASTART) { emit(op,t,x,0); return 0; }
-    if(op==VAARG) return value(op,t,x,0)->dst;
+    if(op==VAARG) {
+        Inst *i=value(op,t,x,0);
+        if(t->kind==RECORD) i->result=slot(fun,align_up(t->size,8),t->align>8?t->align:8);
+        return i->dst;
+    }
+    if(op==RET && t->kind==RECORD && t->size%8) x=snapshot(t,x);
     if(op==RET) { emit(RET,t,x,0); return 0; }
     if(op==CAST && t->kind==VOID) return 0;
     if(op==CALL) {
@@ -205,10 +221,12 @@ static int lower_node(Node *n) {
         int j=0;
         for(Node *p=n->b;p;p=p->next) {
             types[j]=p->type;
-            args[j++]=lower_node(p);
+            int arg=lower_node(p);
+            if(p->type->kind==RECORD) arg=snapshot(p->type,arg);
+            args[j++]=arg;
         }
         Inst *call=value(CALL,t,x,0);
-        if(t->kind==RECORD) call->result=slot(fun,align_up(t->size,8),8);
+        if(t->kind==RECORD) call->result=slot(fun,align_up(t->size,8),t->align>8?t->align:8);
         call->from=n->a->type->base;
         call->argc=count; call->args=args; call->types=types;
         return call->dst;

@@ -614,7 +614,9 @@ static Node *unary(void) {
             return node(VASTART,tvoid,ap,NULL);
         }
         Type *t=declarator(spec(),NULL);
-        if(t->kind!=INT && t->kind!=PTR && t->kind!=REAL) error(tok,"unsupported va_arg type");
+        if((t->kind!=INT && t->kind!=PTR && t->kind!=REAL && t->kind!=RECORD) ||
+            !t->size || (t->kind==REAL && t->size==4) || (t->kind==INT && t->size<4))
+            error(tok,"expected complete, promoted va_arg type");
         need(")");
         return node(VAARG,t,ap,NULL);
     }

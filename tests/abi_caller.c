@@ -18,5 +18,6 @@ int main(void) {
     Flags flags={6,-7,258,42};
     Flags flipped=flip(flags);
     if(flipped.a!=7 || flipped.b!=-9 || flipped.c!=317 || flipped.d!=42) return 8;
+    if(records(7,p,q,p,q,p,q,p,13.5,t)!=68) return 9;
     return 0;
 }

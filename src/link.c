@@ -6,410 +6,554 @@
 
 // A small static linker for x86-64 ET_REL. Addresses below are file
 // offsets until symbol resolution. Both PT_LOADs use the same bias.
-enum { BASE=0x400000, PAGE=4096, PROGBITS=1, SYMS=2, STRINGS=3, RELA=4, NOBITS=8 };
+enum { BASE = 0x400000, PAGE = 4096, PROGBITS = 1, SYMS = 2, STRINGS = 3, RELA = 4, NOBITS = 8 };
 typedef struct Input Input;
 typedef struct Section Section;
 typedef struct Entry Entry;
 struct Section {
-    int kind,flags,align,link,info;
-    long start,size,offset;
+    int kind, flags, align, link, info;
+    long start, size, offset;
 };
 struct Input {
     char *path;
     unsigned char *bytes;
     long size;
-    int count,nsyms,ar_offset;
-    Section *sections,*symtab,*strings;
+    int count, nsyms, ar_offset;
+    Section *sections, *symtab, *strings;
     long *got;
     Input *next;
 };
-struct Entry { char *name; long addr,got; int weak,needed; Entry *next; };
+struct Entry {
+    char *name;
+    long addr, got;
+    int weak, needed;
+    Entry *next;
+};
 static Entry *defined[1024];
 static Buffer image;
 static char *pending;
-static void cleanup(void) { if(pending) unlink(pending); }
-static void bounds(Input *f,long offset,long size) {
-    if(offset<0 || size<0 || size>f->size || offset>f->size-size)
-        fail("%s: invalid ELF range",f->path);
+static void cleanup(void) {
+    if (pending)
+        unlink(pending);
 }
-static unsigned long get(Input *f,long offset,int width) {
-    bounds(f,offset,width);
-    unsigned long v=0;
-    for(int i=width-1;i>=0;i--) v=(v<<8)|f->bytes[offset+i];
+static void bounds(Input *f, long offset, long size) {
+    if (offset < 0 || size < 0 || size > f->size || offset > f->size - size)
+        fail("%s: invalid ELF range", f->path);
+}
+static unsigned long get(Input *f, long offset, int width) {
+    bounds(f, offset, width);
+    unsigned long v = 0;
+    for (int i = width - 1; i >= 0; i--)
+        v = (v << 8) | f->bytes[offset + i];
     return v;
 }
-static void check_index(Input *f,int j) {
-    if(j<=0 || j>=f->count) fail("%s: bad section index",f->path);
+static void check_index(Input *f, int j) {
+    if (j <= 0 || j >= f->count)
+        fail("%s: bad section index", f->path);
 }
 static Input *read_input(char *path) {
-    Input *f=alloc(sizeof(Input)); f->path=path;
-    FILE *in=fopen(path,"rb");
-    if(!in || fseek(in,0,SEEK_END)) fail("cannot open %s",path);
-    f->size=ftell(in);
-    if(f->size<64 || f->size>100000000) fail("%s: invalid object size",path);
+    Input *f = alloc(sizeof(Input));
+    f->path = path;
+    FILE *in = fopen(path, "rb");
+    if (!in || fseek(in, 0, SEEK_END))
+        fail("cannot open %s", path);
+    f->size = ftell(in);
+    if (f->size < 64 || f->size > 100000000)
+        fail("%s: invalid object size", path);
     rewind(in);
-    f->bytes=alloc(f->size+1);
-    if(fread(f->bytes,1,f->size,in)!=(size_t)f->size || fclose(in)) fail("cannot read %s",path);
+    f->bytes = alloc(f->size + 1);
+    if (fread(f->bytes, 1, f->size, in) != (size_t)f->size || fclose(in))
+        fail("cannot read %s", path);
     return f;
 }
 static void parse_object(Input *f) {
-    char *path=f->path;
-    if(memcmp(f->bytes,"\177ELF\2\1\1",7) || get(f,16,2)!=1 || get(f,18,2)!=62 || get(f,58,2)!=64)
-        fail("%s: expected x86-64 ELF relocatable",path);
-    long sh=get(f,40,8);
-    f->count=get(f,60,2);
-    bounds(f,sh,64*f->count);
-    f->sections=alloc(f->count*sizeof(Section));
-    for(int j=1;j<f->count;j++) {
-        long p=sh+j*64;
-        Section *s=&f->sections[j];
-        s->kind=get(f,p+4,4); s->flags=get(f,p+8,8);
-        s->start=get(f,p+24,8); s->size=get(f,p+32,8);
-        s->link=get(f,p+40,4); s->info=get(f,p+44,4);
-        s->align=get(f,p+48,8);
-        if(s->size<0 || s->size>100000000) fail("%s: section too large",path);
-        if(s->kind!=NOBITS) bounds(f,s->start,s->size);
-        if(s->kind==SYMS) {
-            if(f->symtab || s->size%24 || get(f,p+56,8)!=24) fail("%s: invalid symbol table",path);
-            f->symtab=s;
-            check_index(f,s->link);
-            f->strings=&f->sections[s->link];
-            f->nsyms=s->size/24;
-            f->got=alloc(f->nsyms*sizeof(long));
+    char *path = f->path;
+    if (memcmp(f->bytes, "\177ELF\2\1\1", 7) || get(f, 16, 2) != 1 || get(f, 18, 2) != 62 ||
+        get(f, 58, 2) != 64)
+        fail("%s: expected x86-64 ELF relocatable", path);
+    long sh = get(f, 40, 8);
+    f->count = get(f, 60, 2);
+    bounds(f, sh, 64 * f->count);
+    f->sections = alloc(f->count * sizeof(Section));
+    for (int j = 1; j < f->count; j++) {
+        long p = sh + j * 64;
+        Section *s = &f->sections[j];
+        s->kind = get(f, p + 4, 4);
+        s->flags = get(f, p + 8, 8);
+        s->start = get(f, p + 24, 8);
+        s->size = get(f, p + 32, 8);
+        s->link = get(f, p + 40, 4);
+        s->info = get(f, p + 44, 4);
+        s->align = get(f, p + 48, 8);
+        if (s->size < 0 || s->size > 100000000)
+            fail("%s: section too large", path);
+        if (s->kind != NOBITS)
+            bounds(f, s->start, s->size);
+        if (s->kind == SYMS) {
+            if (f->symtab || s->size % 24 || get(f, p + 56, 8) != 24)
+                fail("%s: invalid symbol table", path);
+            f->symtab = s;
+            check_index(f, s->link);
+            f->strings = &f->sections[s->link];
+            f->nsyms = s->size / 24;
+            f->got = alloc(f->nsyms * sizeof(long));
         }
-        if(s->kind==RELA && (s->size%24 || get(f,p+56,8)!=24)) fail("%s: bad relocation table",path);
-        if((s->flags&2) && (s->kind!=PROGBITS && s->kind!=NOBITS))
-            fail("%s: unsupported allocated section %d",path,s->kind);
-        if((s->flags&2) && ((s->flags&1024) || (s->flags&5)==5))
-            fail("%s: TLS or writable code unsupported",path);
-        if(s->kind==9) fail("%s: expected explicit relocation addends",path);
+        if (s->kind == RELA && (s->size % 24 || get(f, p + 56, 8) != 24))
+            fail("%s: bad relocation table", path);
+        if ((s->flags & 2) && (s->kind != PROGBITS && s->kind != NOBITS))
+            fail("%s: unsupported allocated section %d", path, s->kind);
+        if ((s->flags & 2) && ((s->flags & 1024) || (s->flags & 5) == 5))
+            fail("%s: TLS or writable code unsupported", path);
+        if (s->kind == 9)
+            fail("%s: expected explicit relocation addends", path);
     }
-    if(!f->symtab || f->strings->kind!=STRINGS || !f->strings->size ||
-       get(f,f->strings->start+f->strings->size-1,1)) fail("%s: invalid string table",path);
+    if (!f->symtab || f->strings->kind != STRINGS || !f->strings->size ||
+        get(f, f->strings->start + f->strings->size - 1, 1))
+        fail("%s: invalid string table", path);
 }
-static void layout(Input *inputs,int writable) {
-    for(Input *f=inputs;f;f=f->next) {
-        for(int j=1;j<f->count;j++) {
-            Section *s=&f->sections[j];
-            if(!(s->flags&2) || (s->flags&1)!=writable) continue;
-            if(!s->align) s->align=1;
-            if(s->align<1 || s->align>PAGE || (s->align&(s->align-1))) fail("%s: invalid alignment",f->path);
-            if(s->flags&4) { while(image.len%s->align) write_le(&image,204,1); }
-            else pad(&image,s->align);
-            s->offset=image.len;
-            if(s->kind==NOBITS) write_le(&image,0,s->size);
-            else append_data(&image,f->bytes+s->start,s->size);
+static void layout(Input *inputs, int writable) {
+    for (Input *f = inputs; f; f = f->next) {
+        for (int j = 1; j < f->count; j++) {
+            Section *s = &f->sections[j];
+            if (!(s->flags & 2) || (s->flags & 1) != writable)
+                continue;
+            if (!s->align)
+                s->align = 1;
+            if (s->align < 1 || s->align > PAGE || (s->align & (s->align - 1)))
+                fail("%s: invalid alignment", f->path);
+            if (s->flags & 4) {
+                while (image.len % s->align)
+                    write_le(&image, 204, 1);
+            } else
+                pad(&image, s->align);
+            s->offset = image.len;
+            if (s->kind == NOBITS)
+                write_le(&image, 0, s->size);
+            else
+                append_data(&image, f->bytes + s->start, s->size);
         }
     }
 }
-static char *symbol_name(Input *f,long pos) {
-    long n=get(f,pos,4);
-    if(n>=f->strings->size) fail("%s: invalid symbol name",f->path);
-    return (char *)f->bytes+f->strings->start+n;
+static char *symbol_name(Input *f, long pos) {
+    long n = get(f, pos, 4);
+    if (n >= f->strings->size)
+        fail("%s: invalid symbol name", f->path);
+    return (char *)f->bytes + f->strings->start + n;
 }
-static Entry *lookup(char *name,int create) {
-    unsigned hash=0;
-    for(char *p=name;*p;p++) hash=hash*31+*p;
-    hash%=1024;
-    for(Entry *e=defined[hash];e;e=e->next) if(!strcmp(e->name,name)) return e;
-    if(!create) return NULL;
-    Entry *e=alloc(sizeof(Entry)); e->name=name;
-    e->next=defined[hash]; defined[hash]=e;
+static Entry *lookup(char *name, int create) {
+    unsigned hash = 0;
+    for (char *p = name; *p; p++)
+        hash = hash * 31 + *p;
+    hash %= 1024;
+    for (Entry *e = defined[hash]; e; e = e->next)
+        if (!strcmp(e->name, name))
+            return e;
+    if (!create)
+        return NULL;
+    Entry *e = alloc(sizeof(Entry));
+    e->name = name;
+    e->next = defined[hash];
+    defined[hash] = e;
     return e;
 }
-static long address(Input *f,long pos,int j) {
-    long value=get(f,pos+8,8);
-    if(j==0xfff1) return value;
-    check_index(f,j);
-    Section *s=&f->sections[j];
-    if(!s->offset || value<0 || value>s->size) fail("%s: invalid allocated symbol",f->path);
-    return BASE+s->offset+value;
+static long address(Input *f, long pos, int j) {
+    long value = get(f, pos + 8, 8);
+    if (j == 0xfff1)
+        return value;
+    check_index(f, j);
+    Section *s = &f->sections[j];
+    if (!s->offset || value < 0 || value > s->size)
+        fail("%s: invalid allocated symbol", f->path);
+    return BASE + s->offset + value;
 }
 static void collect(Input *f) {
-    for(int j=1;j<f->nsyms;j++) {
-        long p=f->symtab->start+j*24;
-        int sec=get(f,p+6,2),binding=get(f,p+4,1)>>4;
-        if(!sec || !binding) continue;
-        char *name=symbol_name(f,p);
-        if(binding>2 || sec==0xfff2) fail("%s: unsupported symbol %s",f->path,name);
-        Entry *e=lookup(name,0);
-        if(e && binding==2) continue;
-        if(e && !e->weak) fail("%s: duplicate definition of %s",f->path,name);
-        if(!e) e=lookup(name,1);
-        e->addr=address(f,p,sec); e->weak=binding==2;
+    for (int j = 1; j < f->nsyms; j++) {
+        long p = f->symtab->start + j * 24;
+        int sec = get(f, p + 6, 2), binding = get(f, p + 4, 1) >> 4;
+        if (!sec || !binding)
+            continue;
+        char *name = symbol_name(f, p);
+        if (binding > 2 || sec == 0xfff2)
+            fail("%s: unsupported symbol %s", f->path, name);
+        Entry *e = lookup(name, 0);
+        if (e && binding == 2)
+            continue;
+        if (e && !e->weak)
+            fail("%s: duplicate definition of %s", f->path, name);
+        if (!e)
+            e = lookup(name, 1);
+        e->addr = address(f, p, sec);
+        e->weak = binding == 2;
     }
 }
-static long resolve(Input *f,unsigned long index) {
-    if(index>=(unsigned long)f->nsyms) fail("%s: bad symbol index",f->path);
-    long p=f->symtab->start+index*24;
-    int sec=get(f,p+6,2),binding=get(f,p+4,1)>>4;
-    if(!binding && sec) return address(f,p,sec);
-    char *name=symbol_name(f,p);
-    Entry *e=lookup(name,0);
-    if(e) return e->addr;
-    if(binding==2) return 0;
-    fail("%s: undefined symbol %s",f->path,name);
+static long resolve(Input *f, unsigned long index) {
+    if (index >= (unsigned long)f->nsyms)
+        fail("%s: bad symbol index", f->path);
+    long p = f->symtab->start + index * 24;
+    int sec = get(f, p + 6, 2), binding = get(f, p + 4, 1) >> 4;
+    if (!binding && sec)
+        return address(f, p, sec);
+    char *name = symbol_name(f, p);
+    Entry *e = lookup(name, 0);
+    if (e)
+        return e->addr;
+    if (binding == 2)
+        return 0;
+    fail("%s: undefined symbol %s", f->path, name);
     return 0;
 }
 // Give each referenced global one GOT slot in definition order, even
 // when several translation units contain independent undefined entries.
-static Entry *global_entry(Input *f,unsigned long index) {
-    if(index>=(unsigned long)f->nsyms) fail("%s: bad symbol index",f->path);
-    long p=f->symtab->start+24*index;
-    if(!(get(f,p+4,1)>>4)) return NULL;
-    return lookup(symbol_name(f,p),0);
+static Entry *global_entry(Input *f, unsigned long index) {
+    if (index >= (unsigned long)f->nsyms)
+        fail("%s: bad symbol index", f->path);
+    long p = f->symtab->start + 24 * index;
+    if (!(get(f, p + 4, 1) >> 4))
+        return NULL;
+    return lookup(symbol_name(f, p), 0);
 }
 static void prepare_got(Input *files) {
-    for(Input *f=files;f;f=f->next) {
-        for(int j=1;j<f->count;j++) {
-            Section *r=&f->sections[j];
-            if(r->kind!=RELA) continue;
-            for(long p=r->start;p<r->start+r->size;p+=24) {
-                int type=get(f,p+8,4);
-                if(type!=GOTPCREL && type!=41 && type!=42) continue;
-                Entry *e=global_entry(f,get(f,p+12,4));
-                if(e) e->needed=1;
+    for (Input *f = files; f; f = f->next) {
+        for (int j = 1; j < f->count; j++) {
+            Section *r = &f->sections[j];
+            if (r->kind != RELA)
+                continue;
+            for (long p = r->start; p < r->start + r->size; p += 24) {
+                int type = get(f, p + 8, 4);
+                if (type != GOTPCREL && type != 41 && type != 42)
+                    continue;
+                Entry *e = global_entry(f, get(f, p + 12, 4));
+                if (e)
+                    e->needed = 1;
             }
         }
     }
-    for(Input *f=files;f;f=f->next) {
-        for(int j=1;j<f->nsyms;j++) {
-            if(!get(f,f->symtab->start+24*j+6,2)) continue;
-            Entry *e=global_entry(f,j);
-            if(e && e->needed && !e->got) {
-                pad(&image,8);
-                e->got=BASE+image.len;
-                write_le(&image,e->addr,8);
+    for (Input *f = files; f; f = f->next) {
+        for (int j = 1; j < f->nsyms; j++) {
+            if (!get(f, f->symtab->start + 24 * j + 6, 2))
+                continue;
+            Entry *e = global_entry(f, j);
+            if (e && e->needed && !e->got) {
+                pad(&image, 8);
+                e->got = BASE + image.len;
+                write_le(&image, e->addr, 8);
             }
         }
     }
 }
 static void relocate(Input *f) {
-    for(int j=1;j<f->count;j++) {
-        Section *r=&f->sections[j];
-        if(r->kind!=RELA) continue;
-        check_index(f,r->info); check_index(f,r->link);
-        if(&f->sections[r->link]!=f->symtab) fail("%s: bad relocation symbol table",f->path);
-        Section *target=&f->sections[r->info];
-        if(!target->offset) continue;
-        for(long p=r->start;p<r->start+r->size;p+=24) {
-            long offset=get(f,p,8);
-            int type=get(f,p+8,4);
-            unsigned long index=get(f,p+12,4),addend=get(f,p+16,8);
-            if(!type) continue;
-            int width=type==ABS64?8:4;
-            if(offset<0 || offset>target->size-width) fail("%s: relocation outside section",f->path);
-            long at=target->offset+offset;
-            unsigned long value=resolve(f,index);
-            if(type==GOTPCREL || type==41 || type==42) {
-                Entry *e=global_entry(f,index);
-                if(e) f->got[index]=e->got;
-                if(!f->got[index]) {
-                    pad(&image,8);
-                    f->got[index]=BASE+image.len;
-                    write_le(&image,value,8);
+    for (int j = 1; j < f->count; j++) {
+        Section *r = &f->sections[j];
+        if (r->kind != RELA)
+            continue;
+        check_index(f, r->info);
+        check_index(f, r->link);
+        if (&f->sections[r->link] != f->symtab)
+            fail("%s: bad relocation symbol table", f->path);
+        Section *target = &f->sections[r->info];
+        if (!target->offset)
+            continue;
+        for (long p = r->start; p < r->start + r->size; p += 24) {
+            long offset = get(f, p, 8);
+            int type = get(f, p + 8, 4);
+            unsigned long index = get(f, p + 12, 4), addend = get(f, p + 16, 8);
+            if (!type)
+                continue;
+            int width = type == ABS64 ? 8 : 4;
+            if (offset < 0 || offset > target->size - width)
+                fail("%s: relocation outside section", f->path);
+            long at = target->offset + offset;
+            unsigned long value = resolve(f, index);
+            if (type == GOTPCREL || type == 41 || type == 42) {
+                Entry *e = global_entry(f, index);
+                if (e)
+                    f->got[index] = e->got;
+                if (!f->got[index]) {
+                    pad(&image, 8);
+                    f->got[index] = BASE + image.len;
+                    write_le(&image, value, 8);
                 }
-                value=f->got[index]; type=PC32;
+                value = f->got[index];
+                type = PC32;
             }
-            value+=addend;
-            if(type==PC32 || type==PLT32) value-=BASE+at;
-            else if(type!=ABS64 && type!=10 && type!=11) fail("%s: unsupported relocation %d",f->path,type);
-            if(width==4 && (type==10?value>4294967295UL:(long)value!=(int)value))
-                fail("%s: relocation overflow",f->path);
-            for(int k=0;k<width;k++) { image.data[at+k]=value; value>>=8; }
+            value += addend;
+            if (type == PC32 || type == PLT32)
+                value -= BASE + at;
+            else if (type != ABS64 && type != 10 && type != 11)
+                fail("%s: unsupported relocation %d", f->path, type);
+            if (width == 4 && (type == 10 ? value > 4294967295UL : (long)value != (int)value))
+                fail("%s: relocation overflow", f->path);
+            for (int k = 0; k < width; k++) {
+                image.data[at + k] = value;
+                value >>= 8;
+            }
         }
     }
 }
-static void segment(Buffer *h,int kind,int flags,int start,int size) {
-    write_le(h,kind,4); write_le(h,flags,4);
-    write_le(h,start,8);
-    write_le(h,kind==1?BASE+start:0,8); write_le(h,kind==1?BASE+start:0,8);
-    write_le(h,size,8); write_le(h,size,8); write_le(h,kind==1?PAGE:16,8);
+static void segment(Buffer *h, int kind, int flags, int start, int size) {
+    write_le(h, kind, 4);
+    write_le(h, flags, 4);
+    write_le(h, start, 8);
+    write_le(h, kind == 1 ? BASE + start : 0, 8);
+    write_le(h, kind == 1 ? BASE + start : 0, 8);
+    write_le(h, size, 8);
+    write_le(h, size, 8);
+    write_le(h, kind == 1 ? PAGE : 16, 8);
 }
 typedef struct Demand Demand;
-struct Demand { char *name; int supplied,needed; Demand *next; };
+struct Demand {
+    char *name;
+    int supplied, needed;
+    Demand *next;
+};
 static Demand *requests[1024];
 static Demand *demand(char *name) {
-    unsigned h=0;
-    for(char *p=name;*p;p++) h=h*31+*p;
-    h%=1024;
-    for(Demand *d=requests[h];d;d=d->next) if(!strcmp(name,d->name)) return d;
-    Demand *d=alloc(sizeof(Demand));
-    d->name=name; d->next=requests[h]; requests[h]=d;
+    unsigned h = 0;
+    for (char *p = name; *p; p++)
+        h = h * 31 + *p;
+    h %= 1024;
+    for (Demand *d = requests[h]; d; d = d->next)
+        if (!strcmp(name, d->name))
+            return d;
+    Demand *d = alloc(sizeof(Demand));
+    d->name = name;
+    d->next = requests[h];
+    requests[h] = d;
     return d;
 }
-static int scan_symbols(Input *f,int add) {
-    for(int j=1;j<f->nsyms;j++) {
-        long pos=f->symtab->start+24*j;
-        int binding=get(f,pos+4,1)>>4;
-        if(!binding) continue;
-        int defined_here=get(f,pos+6,2)!=0;
-        Demand *d=demand(symbol_name(f,pos));
-        if(add) {
-            if(defined_here) d->supplied=1;
-            else if(binding!=2) d->needed=1;
-        } else if(defined_here && d->needed && !d->supplied) return 1;
+static int scan_symbols(Input *f, int add) {
+    for (int j = 1; j < f->nsyms; j++) {
+        long pos = f->symtab->start + 24 * j;
+        int binding = get(f, pos + 4, 1) >> 4;
+        if (!binding)
+            continue;
+        int defined_here = get(f, pos + 6, 2) != 0;
+        Demand *d = demand(symbol_name(f, pos));
+        if (add) {
+            if (defined_here)
+                d->supplied = 1;
+            else if (binding != 2)
+                d->needed = 1;
+        } else if (defined_here && d->needed && !d->supplied)
+            return 1;
     }
     return 0;
 }
-static Input **select_inputs(Input **tail,Input *file) {
-    if(memcmp(file->bytes,"!<arch>\n",8)) {
+static Input **select_inputs(Input **tail, Input *file) {
+    if (memcmp(file->bytes, "!<arch>\n", 8)) {
         parse_object(file);
-        scan_symbols(file,1);
-        *tail=file;
+        scan_symbols(file, 1);
+        *tail = file;
         return &file->next;
     }
-    Input *members=NULL,**end=&members;
-    for(long off=8;off<file->size;) {
-        bounds(file,off,60);
-        char *h=(char *)file->bytes+off;
-        if(h[58]!='`' || h[59]!='\n') fail("%s: invalid archive header",file->path);
-        long size=strtol(slice(h+48,10),NULL,10);
-        long start=off+60;
-        bounds(file,start,size);
-        off=start+size+(size&1);
-        if(!memcmp(h,"/ ",2) || !memcmp(h,"//",2) || !memcmp(h,"/SYM64/",7)) continue;
-        char *name=slice(h,16);
-        if(!strncmp(h,"#1/",3)) {
-            long n=strtol(slice(h+3,13),NULL,10);
-            if(n<1 || n>size) fail("%s: invalid member name",file->path);
-            name=slice((char *)file->bytes+start,n);
-            start+=n; size-=n;
+    Input *members = NULL, **end = &members;
+    for (long off = 8; off < file->size;) {
+        bounds(file, off, 60);
+        char *h = (char *)file->bytes + off;
+        if (h[58] != '`' || h[59] != '\n')
+            fail("%s: invalid archive header", file->path);
+        long size = strtol(slice(h + 48, 10), NULL, 10);
+        long start = off + 60;
+        bounds(file, start, size);
+        off = start + size + (size & 1);
+        if (!memcmp(h, "/ ", 2) || !memcmp(h, "//", 2) || !memcmp(h, "/SYM64/", 7))
+            continue;
+        char *name = slice(h, 16);
+        if (!strncmp(h, "#1/", 3)) {
+            long n = strtol(slice(h + 3, 13), NULL, 10);
+            if (n < 1 || n > size)
+                fail("%s: invalid member name", file->path);
+            name = slice((char *)file->bytes + start, n);
+            start += n;
+            size -= n;
         }
-        if(!strncmp(name,"__.SYMDEF",9)) continue;
-        char *space=strchr(name,' ');
-        if(space) *space=0;
-        Input *member=alloc(sizeof(Input));
-        member->bytes=file->bytes+start;
-        member->size=size; member->path=fmt("%s(%s)",file->path,name);
-        if(size<64) fail("%s: truncated archive member",member->path);
+        if (!strncmp(name, "__.SYMDEF", 9))
+            continue;
+        char *space = strchr(name, ' ');
+        if (space)
+            *space = 0;
+        Input *member = alloc(sizeof(Input));
+        member->bytes = file->bytes + start;
+        member->size = size;
+        member->path = fmt("%s(%s)", file->path, name);
+        if (size < 64)
+            fail("%s: truncated archive member", member->path);
         parse_object(member);
-        *end=member;
-        end=&member->next;
+        *end = member;
+        end = &member->next;
     }
     // Traditional left-to-right archives. Rescan until the selected
     // members have introduced no further resolvable dependencies.
-    int changed=1;
-    while(changed) {
-        changed=0;
-        Input **cursor=&members;
-        while(*cursor) {
-            Input *f=*cursor;
-            if(!scan_symbols(f,0)) { cursor=&f->next; continue; }
-            *cursor=f->next;
-            scan_symbols(f,1);
-            f->next=NULL; *tail=f; tail=&f->next;
-            changed=1;
+    int changed = 1;
+    while (changed) {
+        changed = 0;
+        Input **cursor = &members;
+        while (*cursor) {
+            Input *f = *cursor;
+            if (!scan_symbols(f, 0)) {
+                cursor = &f->next;
+                continue;
+            }
+            *cursor = f->next;
+            scan_symbols(f, 1);
+            f->next = NULL;
+            *tail = f;
+            tail = &f->next;
+            changed = 1;
         }
     }
     return tail;
 }
-static void big_endian(Buffer *b,unsigned value) {
-    for(int j=3;j>=0;j--) write_le(b,value>>(8*j),1);
+static void big_endian(Buffer *b, unsigned value) {
+    for (int j = 3; j >= 0; j--)
+        write_le(b, value >> (8 * j), 1);
 }
-static void member_header(Buffer *b,char *name,long size) {
-    char *h=fmt("%-16s%-12d%-6d%-6d%-8s%-10ld`\n",name,0,0,0,"100644",size);
-    if(strlen(h)!=60) fail("invalid archive member header");
-    append_data(b,h,60);
+static void member_header(Buffer *b, char *name, long size) {
+    char *h = fmt("%-16s%-12d%-6d%-6d%-8s%-10ld`\n", name, 0, 0, 0, "100644", size);
+    if (strlen(h) != 60)
+        fail("invalid archive member header");
+    append_data(b, h, 60);
 }
-static void save_buffer(char *path,Buffer *buf,int executable_mode) {
-    char *tmp=fmt("%s.XXXXXX",path);
-    int fd=mkstemp(tmp);
-    if(fd<0) fail("cannot create output");
-    pending=tmp; atexit(cleanup);
-    FILE *out=fdopen(fd,"wb");
-    if(!out || fwrite(buf->data,1,buf->len,out)!=(size_t)buf->len || fclose(out))
+static void save_buffer(char *path, Buffer *buf, int executable_mode) {
+    char *tmp = fmt("%s.XXXXXX", path);
+    int fd = mkstemp(tmp);
+    if (fd < 0)
+        fail("cannot create output");
+    pending = tmp;
+    atexit(cleanup);
+    FILE *out = fdopen(fd, "wb");
+    if (!out || fwrite(buf->data, 1, buf->len, out) != (size_t)buf->len || fclose(out))
         fail("failed to write output");
-    if((executable_mode && chmod(tmp,0755)) || rename(tmp,path)) fail("cannot install %s",path);
-    pending=NULL;
+    if ((executable_mode && chmod(tmp, 0755)) || rename(tmp, path))
+        fail("cannot install %s", path);
+    pending = NULL;
 }
-static void archive(Input *inputs,char *path) {
-    Buffer names={0},members={0},index={0};
-    int count=0;
-    for(Input *f=inputs;f;f=f->next) {
-        f->ar_offset=members.len;
-        char *base=strrchr(f->path,'/');
-        base=base?base+1:f->path;
-        if(strlen(base)>15 || strchr(base,' ')) fail("archive writer requires simple names up to 15 bytes");
-        member_header(&members,fmt("%s/",base),f->size);
-        append_data(&members,f->bytes,f->size);
-        if(f->size&1) write_le(&members,10,1);
-        for(int j=1;j<f->nsyms;j++) {
-            long p=f->symtab->start+24*j;
-            if(!(get(f,p+4,1)>>4) || !get(f,p+6,2)) continue;
-            char *name=symbol_name(f,p);
-            append_data(&names,name,strlen(name)+1); count++;
+static void archive(Input *inputs, char *path) {
+    Buffer names = {0}, members = {0}, index = {0};
+    int count = 0;
+    for (Input *f = inputs; f; f = f->next) {
+        f->ar_offset = members.len;
+        char *base = strrchr(f->path, '/');
+        base = base ? base + 1 : f->path;
+        if (strlen(base) > 15 || strchr(base, ' '))
+            fail("archive writer requires simple names up to 15 bytes");
+        member_header(&members, fmt("%s/", base), f->size);
+        append_data(&members, f->bytes, f->size);
+        if (f->size & 1)
+            write_le(&members, 10, 1);
+        for (int j = 1; j < f->nsyms; j++) {
+            long p = f->symtab->start + 24 * j;
+            if (!(get(f, p + 4, 1) >> 4) || !get(f, p + 6, 2))
+                continue;
+            char *name = symbol_name(f, p);
+            append_data(&names, name, strlen(name) + 1);
+            count++;
         }
     }
-    int size=4+4*count+names.len;
-    append_data(&index,"!<arch>\n",8);
-    member_header(&index,"/",size);
-    big_endian(&index,count);
-    for(Input *f=inputs;f;f=f->next) {
-        for(int j=1;j<f->nsyms;j++) {
-            long p=f->symtab->start+24*j;
-            if((get(f,p+4,1)>>4) && get(f,p+6,2)) big_endian(&index,68+size+(size&1)+f->ar_offset);
+    int size = 4 + 4 * count + names.len;
+    append_data(&index, "!<arch>\n", 8);
+    member_header(&index, "/", size);
+    big_endian(&index, count);
+    for (Input *f = inputs; f; f = f->next) {
+        for (int j = 1; j < f->nsyms; j++) {
+            long p = f->symtab->start + 24 * j;
+            if ((get(f, p + 4, 1) >> 4) && get(f, p + 6, 2))
+                big_endian(&index, 68 + size + (size & 1) + f->ar_offset);
         }
     }
-    append_data(&index,names.data,names.len);
-    if(size&1) write_le(&index,10,1);
-    append_data(&index,members.data,members.len);
-    save_buffer(path,&index,0);
+    append_data(&index, names.data, names.len);
+    if (size & 1)
+        write_le(&index, 10, 1);
+    append_data(&index, members.data, members.len);
+    save_buffer(path, &index, 0);
 }
-static void executable(long entry,int data,char *path) {
-    if(entry<BASE+PAGE || entry>=BASE+data) fail("entry outside executable segment");
-    Buffer h={0};
-    append_data(&h,"\177ELF\2\1\1",7); write_le(&h,0,9);
-    write_le(&h,2,2); write_le(&h,62,2); write_le(&h,1,4);
-    write_le(&h,entry,8); write_le(&h,64,8); write_le(&h,0,12);
-    write_le(&h,64,2); write_le(&h,56,2); write_le(&h,3,2);
-    write_le(&h,0,6);
-    segment(&h,1,5,0,data);
-    segment(&h,1,6,data,image.len-data);
-    segment(&h,0x6474e551,6,0,0);
-    memcpy(image.data,h.data,h.len);
-    save_buffer(path,&image,1);
+static void executable(long entry, int data, char *path) {
+    if (entry < BASE + PAGE || entry >= BASE + data)
+        fail("entry outside executable segment");
+    Buffer h = {0};
+    append_data(&h, "\177ELF\2\1\1", 7);
+    write_le(&h, 0, 9);
+    write_le(&h, 2, 2);
+    write_le(&h, 62, 2);
+    write_le(&h, 1, 4);
+    write_le(&h, entry, 8);
+    write_le(&h, 64, 8);
+    write_le(&h, 0, 12);
+    write_le(&h, 64, 2);
+    write_le(&h, 56, 2);
+    write_le(&h, 3, 2);
+    write_le(&h, 0, 6);
+    segment(&h, 1, 5, 0, data);
+    segment(&h, 1, 6, data, image.len - data);
+    segment(&h, 0x6474e551, 6, 0, 0);
+    memcpy(image.data, h.data, h.len);
+    save_buffer(path, &image, 1);
 }
 int main(int argc, char **argv) {
     atexit(release_arena);
-    Input *files=NULL,**tail=&files;
-    char *output="a.out",*entry="_start";
-    int make_archive=0;
+    Input *files = NULL, **tail = &files;
+    char *output = "a.out", *entry = "_start";
+    int make_archive = 0;
     char *paths[1024];
-    int count=0;
-    for(int i=1;i<argc;i++) {
-        if(!strcmp(argv[i],"--archive")) { make_archive=1; continue; }
-        if(!strcmp(argv[i],"-static")) continue;
-        if(!strcmp(argv[i],"-m") && i+1<argc && !strcmp(argv[i+1],"elf_x86_64")) { i++; continue; }
-        if(!strcmp(argv[i],"-o") && i+1<argc) output=argv[++i];
-        else if(!strcmp(argv[i],"-e") && i+1<argc) entry=argv[++i];
-        else if(*argv[i]=='-') fail("unsupported linker option %s",argv[i]);
-        else if(count<1024) paths[count++]=argv[i];
-        else fail("too many linker inputs");
+    int count = 0;
+    for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "--archive")) {
+            make_archive = 1;
+            continue;
+        }
+        if (!strcmp(argv[i], "-static"))
+            continue;
+        if (!strcmp(argv[i], "-m") && i + 1 < argc && !strcmp(argv[i + 1], "elf_x86_64")) {
+            i++;
+            continue;
+        }
+        if (!strcmp(argv[i], "-o") && i + 1 < argc)
+            output = argv[++i];
+        else if (!strcmp(argv[i], "-e") && i + 1 < argc)
+            entry = argv[++i];
+        else if (*argv[i] == '-')
+            fail("unsupported linker option %s", argv[i]);
+        else if (count < 1024)
+            paths[count++] = argv[i];
+        else
+            fail("too many linker inputs");
     }
-    demand(entry)->needed=1;
-    for(int j=0;j<count;j++) {
-        char *a=realpath(paths[j],NULL),*b=realpath(output,NULL);
-        if(a && b && !strcmp(a,b)) fail("output matches input");
-        free(a); free(b);
-        Input *f=read_input(paths[j]);
-        if(make_archive) {
+    demand(entry)->needed = 1;
+    for (int j = 0; j < count; j++) {
+        char *a = realpath(paths[j], NULL), *b = realpath(output, NULL);
+        if (a && b && !strcmp(a, b))
+            fail("output matches input");
+        free(a);
+        free(b);
+        Input *f = read_input(paths[j]);
+        if (make_archive) {
             parse_object(f);
-            *tail=f; tail=&f->next;
-        } else tail=select_inputs(tail,f);
+            *tail = f;
+            tail = &f->next;
+        } else
+            tail = select_inputs(tail, f);
     }
-    if(!files) fail("expected ELF object files");
-    if(make_archive) { archive(files,output); return 0; }
-    write_le(&image,0,PAGE);
-    layout(files,0); pad(&image,PAGE);
-    int data=image.len;
-    layout(files,1);
-    for(Input *f=files;f;f=f->next) collect(f);
+    if (!files)
+        fail("expected ELF object files");
+    if (make_archive) {
+        archive(files, output);
+        return 0;
+    }
+    write_le(&image, 0, PAGE);
+    layout(files, 0);
+    pad(&image, PAGE);
+    int data = image.len;
+    layout(files, 1);
+    for (Input *f = files; f; f = f->next)
+        collect(f);
     prepare_got(files);
-    for(Input *f=files;f;f=f->next) relocate(f);
-    Entry *start=lookup(entry,0);
-    if(!start) fail("undefined entry %s",entry);
-    if(image.len==data) write_le(&image,0,1);
-    executable(start->addr,data,output);
+    for (Input *f = files; f; f = f->next)
+        relocate(f);
+    Entry *start = lookup(entry, 0);
+    if (!start)
+        fail("undefined entry %s", entry);
+    if (image.len == data)
+        write_le(&image, 0, 1);
+    executable(start->addr, data, output);
     return 0;
 }

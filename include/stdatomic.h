@@ -15,6 +15,8 @@ typedef _Atomic unsigned long long atomic_ullong;
 #define atomic_fetch_add(obj, value) __iron_fetch_add((obj), (value))
 #define atomic_fetch_sub(obj, value) __iron_fetch_sub((obj), (value))
 #define atomic_exchange(obj, value) __iron_exchange((obj), (value))
-#define atomic_compare_exchange_strong(obj, exp, value) __iron_compare_exchange((obj), (exp), (value))
-#define atomic_compare_exchange_weak(obj, exp, value) atomic_compare_exchange_strong(obj, exp, value)
+#define atomic_compare_exchange_strong(obj, exp, value)                                            \
+    __iron_compare_exchange((obj), (exp), (value))
+#define atomic_compare_exchange_weak(obj, exp, value)                                              \
+    atomic_compare_exchange_strong(obj, exp, value)
 #endif

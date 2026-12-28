@@ -21,20 +21,70 @@ struct Token {
 };
 enum { VOID, INT, PTR, ARRAY, FUNC, RECORD, REAL };
 typedef struct Field Field;
-struct Field { char *name; Type *type; int offset; Field *next; };
+struct Field {
+    char *name;
+    Type *type;
+    int offset;
+    Field *next;
+};
 typedef struct Reloc Reloc;
-struct Reloc { int offset; long addend; Symbol *sym; Reloc *next; };
+struct Reloc {
+    int offset;
+    long addend;
+    Symbol *sym;
+    Reloc *next;
+};
 typedef struct Param Param;
-struct Param { Type *type; Token *name; Param *next; };
+struct Param {
+    Type *type;
+    Token *name;
+    Param *next;
+};
 struct Type {
     int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor, atomic;
-    Type *base,*origin,*variants;
+    Type *base, *origin, *variants;
     Param *params;
     int variadic, unspecified, len, isunion;
     Field *fields;
 };
-enum { NUM=256, RET, VAR, DEREF, ADDR, CAST, CALL, COND, BLOCK, IF, LOOP, JUMP, LABEL,
-    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO, VASTART, VAARG, PHI, SWITCH, LITERAL, FNEG, FETCH, EXCHANGE, COMPARE };
+enum {
+    NUM = 256,
+    RET,
+    VAR,
+    DEREF,
+    ADDR,
+    CAST,
+    CALL,
+    COND,
+    BLOCK,
+    IF,
+    LOOP,
+    JUMP,
+    LABEL,
+    EQ,
+    NE,
+    LE,
+    GE,
+    SHL,
+    SHR,
+    LAND,
+    LOR,
+    UPDATE,
+    LOAD,
+    STORE,
+    MOVE,
+    BR,
+    ZERO,
+    VASTART,
+    VAARG,
+    PHI,
+    SWITCH,
+    LITERAL,
+    FNEG,
+    FETCH,
+    EXCHANGE,
+    COMPARE
+};
 struct Symbol {
     char *name;
     Type *type;
@@ -74,8 +124,8 @@ struct Inst {
 extern Symbol *globals;
 extern Type *tlong, *tuint, *tulong, *tchar, *tvoid;
 Type *ptr(Type *base);
-int align_up(int n,int a);
-int slot(Function *f,int size,int align);
+int align_up(int n, int a);
+int slot(Function *f, int size, int align);
 int label(void);
 char *decode(Token *t, int *len);
 char *opname(int op);
@@ -89,21 +139,30 @@ char *fmt(char *format, ...);
 void fail(char *format, ...);
 void error(Token *at, char *format, ...);
 Token *lex(char *name);
-Token *tokenize(char *name,char *p);
+Token *tokenize(char *name, char *p);
 Token *preprocess(char *file);
-void option(char *s,char *arg);
+void option(char *s, char *arg);
 Function *parse(Token *tokens);
-long normalize(Type *t,unsigned long x);
-int evaluate(int op,Type *from,long a,long b,long *result);
+long normalize(Type *t, unsigned long x);
+int evaluate(int op, Type *from, long a, long b, long *result);
 long constant_expr(Node *x);
 int pp_eval(Token *tokens);
 typedef struct Block Block;
-struct Block { Inst *start,*end; int rank,idom; char *front; int succ[2],count,*pred,npred,live; };
+struct Block {
+    Inst *start, *end;
+    int rank, idom;
+    char *front;
+    int succ[2], count, *pred, npred, live;
+};
 typedef struct Graph Graph;
-struct Graph { Function *fn; Block *blocks; int n; };
+struct Graph {
+    Function *fn;
+    Block *blocks;
+    int n;
+};
 Graph *graph(Function *f);
-extern int opt,verify_each,report,emit_ssa,phi_count,promoted;
-extern int propagated,numbered,hoisted,assigned,spills;
+extern int opt, verify_each, report, emit_ssa, phi_count, promoted;
+extern int propagated, numbered, hoisted, assigned, spills;
 void allocate_registers(Function *f);
 void propagate(Graph *g);
 void number_values(Graph *g);
@@ -113,6 +172,6 @@ void optimize(Function *f);
 void lower(Function *fn);
 void dump_ast(Function *f);
 void dump(Function *fn);
-void assemble_object(char *input,char *output,int mac);
+void assemble_object(char *input, char *output, int mac);
 void assembly(Function *fn);
 #endif

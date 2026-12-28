@@ -1,1 +1,1 @@
-int waitpid(int,int *,int);
+int waitpid(int, int *, int);

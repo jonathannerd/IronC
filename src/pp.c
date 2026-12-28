@@ -2,315 +2,434 @@
 
 typedef struct Macro Macro;
 typedef struct Hide Hide;
-struct Hide { Macro *macro; Hide *next; };
+struct Hide {
+    Macro *macro;
+    Hide *next;
+};
 struct Macro {
     char *name;
-    Token *params,*body;
-    int function,variadic,count;
+    Token *params, *body;
+    int function, variadic, count;
     Macro *next;
 };
 static Macro *macros;
-static char *dirs[128],*defs[128];
-static int ndirs,ndefs;
+static char *dirs[128], *defs[128];
+static int ndirs, ndefs;
 static Token *expand(Token *list);
-static int same(Token *t,char *s) { return t && !strcmp(t->s,s); }
+static int same(Token *t, char *s) {
+    return t && !strcmp(t->s, s);
+}
 static Token *copy(Token *t) {
-    Token *c=alloc(sizeof(Token)); *c=*t; c->next=NULL;
+    Token *c = alloc(sizeof(Token));
+    *c = *t;
+    c->next = NULL;
     return c;
 }
-static Token *range(Token *t,Token *stop) {
-    Token root={0}; Token *tail=&root;
-    for(;t!=stop;t=t->next) tail=tail->next=copy(t);
+static Token *range(Token *t, Token *stop) {
+    Token root = {0};
+    Token *tail = &root;
+    for (; t != stop; t = t->next)
+        tail = tail->next = copy(t);
     return root.next;
 }
-static Token *append(Token *tail,Token *list) {
-    tail->next=list;
-    while(tail->next) tail=tail->next;
+static Token *append(Token *tail, Token *list) {
+    tail->next = list;
+    while (tail->next)
+        tail = tail->next;
     return tail;
 }
 static Macro *find(char *s) {
-    for(Macro *m=macros;m;m=m->next) if(!strcmp(m->name,s)) return m;
+    for (Macro *m = macros; m; m = m->next)
+        if (!strcmp(m->name, s))
+            return m;
     return NULL;
 }
 static void undefine(char *s) {
-    Macro **p=&macros;
-    while(*p && strcmp((*p)->name,s)) p=&(*p)->next;
-    if(*p) *p=(*p)->next;
+    Macro **p = &macros;
+    while (*p && strcmp((*p)->name, s))
+        p = &(*p)->next;
+    if (*p)
+        *p = (*p)->next;
 }
-static void define(Token *at,Token *t) {
-    if(!t || t->kind!=IDENT) error(at,"missing macro name");
-    Macro *m=alloc(sizeof(Macro));
-    m->name=t->s;
+static void define(Token *at, Token *t) {
+    if (!t || t->kind != IDENT)
+        error(at, "missing macro name");
+    Macro *m = alloc(sizeof(Macro));
+    m->name = t->s;
     undefine(t->s);
-    m->next=macros; macros=m;
-    t=t->next;
-    if(same(t,"(") && !t->space) {
-        m->function=1;
-        t=t->next;
-        Token **p=&m->params;
-        while(!same(t,")")) {
-            if(!t || (t->kind!=IDENT && !same(t,"..."))) error(at,"invalid macro parameter");
-            *p=copy(t);
+    m->next = macros;
+    macros = m;
+    t = t->next;
+    if (same(t, "(") && !t->space) {
+        m->function = 1;
+        t = t->next;
+        Token **p = &m->params;
+        while (!same(t, ")")) {
+            if (!t || (t->kind != IDENT && !same(t, "...")))
+                error(at, "invalid macro parameter");
+            *p = copy(t);
             m->count++;
-            if(same(t,"...")) { m->variadic=1; (*p)->s="__VA_ARGS__"; }
-            t=t->next; p=&(*p)->next;
-            if(same(t,")")) break;
-            if(!same(t,",") || m->variadic) error(at,"expected ',' or ')'");
-            t=t->next;
+            if (same(t, "...")) {
+                m->variadic = 1;
+                (*p)->s = "__VA_ARGS__";
+            }
+            t = t->next;
+            p = &(*p)->next;
+            if (same(t, ")"))
+                break;
+            if (!same(t, ",") || m->variadic)
+                error(at, "expected ',' or ')'");
+            t = t->next;
         }
-        t=t->next;
+        t = t->next;
     }
-    m->body=t;
+    m->body = t;
 }
-static int parameter(Macro *m,Token *t) {
-    int i=0;
-    for(Token *p=m->params;p;p=p->next) {
-        if(same(t,p->s)) return i;
+static int parameter(Macro *m, Token *t) {
+    int i = 0;
+    for (Token *p = m->params; p; p = p->next) {
+        if (same(t, p->s))
+            return i;
         i++;
     }
     return -1;
 }
-static Token *stringify(Token *at,Token *arg) {
-    int n=3;
-    for(Token *t=arg;t;t=t->next) n+=2*strlen(t->s)+1;
-    char *buf=alloc(n), *q=buf;
-    *q++='"';
-    for(Token *t=arg;t;t=t->next) {
-        if(t!=arg && (t->space || t->bol)) *q++=' ';
-        for(char *p=t->s;*p;p++) {
-            if(*p=='"' || *p=='\\') *q++='\\';
-            *q++=*p;
+static Token *stringify(Token *at, Token *arg) {
+    int n = 3;
+    for (Token *t = arg; t; t = t->next)
+        n += 2 * strlen(t->s) + 1;
+    char *buf = alloc(n), *q = buf;
+    *q++ = '"';
+    for (Token *t = arg; t; t = t->next) {
+        if (t != arg && (t->space || t->bol))
+            *q++ = ' ';
+        for (char *p = t->s; *p; p++) {
+            if (*p == '"' || *p == '\\')
+                *q++ = '\\';
+            *q++ = *p;
         }
     }
-    *q='"';
-    Token *r=copy(at);
-    r->kind=STR; r->s=buf;
+    *q = '"';
+    Token *r = copy(at);
+    r->kind = STR;
+    r->s = buf;
     return r;
 }
-static Token *substitute(Macro *m,Token *at,Token **after) {
-    Token **args=alloc(m->count*sizeof(Token *));
-    if(m->function) {
-        Token *a=(*after)->next;
-        int j=0;
-        while(j<m->count) {
-            Token *p=a;
-            int depth=0;
-            while(p) {
-                if(!depth && (same(p,")") || (same(p,",") && !(m->variadic && j==m->count-1)))) break;
-                if(same(p,"(")) depth++;
-                if(same(p,")")) depth--;
-                p=p->next;
+static Token *substitute(Macro *m, Token *at, Token **after) {
+    Token **args = alloc(m->count * sizeof(Token *));
+    if (m->function) {
+        Token *a = (*after)->next;
+        int j = 0;
+        while (j < m->count) {
+            Token *p = a;
+            int depth = 0;
+            while (p) {
+                if (!depth &&
+                    (same(p, ")") || (same(p, ",") && !(m->variadic && j == m->count - 1))))
+                    break;
+                if (same(p, "("))
+                    depth++;
+                if (same(p, ")"))
+                    depth--;
+                p = p->next;
             }
-            if(!p) error(at,"unclosed macro invocation");
-            args[j++]=range(a,p);
-            a=p;
-            if(same(p,")")) break;
-            if(j==m->count) error(at,"extra macro argument");
-            a=p->next;
+            if (!p)
+                error(at, "unclosed macro invocation");
+            args[j++] = range(a, p);
+            a = p;
+            if (same(p, ")"))
+                break;
+            if (j == m->count)
+                error(at, "extra macro argument");
+            a = p->next;
         }
-        if(!same(a,")") || j!=m->count) error(at,"wrong argument count for %s",m->name);
-        *after=a->next;
+        if (!same(a, ")") || j != m->count)
+            error(at, "wrong argument count for %s", m->name);
+        *after = a->next;
     }
-    Token root={0}; Token *tail=&root;
-    int paste=0,empty=0;
-    for(Token *t=m->body;t;t=t->next) {
-        if(same(t,"##")) {
-            if(t==m->body || !t->next || paste) error(t,"invalid token paste");
-            paste=1; continue;
+    Token root = {0};
+    Token *tail = &root;
+    int paste = 0, empty = 0;
+    for (Token *t = m->body; t; t = t->next) {
+        if (same(t, "##")) {
+            if (t == m->body || !t->next || paste)
+                error(t, "invalid token paste");
+            paste = 1;
+            continue;
         }
         Token *part;
-        int j=parameter(m,t);
-        if(same(t,"#") && m->function) {
-            t=t->next;
-            j=parameter(m,t);
-            if(j<0) error(at,"expected macro parameter after #");
-            part=stringify(at,args[j]);
-        } else if(j>=0) {
-            part=range(args[j],NULL);
-            if(!paste && !same(t->next,"##")) part=expand(part);
-            if(part) part->space=t->space;
-        } else part=copy(t);
-        if(paste && !empty && part) {
-            Token *p=tokenize(at->file,fmt("%s%s",tail->s,part->s));
-            if(!p->kind || p->next->kind) error(at,"invalid token paste");
-            tail->s=p->s; tail->kind=p->kind;
-            part=part->next;
+        int j = parameter(m, t);
+        if (same(t, "#") && m->function) {
+            t = t->next;
+            j = parameter(m, t);
+            if (j < 0)
+                error(at, "expected macro parameter after #");
+            part = stringify(at, args[j]);
+        } else if (j >= 0) {
+            part = range(args[j], NULL);
+            if (!paste && !same(t->next, "##"))
+                part = expand(part);
+            if (part)
+                part->space = t->space;
+        } else
+            part = copy(t);
+        if (paste && !empty && part) {
+            Token *p = tokenize(at->file, fmt("%s%s", tail->s, part->s));
+            if (!p->kind || p->next->kind)
+                error(at, "invalid token paste");
+            tail->s = p->s;
+            tail->kind = p->kind;
+            part = part->next;
         }
-        empty=!part && (!paste || empty);
-        tail=append(tail,part);
-        paste=0;
+        empty = !part && (!paste || empty);
+        tail = append(tail, part);
+        paste = 0;
     }
-    for(Token *t=root.next;t;t=t->next) {
-        Token *source=copy(t);
-        t->origin=source; t->file=at->file; t->line=at->line; t->col=at->col;
-        t->bol=0;
-        for(Hide *h=at->hide;h;h=h->next) {
-            Hide *a=alloc(sizeof(Hide)); a->macro=h->macro; a->next=t->hide; t->hide=a;
+    for (Token *t = root.next; t; t = t->next) {
+        Token *source = copy(t);
+        t->origin = source;
+        t->file = at->file;
+        t->line = at->line;
+        t->col = at->col;
+        t->bol = 0;
+        for (Hide *h = at->hide; h; h = h->next) {
+            Hide *a = alloc(sizeof(Hide));
+            a->macro = h->macro;
+            a->next = t->hide;
+            t->hide = a;
         }
-        Hide *h=alloc(sizeof(Hide)); h->macro=m; h->next=t->hide; t->hide=h;
+        Hide *h = alloc(sizeof(Hide));
+        h->macro = m;
+        h->next = t->hide;
+        t->hide = h;
     }
-    if(root.next) { root.next->bol=at->bol; root.next->space=at->space; }
-    tail->next=*after;
+    if (root.next) {
+        root.next->bol = at->bol;
+        root.next->space = at->space;
+    }
+    tail->next = *after;
     return root.next;
 }
 static Token *expand(Token *t) {
-    Token root={0}; Token *tail=&root;
-    while(t) {
-        Token *next=t->next;
-        Macro *m=t->kind==IDENT?find(t->s):NULL;
-        for(Hide *h=t->hide;h;h=h->next) if(h->macro==m) m=NULL;
-        if(m && (!m->function || same(next,"("))) {
-            t=substitute(m,t,&next);
+    Token root = {0};
+    Token *tail = &root;
+    while (t) {
+        Token *next = t->next;
+        Macro *m = t->kind == IDENT ? find(t->s) : NULL;
+        for (Hide *h = t->hide; h; h = h->next)
+            if (h->macro == m)
+                m = NULL;
+        if (m && (!m->function || same(next, "("))) {
+            t = substitute(m, t, &next);
             continue;
         }
-        if(same(t,"__LINE__")) { t->kind=NUMBER; t->s=fmt("%d",t->line); }
-        if(same(t,"__FILE__")) { t->kind=STR; t->s=fmt("\"%s\"",t->file); }
-        tail=tail->next=t;
-        t=next;
+        if (same(t, "__LINE__")) {
+            t->kind = NUMBER;
+            t->s = fmt("%d", t->line);
+        }
+        if (same(t, "__FILE__")) {
+            t->kind = STR;
+            t->s = fmt("\"%s\"", t->file);
+        }
+        tail = tail->next = t;
+        t = next;
     }
-    tail->next=NULL;
+    tail->next = NULL;
     return root.next;
 }
 
-static int test_line(Token *at,Token *t) {
-    Token root={0}; Token *tail=&root;
-    while(t) {
-        if(same(t,"defined")) {
-            Token *r=copy(t); r->kind=NUMBER;
-            t=t->next;
-            int paren=same(t,"(");
-            if(paren) t=t->next;
-            if(!t || t->kind!=IDENT) error(at,"expected macro name");
-            r->s=find(t->s)?"1":"0";
-            t=t->next;
-            if(paren) {
-                if(!same(t,")")) error(at,"expected ')'");
-                t=t->next;
+static int test_line(Token *at, Token *t) {
+    Token root = {0};
+    Token *tail = &root;
+    while (t) {
+        if (same(t, "defined")) {
+            Token *r = copy(t);
+            r->kind = NUMBER;
+            t = t->next;
+            int paren = same(t, "(");
+            if (paren)
+                t = t->next;
+            if (!t || t->kind != IDENT)
+                error(at, "expected macro name");
+            r->s = find(t->s) ? "1" : "0";
+            t = t->next;
+            if (paren) {
+                if (!same(t, ")"))
+                    error(at, "expected ')'");
+                t = t->next;
             }
-            tail=tail->next=r;
-        } else { tail=tail->next=copy(t); t=t->next; }
+            tail = tail->next = r;
+        } else {
+            tail = tail->next = copy(t);
+            t = t->next;
+        }
     }
-    root.next=expand(root.next);
-    tail=&root;
-    while(tail->next) {
-        tail=tail->next;
-        if(tail->kind==IDENT) { tail->kind=NUMBER; tail->s="0"; }
+    root.next = expand(root.next);
+    tail = &root;
+    while (tail->next) {
+        tail = tail->next;
+        if (tail->kind == IDENT) {
+            tail->kind = NUMBER;
+            tail->s = "0";
+        }
     }
-    tail->next=copy(at); tail->next->kind=END; tail->next->s="";
+    tail->next = copy(at);
+    tail->next->kind = END;
+    tail->next->s = "";
     return pp_eval(root.next);
 }
-static Token *process(Token *list,int depth);
-static Token *include_file(Token *at,Token *args,int depth) {
-    Token *a=expand(args);
-    char *name=NULL;
-    int quote=a && a->kind==STR;
-    if(quote && !a->next) name=slice(a->s+1,strlen(a->s)-2);
-    else if(same(a,"<")) {
-        name="";
-        for(a=a->next;a && !same(a,">");a=a->next) name=fmt("%s%s",name,a->s);
-        if(!a || a->next) error(at,"invalid #include");
-    } else error(at,"expected include path");
-    if(depth>=100) error(at,"include nesting too deep");
-    for(int i=quote?-1:0;i<=ndirs;i++) {
+static Token *process(Token *list, int depth);
+static Token *include_file(Token *at, Token *args, int depth) {
+    Token *a = expand(args);
+    char *name = NULL;
+    int quote = a && a->kind == STR;
+    if (quote && !a->next)
+        name = slice(a->s + 1, strlen(a->s) - 2);
+    else if (same(a, "<")) {
+        name = "";
+        for (a = a->next; a && !same(a, ">"); a = a->next)
+            name = fmt("%s%s", name, a->s);
+        if (!a || a->next)
+            error(at, "invalid #include");
+    } else
+        error(at, "expected include path");
+    if (depth >= 100)
+        error(at, "include nesting too deep");
+    for (int i = quote ? -1 : 0; i <= ndirs; i++) {
         char *dir;
-        if(i<0) {
-            char *end=strrchr(at->file,'/');
-            dir=end?slice(at->file,end-at->file):".";
-        } else dir=i==ndirs?IRON_HEADERS:dirs[i];
-        char *path=name[0]=='/'?name:fmt("%s/%s",dir,name);
-        FILE *f=fopen(path,"r");
-        if(!f) continue;
+        if (i < 0) {
+            char *end = strrchr(at->file, '/');
+            dir = end ? slice(at->file, end - at->file) : ".";
+        } else
+            dir = i == ndirs ? IRON_HEADERS : dirs[i];
+        char *path = name[0] == '/' ? name : fmt("%s/%s", dir, name);
+        FILE *f = fopen(path, "r");
+        if (!f)
+            continue;
         fclose(f);
-        Token *input=lex(path);
-        for(Token *p=input;p;p=p->next) p->origin=at;
-        return process(input,depth+1);
+        Token *input = lex(path);
+        for (Token *p = input; p; p = p->next)
+            p->origin = at;
+        return process(input, depth + 1);
     }
-    error(at,"header not found: %s",name);
+    error(at, "header not found: %s", name);
     return NULL;
 }
 typedef struct IfState IfState;
-struct IfState { int outer,done,other; IfState *prev; };
-static Token *process(Token *list,int depth) {
-    Token root={0}; Token *tail=&root,*t=list;
-    IfState *state=NULL;
-    int active=1,delta=0;
-    char *logical=NULL;
-    while(t->kind) {
-        Token *at=t;
-        if(!(t->bol && same(t,"#"))) {
-            while(t->kind && !(t->bol && same(t,"#"))) {
-                t->line+=delta;
-                if(logical) t->file=logical;
-                t=t->next;
+struct IfState {
+    int outer, done, other;
+    IfState *prev;
+};
+static Token *process(Token *list, int depth) {
+    Token root = {0};
+    Token *tail = &root, *t = list;
+    IfState *state = NULL;
+    int active = 1, delta = 0;
+    char *logical = NULL;
+    while (t->kind) {
+        Token *at = t;
+        if (!(t->bol && same(t, "#"))) {
+            while (t->kind && !(t->bol && same(t, "#"))) {
+                t->line += delta;
+                if (logical)
+                    t->file = logical;
+                t = t->next;
             }
-            if(active) tail=append(tail,expand(range(at,t)));
+            if (active)
+                tail = append(tail, expand(range(at, t)));
             continue;
         }
-        t=t->next;
-        if(!t->kind || t->bol) continue;
-        Token *key=t; t=t->next;
-        while(t->kind && !t->bol) t=t->next;
-        Token *arg=range(key->next,t);
-        if(same(key,"if") || same(key,"ifdef") || same(key,"ifndef")) {
-            IfState *frame=alloc(sizeof(IfState));
-            frame->outer=active; frame->prev=state; state=frame;
-            if(!arg) error(at,"missing condition");
-            if(active) {
-                if(same(key,"if")) active=test_line(at,arg);
-                else active=(find(arg->s)!=NULL)!=same(key,"ifndef");
+        t = t->next;
+        if (!t->kind || t->bol)
+            continue;
+        Token *key = t;
+        t = t->next;
+        while (t->kind && !t->bol)
+            t = t->next;
+        Token *arg = range(key->next, t);
+        if (same(key, "if") || same(key, "ifdef") || same(key, "ifndef")) {
+            IfState *frame = alloc(sizeof(IfState));
+            frame->outer = active;
+            frame->prev = state;
+            state = frame;
+            if (!arg)
+                error(at, "missing condition");
+            if (active) {
+                if (same(key, "if"))
+                    active = test_line(at, arg);
+                else
+                    active = (find(arg->s) != NULL) != same(key, "ifndef");
             }
-            state->done=active;
-        } else if(same(key,"elif") || same(key,"else")) {
-            if(!state || state->other) error(at,"misplaced conditional directive");
-            state->other=same(key,"else");
-            active=state->outer && !state->done && (state->other || test_line(at,arg));
-            if(active) state->done=1;
-        } else if(same(key,"endif")) {
-            if(!state) error(at,"unmatched #endif");
-            active=state->outer; state=state->prev;
-        } else if(active) {
-            if(same(key,"line")) {
-                arg=expand(arg);
-                if(!arg || arg->kind!=NUMBER) error(at,"expected #line number");
-                long n=strtol(arg->s,NULL,10);
-                if(n<1 || n>2147483647L) error(at,"invalid line number");
-                delta=n-at->line-1;
-                if(arg->next) {
-                    if(arg->next->kind!=STR || arg->next->next) error(at,"invalid #line filename");
+            state->done = active;
+        } else if (same(key, "elif") || same(key, "else")) {
+            if (!state || state->other)
+                error(at, "misplaced conditional directive");
+            state->other = same(key, "else");
+            active = state->outer && !state->done && (state->other || test_line(at, arg));
+            if (active)
+                state->done = 1;
+        } else if (same(key, "endif")) {
+            if (!state)
+                error(at, "unmatched #endif");
+            active = state->outer;
+            state = state->prev;
+        } else if (active) {
+            if (same(key, "line")) {
+                arg = expand(arg);
+                if (!arg || arg->kind != NUMBER)
+                    error(at, "expected #line number");
+                long n = strtol(arg->s, NULL, 10);
+                if (n < 1 || n > 2147483647L)
+                    error(at, "invalid line number");
+                delta = n - at->line - 1;
+                if (arg->next) {
+                    if (arg->next->kind != STR || arg->next->next)
+                        error(at, "invalid #line filename");
                     int len;
-                    logical=decode(arg->next,&len);
+                    logical = decode(arg->next, &len);
                 }
-            }
-            else if(same(key,"define")) define(at,arg);
-            else if(same(key,"undef") && arg) undefine(arg->s);
-            else if(same(key,"include")) tail=append(tail,include_file(at,arg,depth));
-            else if(same(key,"error")) error(at,"#error %s",arg?arg->s:"");
-            else error(key,"unsupported directive %s",key->s);
+            } else if (same(key, "define"))
+                define(at, arg);
+            else if (same(key, "undef") && arg)
+                undefine(arg->s);
+            else if (same(key, "include"))
+                tail = append(tail, include_file(at, arg, depth));
+            else if (same(key, "error"))
+                error(at, "#error %s", arg ? arg->s : "");
+            else
+                error(key, "unsupported directive %s", key->s);
         }
     }
-    if(state) error(t,"unterminated conditional");
-    if(!depth) tail->next=t;
+    if (state)
+        error(t, "unterminated conditional");
+    if (!depth)
+        tail->next = t;
     return root.next;
 }
-void option(char *s,char *arg) {
-    if(ndirs>=128 || ndefs>=128) fail("too many preprocessor options");
-    if(s[1]=='I') dirs[ndirs++]=arg;
-    else defs[ndefs++]=arg;
+void option(char *s, char *arg) {
+    if (ndirs >= 128 || ndefs >= 128)
+        fail("too many preprocessor options");
+    if (s[1] == 'I')
+        dirs[ndirs++] = arg;
+    else
+        defs[ndefs++] = arg;
 }
 static void builtin(char *s) {
-    Token *t=tokenize("<command-line>",s);
-    Token *end=t; while(end->kind) end=end->next;
-    define(t,range(t,end));
+    Token *t = tokenize("<command-line>", s);
+    Token *end = t;
+    while (end->kind)
+        end = end->next;
+    define(t, range(t, end));
 }
 Token *preprocess(char *file) {
-    macros=NULL;
+    macros = NULL;
     builtin("__IRONC__ 1");
     builtin("__x86_64__ 1");
     builtin("__STDC_VERSION__ 201710L");
-    builtin(darwin?"__APPLE__ 1":"__linux__ 1");
-    for(int j=0;j<ndefs;j++) {
-        char *s=defs[j],*p=strchr(s,'=');
-        builtin(p?fmt("%s %s",slice(s,p-s),p+1):fmt("%s 1",s));
+    builtin(darwin ? "__APPLE__ 1" : "__linux__ 1");
+    for (int j = 0; j < ndefs; j++) {
+        char *s = defs[j], *p = strchr(s, '=');
+        builtin(p ? fmt("%s %s", slice(s, p - s), p + 1) : fmt("%s 1", s));
     }
-    return process(lex(file),0);
+    return process(lex(file), 0);
 }

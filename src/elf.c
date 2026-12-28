@@ -2,122 +2,152 @@
 
 // All ELF structures are serialized explicitly, including padding. The
 // host does not need an ELF SDK or matching structure packing.
-static void reserve(Buffer *b,int count) {
-    if(count<0 || count>120000000-b->len) fail("object exceeds size limit");
-    if(b->len+count<=b->capacity) return;
-    int cap=b->capacity?b->capacity:128;
-    while(cap<b->len+count) cap*=2;
-    unsigned char *data=alloc(cap);
-    if(b->len) memcpy(data,b->data,b->len);
-    b->data=data; b->capacity=cap;
+static void reserve(Buffer *b, int count) {
+    if (count < 0 || count > 120000000 - b->len)
+        fail("object exceeds size limit");
+    if (b->len + count <= b->capacity)
+        return;
+    int cap = b->capacity ? b->capacity : 128;
+    while (cap < b->len + count)
+        cap *= 2;
+    unsigned char *data = alloc(cap);
+    if (b->len)
+        memcpy(data, b->data, b->len);
+    b->data = data;
+    b->capacity = cap;
 }
-void write_le(Buffer *b,unsigned long val,int width) {
-    reserve(b,width);
-    for(int j=0;j<width;j++) { b->data[b->len++]=val; val>>=8; }
+void write_le(Buffer *b, unsigned long val, int width) {
+    reserve(b, width);
+    for (int j = 0; j < width; j++) {
+        b->data[b->len++] = val;
+        val >>= 8;
+    }
 }
-void append_data(Buffer *b,void *data,int n) {
-    reserve(b,n);
-    if(n) memcpy(b->data+b->len,data,n);
-    b->len+=n;
+void append_data(Buffer *b, void *data, int n) {
+    reserve(b, n);
+    if (n)
+        memcpy(b->data + b->len, data, n);
+    b->len += n;
 }
-void pad(Buffer *b,int alignment) {
-    while(b->len%alignment) write_le(b,0,1);
+void pad(Buffer *b, int alignment) {
+    while (b->len % alignment)
+        write_le(b, 0, 1);
 }
-static int string_at(Buffer *strings,char *s) {
-    int offset=strings->len;
-    append_data(strings,s,strlen(s)+1);
+static int string_at(Buffer *strings, char *s) {
+    int offset = strings->len;
+    append_data(strings, s, strlen(s) + 1);
     return offset;
 }
-static void symbol_entry(Buffer *b,Name *sym,int global) {
-    write_le(b,sym->stroff,4);
-    write_le(b,global?16:0,1);
-    write_le(b,0,1);
-    write_le(b,sym->section,2);
-    write_le(b,sym->offset,8);
-    write_le(b,0,8);
+static void symbol_entry(Buffer *b, Name *sym, int global) {
+    write_le(b, sym->stroff, 4);
+    write_le(b, global ? 16 : 0, 1);
+    write_le(b, 0, 1);
+    write_le(b, sym->section, 2);
+    write_le(b, sym->offset, 8);
+    write_le(b, 0, 8);
 }
-enum { REL_TEXT=3, REL_DATA=4, SYMTAB=5, STRTAB=6, STACK=7, NSEC=8 };
-static void section(Buffer *b,int name,int type,int flags,int off,int size,
-                    int link,int info,int align,int entsize) {
-    write_le(b,name,4); write_le(b,type,4);
-    write_le(b,flags,8); write_le(b,0,8);
-    write_le(b,off,8); write_le(b,size,8);
-    write_le(b,link,4); write_le(b,info,4);
-    write_le(b,align,8); write_le(b,entsize,8);
+enum { REL_TEXT = 3, REL_DATA = 4, SYMTAB = 5, STRTAB = 6, STACK = 7, NSEC = 8 };
+static void section(Buffer *b, int name, int type, int flags, int off, int size, int link, int info,
+                    int align, int entsize) {
+    write_le(b, name, 4);
+    write_le(b, type, 4);
+    write_le(b, flags, 8);
+    write_le(b, 0, 8);
+    write_le(b, off, 8);
+    write_le(b, size, 8);
+    write_le(b, link, 4);
+    write_le(b, info, 4);
+    write_le(b, align, 8);
+    write_le(b, entsize, 8);
 }
-static void header(Buffer *b,long shoff) {
-    append_data(b,"\177ELF\2\1\1",7);
-    while(b->len<16) write_le(b,0,1);
-    write_le(b,1,2); write_le(b,62,2); write_le(b,1,4);
-    write_le(b,0,8); write_le(b,0,8); write_le(b,shoff,8);
-    write_le(b,0,4); write_le(b,64,2);
-    write_le(b,0,2); write_le(b,0,2); write_le(b,64,2);
-    write_le(b,NSEC,2); write_le(b,STRTAB,2);
+static void header(Buffer *b, long shoff) {
+    append_data(b, "\177ELF\2\1\1", 7);
+    while (b->len < 16)
+        write_le(b, 0, 1);
+    write_le(b, 1, 2);
+    write_le(b, 62, 2);
+    write_le(b, 1, 4);
+    write_le(b, 0, 8);
+    write_le(b, 0, 8);
+    write_le(b, shoff, 8);
+    write_le(b, 0, 4);
+    write_le(b, 64, 2);
+    write_le(b, 0, 2);
+    write_le(b, 0, 2);
+    write_le(b, 64, 2);
+    write_le(b, NSEC, 2);
+    write_le(b, STRTAB, 2);
 }
-void write_object(Object *o,char *dest) {
-    Buffer strings={0},symbols={0},textrel={0},datarel={0},body={0},head={0};
-    string_at(&strings,"");
-    int textname=string_at(&strings,".text"),dataname=string_at(&strings,".data");
-    int rtn=string_at(&strings,".rela.text"),rdn=string_at(&strings,".rela.data");
-    int symname=string_at(&strings,".symtab"),strname=string_at(&strings,".strtab");
-    int stackname=string_at(&strings,".note.GNU-stack");
-    write_le(&symbols,0,24);
-    int index=1,locals=0;
-    for(int global=0;global<=1;global++) {
-        for(Name *s=o->names;s;s=s->next) {
-            if((s->global || !s->section)!=global) continue;
-            s->index=index++;
-            s->stroff=string_at(&strings,s->s);
-            symbol_entry(&symbols,s,global);
+void write_object(Object *o, char *dest) {
+    Buffer strings = {0}, symbols = {0}, textrel = {0}, datarel = {0}, body = {0}, head = {0};
+    string_at(&strings, "");
+    int textname = string_at(&strings, ".text"), dataname = string_at(&strings, ".data");
+    int rtn = string_at(&strings, ".rela.text"), rdn = string_at(&strings, ".rela.data");
+    int symname = string_at(&strings, ".symtab"), strname = string_at(&strings, ".strtab");
+    int stackname = string_at(&strings, ".note.GNU-stack");
+    write_le(&symbols, 0, 24);
+    int index = 1, locals = 0;
+    for (int global = 0; global <= 1; global++) {
+        for (Name *s = o->names; s; s = s->next) {
+            if ((s->global || !s->section) != global)
+                continue;
+            s->index = index++;
+            s->stroff = string_at(&strings, s->s);
+            symbol_entry(&symbols, s, global);
         }
-        if(!global) locals=index;
+        if (!global)
+            locals = index;
     }
     // Fixups are pushed on a stack by the encoder. Restore section
     // order so that references allocate GOT entries in first-use order.
-    Fix *sorted=NULL;
-    while(o->fixups) {
-        Fix *r=o->fixups;
-        o->fixups=r->next;
-        r->next=sorted; sorted=r;
+    Fix *sorted = NULL;
+    while (o->fixups) {
+        Fix *r = o->fixups;
+        o->fixups = r->next;
+        r->next = sorted;
+        sorted = r;
     }
-    for(Fix *r=sorted;r;r=r->next) {
-        Name *s=r->name;
-        if(r->kind==PC32 && s->section==r->section && !s->global) {
-            long distance=s->offset+r->addend-r->offset;
-            for(int j=0;j<4;j++) o->sections[r->section].data[r->offset+j]=(unsigned long)distance>>(8*j);
+    for (Fix *r = sorted; r; r = r->next) {
+        Name *s = r->name;
+        if (r->kind == PC32 && s->section == r->section && !s->global) {
+            long distance = s->offset + r->addend - r->offset;
+            for (int j = 0; j < 4; j++)
+                o->sections[r->section].data[r->offset + j] = (unsigned long)distance >> (8 * j);
             continue;
         }
-        Buffer *b=r->section==TEXT?&textrel:&datarel;
-        write_le(b,r->offset,8);
-        write_le(b,r->kind,4); write_le(b,s->index,4);
-        write_le(b,r->addend,8);
+        Buffer *b = r->section == TEXT ? &textrel : &datarel;
+        write_le(b, r->offset, 8);
+        write_le(b, r->kind, 4);
+        write_le(b, s->index, 4);
+        write_le(b, r->addend, 8);
     }
-    Buffer *text=&o->sections[TEXT],*data=&o->sections[DATA];
-    int textoff=64;
-    append_data(&body,text->data,text->len);
-    pad(&body,o->align[DATA]);
-    int dataoff=64+body.len;
-    append_data(&body,data->data,data->len);
-    pad(&body,8);
-    int rtoff=64+body.len;
-    append_data(&body,textrel.data,textrel.len);
-    int rdoff=64+body.len;
-    append_data(&body,datarel.data,datarel.len);
-    int symoff=64+body.len;
-    append_data(&body,symbols.data,symbols.len);
-    int stroff=64+body.len;
-    append_data(&body,strings.data,strings.len);
-    pad(&body,8);
-    header(&head,64+body.len);
-    write_le(&body,0,64);
-    section(&body,textname,1,6,textoff,text->len,0,0,o->align[TEXT],0);
-    section(&body,dataname,1,3,dataoff,data->len,0,0,o->align[DATA],0);
-    section(&body,rtn,4,64,rtoff,textrel.len,SYMTAB,TEXT,8,24);
-    section(&body,rdn,4,64,rdoff,datarel.len,SYMTAB,DATA,8,24);
-    section(&body,symname,2,0,symoff,symbols.len,STRTAB,locals,8,24);
-    section(&body,strname,3,0,stroff,strings.len,0,0,1,0);
-    section(&body,stackname,1,0,stroff,0,0,0,1,0);
-    FILE *f=fopen(dest,"wb");
-    if(!f || fwrite(head.data,1,head.len,f)!=(size_t)head.len ||
-        fwrite(body.data,1,body.len,f)!=(size_t)body.len || fclose(f)) fail("cannot write %s",dest);
+    Buffer *text = &o->sections[TEXT], *data = &o->sections[DATA];
+    int textoff = 64;
+    append_data(&body, text->data, text->len);
+    pad(&body, o->align[DATA]);
+    int dataoff = 64 + body.len;
+    append_data(&body, data->data, data->len);
+    pad(&body, 8);
+    int rtoff = 64 + body.len;
+    append_data(&body, textrel.data, textrel.len);
+    int rdoff = 64 + body.len;
+    append_data(&body, datarel.data, datarel.len);
+    int symoff = 64 + body.len;
+    append_data(&body, symbols.data, symbols.len);
+    int stroff = 64 + body.len;
+    append_data(&body, strings.data, strings.len);
+    pad(&body, 8);
+    header(&head, 64 + body.len);
+    write_le(&body, 0, 64);
+    section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
+    section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
+    section(&body, rtn, 4, 64, rtoff, textrel.len, SYMTAB, TEXT, 8, 24);
+    section(&body, rdn, 4, 64, rdoff, datarel.len, SYMTAB, DATA, 8, 24);
+    section(&body, symname, 2, 0, symoff, symbols.len, STRTAB, locals, 8, 24);
+    section(&body, strname, 3, 0, stroff, strings.len, 0, 0, 1, 0);
+    section(&body, stackname, 1, 0, stroff, 0, 0, 0, 1, 0);
+    FILE *f = fopen(dest, "wb");
+    if (!f || fwrite(head.data, 1, head.len, f) != (size_t)head.len ||
+        fwrite(body.data, 1, body.len, f) != (size_t)body.len || fclose(f))
+        fail("cannot write %s", dest);
 }

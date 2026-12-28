@@ -13,15 +13,19 @@ static int ntemp, integrated;
 static char *output_dir;
 
 static void cleanup(void) {
-    while (ntemp) unlink(temps[--ntemp]);
-    if(output_dir) rmdir(output_dir);
+    while (ntemp)
+        unlink(temps[--ntemp]);
+    if (output_dir)
+        rmdir(output_dir);
 }
 
 static char *temp(char *base) {
-    if (ntemp == 1024) fail("too many files");
+    if (ntemp == 1024)
+        fail("too many files");
     char *p = fmt("%s.XXXXXX", base);
     int fd = mkstemp(p);
-    if (fd < 0) fail("cannot create temporary file for %s", base);
+    if (fd < 0)
+        fail("cannot create temporary file for %s", base);
     close(fd);
     temps[ntemp++] = p;
     return p;
@@ -29,174 +33,240 @@ static char *temp(char *base) {
 
 static void run(char **args) {
     if (verbose) {
-        for (int i=0; args[i]; i++) fprintf(stderr, " %s", args[i]);
+        for (int i = 0; args[i]; i++)
+            fprintf(stderr, " %s", args[i]);
         fprintf(stderr, "\n");
     }
     int pid = fork();
-    if (pid < 0) fail("fork failed");
+    if (pid < 0)
+        fail("fork failed");
     if (!pid) {
-        execvp(args[0],args);
+        execvp(args[0], args);
         _exit(127);
     }
     int status;
-    while (waitpid(pid,&status,0)<0) if (errno != EINTR) fail("waitpid failed");
-    if (status != 0) fail("%s failed (wait status %d)",args[0],status);
+    while (waitpid(pid, &status, 0) < 0)
+        if (errno != EINTR)
+            fail("waitpid failed");
+    if (status != 0)
+        fail("%s failed (wait status %d)", args[0], status);
 }
 
 static int prefix(char **av) {
 #ifdef __APPLE__
-    av[0]="clang";
-    if (darwin) { av[1]="-arch"; av[2]="x86_64"; return 3; }
-    av[1]="--target=x86_64-linux-gnu";
+    av[0] = "clang";
+    if (darwin) {
+        av[1] = "-arch";
+        av[2] = "x86_64";
+        return 3;
+    }
+    av[1] = "--target=x86_64-linux-gnu";
     return 2;
 #else
-    av[0]="cc";
+    av[0] = "cc";
     return 1;
 #endif
 }
 
-static void assemble(char *path,char *obj) {
-    if(integrated) {
-        if(verbose) fprintf(stderr," iron-as %s -o %s\n",path,obj);
-        assemble_object(path,obj,darwin);
+static void assemble(char *path, char *obj) {
+    if (integrated) {
+        if (verbose)
+            fprintf(stderr, " iron-as %s -o %s\n", path, obj);
+        assemble_object(path, obj, darwin);
         return;
     }
     char *av[16];
-    int j=prefix(av);
-    av[j++]="-x"; av[j++]="assembler"; av[j++]="-c";
-    av[j++]=path; av[j++]="-o"; av[j++]=obj; av[j]=NULL;
+    int j = prefix(av);
+    av[j++] = "-x";
+    av[j++] = "assembler";
+    av[j++] = "-c";
+    av[j++] = path;
+    av[j++] = "-o";
+    av[j++] = obj;
+    av[j] = NULL;
     run(av);
 }
 
 // Freestanding x86-64 Linux entry. The kernel supplies argc and argv on
 // the initial stack. Return through SYS_exit without depending on libc.
 static char *startup(void) {
-    char *path=temp("/tmp/ironc"),*obj=temp("/tmp/ironc");
-    FILE *f=fopen(path,"w");
-    if(!f) fail("cannot create startup assembly");
+    char *path = temp("/tmp/ironc"), *obj = temp("/tmp/ironc");
+    FILE *f = fopen(path, "w");
+    if (!f)
+        fail("cannot create startup assembly");
     fputs(".text\n.globl _start\n_start:\n"
           "  xorl %ebp,%ebp\n  movq (%rsp),%rdi\n  leaq 8(%rsp),%rsi\n"
           "  andq $-16,%rsp\n  call main\n  movl %eax,%edi\n"
           "  movl $60,%eax\n  syscall\n  ud2\n"
-          ".section .note.GNU-stack,\"\",@progbits\n",f);
-    if(ferror(f) || fclose(f)) fail("cannot write startup assembly");
-    assemble(path,obj);
+          ".section .note.GNU-stack,\"\",@progbits\n",
+          f);
+    if (ferror(f) || fclose(f))
+        fail("cannot write startup assembly");
+    assemble(path, obj);
     return obj;
 }
 
 int main(int argc, char **argv) {
     atexit(release_arena);
 #ifdef __APPLE__
-    darwin=1;
+    darwin = 1;
 #endif
     atexit(cleanup);
-    int mode=0, count=0, standalone=0;
-    char *ld=NULL;
-    char *input[512], *dest=NULL;
-    for(int i=1;i<argc;i++) {
-        char *a=argv[i];
-        if (!strcmp(a,"-v")) verbose=1;
-        else if (!strcmp(a,"--linux-static")) { standalone=1; darwin=0; }
-        else if (!strncmp(a,"--ld=",5) && a[5]) ld=a+5;
-        else if (!strcmp(a,"-fintegrated-as")) integrated=1;
-        else if (!strcmp(a,"-E")) mode=4;
-        else if (a[0]=='-' && (a[1]=='I' || a[1]=='D')) {
-            if(!a[2] && i+1==argc) fail("missing option argument");
-            option(a,a[2]?a+2:argv[++i]);
-        }
-        else if (!strcmp(a,"--emit-ssa")) { emit_ssa=1; mode=2; }
-        else if (!strcmp(a,"--emit-cfg")) mode=5;
-        else if (!strcmp(a,"--emit-ast")) mode=6;
-        else if (!strcmp(a,"-fvoid-return")) void_return=1;
-        else if (!strcmp(a,"-O0")) opt=0;
-        else if (!strcmp(a,"-O1")) opt=1;
-        else if (!strcmp(a,"--verify-each")) verify_each=1;
-        else if (!strcmp(a,"--opt-report")) report=1;
-        else if (!strcmp(a,"-S")) mode=1;
-        else if (!strcmp(a,"--emit-ir")) mode=2;
-        else if (!strcmp(a,"-c")) mode=3;
-        else if (!strcmp(a,"--target=x86_64-linux-gnu")) darwin=0;
-        else if (!strcmp(a,"-o") && i+1<argc) dest=argv[++i];
-        else if (*a=='-') fail("unknown or incomplete option %s",a);
-        else if(count<500) input[count++]=a;
-        else fail("too many inputs");
+    int mode = 0, count = 0, standalone = 0;
+    char *ld = NULL;
+    char *input[512], *dest = NULL;
+    for (int i = 1; i < argc; i++) {
+        char *a = argv[i];
+        if (!strcmp(a, "-v"))
+            verbose = 1;
+        else if (!strcmp(a, "--linux-static")) {
+            standalone = 1;
+            darwin = 0;
+        } else if (!strncmp(a, "--ld=", 5) && a[5])
+            ld = a + 5;
+        else if (!strcmp(a, "-fintegrated-as"))
+            integrated = 1;
+        else if (!strcmp(a, "-E"))
+            mode = 4;
+        else if (a[0] == '-' && (a[1] == 'I' || a[1] == 'D')) {
+            if (!a[2] && i + 1 == argc)
+                fail("missing option argument");
+            option(a, a[2] ? a + 2 : argv[++i]);
+        } else if (!strcmp(a, "--emit-ssa")) {
+            emit_ssa = 1;
+            mode = 2;
+        } else if (!strcmp(a, "--emit-cfg"))
+            mode = 5;
+        else if (!strcmp(a, "--emit-ast"))
+            mode = 6;
+        else if (!strcmp(a, "-fvoid-return"))
+            void_return = 1;
+        else if (!strcmp(a, "-O0"))
+            opt = 0;
+        else if (!strcmp(a, "-O1"))
+            opt = 1;
+        else if (!strcmp(a, "--verify-each"))
+            verify_each = 1;
+        else if (!strcmp(a, "--opt-report"))
+            report = 1;
+        else if (!strcmp(a, "-S"))
+            mode = 1;
+        else if (!strcmp(a, "--emit-ir"))
+            mode = 2;
+        else if (!strcmp(a, "-c"))
+            mode = 3;
+        else if (!strcmp(a, "--target=x86_64-linux-gnu"))
+            darwin = 0;
+        else if (!strcmp(a, "-o") && i + 1 < argc)
+            dest = argv[++i];
+        else if (*a == '-')
+            fail("unknown or incomplete option %s", a);
+        else if (count < 500)
+            input[count++] = a;
+        else
+            fail("too many inputs");
     }
-    if (!count || (mode && count!=1)) fail("expected input .c files (one for compile-only modes)");
-    if(emit_ssa && mode!=2) fail("incompatible output modes");
-    if(emit_ssa) opt=1;
+    if (!count || (mode && count != 1))
+        fail("expected input .c files (one for compile-only modes)");
+    if (emit_ssa && mode != 2)
+        fail("incompatible output modes");
+    if (emit_ssa)
+        opt = 1;
     char *link[520];
-    if((standalone && mode) || (ld && !standalone)) fail("--ld requires --linux-static linking");
-    if(integrated && mode && mode!=3 && verbose) fprintf(stderr,"stopping before integrated assembly\n");
-    int n=0;
-    if(standalone) {
-        link[n++]=ld?ld:"ld.lld";
-        link[n++]="-m"; link[n++]="elf_x86_64";
-        link[n++]="-static"; link[n++]="-e"; link[n++]="_start";
-        link[n++]=startup();
-    } else n=prefix(link);
-    if (!dest && (!mode || mode==3 || mode==1)) {
-        dest="a.out";
+    if ((standalone && mode) || (ld && !standalone))
+        fail("--ld requires --linux-static linking");
+    if (integrated && mode && mode != 3 && verbose)
+        fprintf(stderr, "stopping before integrated assembly\n");
+    int n = 0;
+    if (standalone) {
+        link[n++] = ld ? ld : "ld.lld";
+        link[n++] = "-m";
+        link[n++] = "elf_x86_64";
+        link[n++] = "-static";
+        link[n++] = "-e";
+        link[n++] = "_start";
+        link[n++] = startup();
+    } else
+        n = prefix(link);
+    if (!dest && (!mode || mode == 3 || mode == 1)) {
+        dest = "a.out";
         if (mode) {
-            char *p=strrchr(input[0],'/');
-            p=p?p+1:input[0];
-            if (strlen(p)<3) fail("invalid input");
-            dest=fmt("%s.%s",slice(p,strlen(p)-2),mode==1?"s":"o");
+            char *p = strrchr(input[0], '/');
+            p = p ? p + 1 : input[0];
+            if (strlen(p) < 3)
+                fail("invalid input");
+            dest = fmt("%s.%s", slice(p, strlen(p) - 2), mode == 1 ? "s" : "o");
         }
     }
-    for(int i=0;i<count;i++) {
-        if(dest) {
-            char *a=realpath(input[i],NULL), *b=realpath(dest,NULL);
-            if(!strcmp(input[i],dest) || (a && b && !strcmp(a,b))) fail("output matches input");
-            free(a); free(b);
+    for (int i = 0; i < count; i++) {
+        if (dest) {
+            char *a = realpath(input[i], NULL), *b = realpath(dest, NULL);
+            if (!strcmp(input[i], dest) || (a && b && !strcmp(a, b)))
+                fail("output matches input");
+            free(a);
+            free(b);
         }
     }
-    char *final=NULL;
-    if(dest) {
-        char *slash=strrchr(dest,'/');
-        char *dir=slash?slice(dest,slash-dest):".";
-        output_dir=mkdtemp(fmt("%s/.ironc.XXXXXX",dir));
-        if(!output_dir) fail("cannot create output directory for %s",dest);
+    char *final = NULL;
+    if (dest) {
+        char *slash = strrchr(dest, '/');
+        char *dir = slash ? slice(dest, slash - dest) : ".";
+        output_dir = mkdtemp(fmt("%s/.ironc.XXXXXX", dir));
+        if (!output_dir)
+            fail("cannot create output directory for %s", dest);
         // Mach-O link UUIDs depend on the basename. Keep it stable.
-        final=fmt("%s/output",output_dir);
-        temps[ntemp++]=final;
+        final = fmt("%s/output", output_dir);
+        temps[ntemp++] = final;
     }
-    for(int i=0;i<count;i++) {
-        char *file=input[i], *ext=strrchr(file,'.');
-        if (!mode && ext && (!strcmp(ext,".o") || !strcmp(ext,".a"))) {
-            link[n++]=*file=='/'?file:fmt("./%s",file);
+    for (int i = 0; i < count; i++) {
+        char *file = input[i], *ext = strrchr(file, '.');
+        if (!mode && ext && (!strcmp(ext, ".o") || !strcmp(ext, ".a"))) {
+            link[n++] = *file == '/' ? file : fmt("./%s", file);
             continue;
         }
-        if (!ext || strcmp(ext,".c")) fail("expected .c, .o or .a file: %s",file);
-        Token *tokens=preprocess(file);
-        char *path=mode && mode!=3 ? final : temp("/tmp/ironc");
-        out=path?fopen(path,"w"):stdout;
-        if (!out) fail("cannot open output");
-        if(mode==4) {
-            for(Token *t=tokens;t->kind;t=t->next) fprintf(out,"%s%s",t==tokens?"":t->bol?"\n":" ",t->s);
-            fprintf(out,"\n");
+        if (!ext || strcmp(ext, ".c"))
+            fail("expected .c, .o or .a file: %s", file);
+        Token *tokens = preprocess(file);
+        char *path = mode && mode != 3 ? final : temp("/tmp/ironc");
+        out = path ? fopen(path, "w") : stdout;
+        if (!out)
+            fail("cannot open output");
+        if (mode == 4) {
+            for (Token *t = tokens; t->kind; t = t->next)
+                fprintf(out, "%s%s", t == tokens ? "" : t->bol ? "\n" : " ", t->s);
+            fprintf(out, "\n");
         } else {
-            Function *fn=parse(tokens);
+            Function *fn = parse(tokens);
             lower(fn);
             optimize(fn);
-            if (mode==2) dump(fn);
-            else if(mode==5) dump_cfg(fn);
-            else if(mode==6) dump_ast(fn);
-            else assembly(fn);
+            if (mode == 2)
+                dump(fn);
+            else if (mode == 5)
+                dump_cfg(fn);
+            else if (mode == 6)
+                dump_ast(fn);
+            else
+                assembly(fn);
         }
-        if (ferror(out) || (path && fclose(out))) fail("output write failed");
-        if (!mode || mode==3) {
-            char *obj=mode?final:temp("/tmp/ironc");
-            assemble(path,obj);
-            link[n++]=obj;
+        if (ferror(out) || (path && fclose(out)))
+            fail("output write failed");
+        if (!mode || mode == 3) {
+            char *obj = mode ? final : temp("/tmp/ironc");
+            assemble(path, obj);
+            link[n++] = obj;
         }
     }
     if (!mode) {
 #ifdef __APPLE__
-        if (!darwin && !standalone) fail("Linux linking requires a Linux toolchain; use -c for ELF");
+        if (!darwin && !standalone)
+            fail("Linux linking requires a Linux toolchain; use -c for ELF");
 #endif
-        link[n++]="-o"; link[n++]=final; link[n]=NULL;
+        link[n++] = "-o";
+        link[n++] = final;
+        link[n] = NULL;
         run(link);
     }
-    if (final && rename(final,dest)) fail("cannot install %s",dest);
+    if (final && rename(final, dest))
+        fail("cannot install %s", dest);
     return 0;
 }

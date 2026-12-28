@@ -99,6 +99,7 @@ int main(int argc, char **argv) {
         }
         else if (!strcmp(a,"--emit-ssa")) { emit_ssa=1; mode=2; }
         else if (!strcmp(a,"--emit-cfg")) mode=5;
+        else if (!strcmp(a,"--emit-ast")) mode=6;
         else if (!strcmp(a,"-fvoid-return")) void_return=1;
         else if (!strcmp(a,"-O0")) opt=0;
         else if (!strcmp(a,"-O1")) opt=1;
@@ -171,6 +172,7 @@ int main(int argc, char **argv) {
             optimize(fn);
             if (mode==2) dump(fn);
             else if(mode==5) dump_cfg(fn);
+            else if(mode==6) dump_ast(fn);
             else assembly(fn);
         }
         if (ferror(out) || (path && fclose(out))) fail("output write failed");

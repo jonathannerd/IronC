@@ -104,6 +104,7 @@ void ssa(Function *f);
 void dump_cfg(Function *f);
 void optimize(Function *f);
 void lower(Function *fn);
+void dump_ast(Function *f);
 void dump(Function *fn);
 void assembly(Function *fn);
 #endif

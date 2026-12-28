@@ -201,3 +201,34 @@ void dump(Function *f) {
         }
     }
 }
+static char *describe(Type *t) {
+    if(t->kind==VOID) return "void";
+    if(t->kind==PTR) return fmt("%s*",describe(t->base));
+    if(t->kind==ARRAY) return fmt("%s[%d]",describe(t->base),t->len);
+    if(t->kind==FUNC) return fmt("fn -> %s",describe(t->base));
+    if(t->kind==RECORD) return fmt("%s(%d)",t->isunion?"union":"struct",t->size);
+    if(t->boolean) return "bool";
+    return fmt("%s%s%c%d",t->ro?"const ":"",t->vol?"volatile ":"",
+        t->kind==REAL?'f':t->uns?'u':'i',t->size*8);
+}
+static void dump_node(Node *node,int depth) {
+    for(Node *x=node;x;x=x->next) {
+        for(int j=0;j<depth;j++) fprintf(out,"  ");
+        fprintf(out,"%s",x->op==LABEL?"label":opname(x->op));
+        if(x->sym) fprintf(out," %s",x->sym->name);
+        if(x->op==NUM) fprintf(out," %ld",x->val);
+        if(x->op==UPDATE) fprintf(out," %s%s",opname(x->val),x->post?" post":"");
+        if(x->label) fprintf(out," B%d",x->label);
+        fprintf(out," : %s\n",describe(x->type));
+        dump_node(x->a,depth+1);
+        dump_node(x->b,depth+1);
+        if(x->op!=SWITCH) dump_node(x->c,depth+1);
+        dump_node(x->d,depth+1);
+    }
+}
+void dump_ast(Function *f) {
+    for(;f;f=f->next) {
+        fprintf(out,"%s : %s\n",f->name,describe(f->sym->type));
+        dump_node(f->body,1);
+    }
+}

@@ -103,6 +103,7 @@ static void arguments(Function *f) {
     f->nfp = a.fp;
     f->nstack = a.stack;
 }
+static char *home(int v);
 static void call(Inst *i) {
     Abi a = {0};
     if (i->type->kind == RECORD && i->type->size > 16) {
@@ -119,9 +120,9 @@ static void call(Inst *i) {
         Place *p = places[j];
         int rec = i->types[j]->kind == RECORD;
         if (rec)
-            line("  movq -%d(%%rbp), %%r10", i->args[j]);
+            line("  movq %s, %%r10", home(i->args[j]));
         for (int k = 0; k < p->count; k++) {
-            char *src = rec ? fmt("%d(%%r10)", k * 8) : fmt("-%d(%%rbp)", i->args[j]);
+            char *src = rec ? fmt("%d(%%r10)", k * 8) : home(i->args[j]);
             if (p->memory) {
                 line("  movq %s, %%rax", src);
                 line("  movq %%rax, %d(%%rsp)", (p->offset + k) * 8);
@@ -130,7 +131,7 @@ static void call(Inst *i) {
         }
     }
     line("  movl $%d, %%eax", a.fp);
-    line("  call *-%d(%%rbp)", i->x);
+    line("  call *%s", home(i->x));
     if (bytes)
         line("  addq $%d, %%rsp", bytes);
     if (i->type->kind == REAL)
@@ -309,7 +310,10 @@ static char *home(int v) {
     static char *scratch[] = {NULL, "%r8", "%r9", "%r10", "%r11"};
     if (current->reg && current->reg[v / 8])
         return scratch[current->reg[v / 8]];
-    return fmt("-%d(%%rbp)", v);
+    int offset = current->homes ? current->homes[v / 8] : v;
+    if (!offset || (current->homes && offset > current->frame))
+        fail("missing frame home for v%d in %s", v, current->name);
+    return fmt("-%d(%%rbp)", offset);
 }
 static void instruction(Inst *i) {
     int op = i->op;
@@ -492,7 +496,7 @@ void assembly(Function *f) {
         line("%s:", name);
         line("  pushq %%rbp");
         line("  movq %%rsp, %%rbp");
-        line("  subq $%d, %%rsp", align_up(f->slots, 16));
+        line("  subq $%d, %%rsp", align_up(f->homes ? f->frame : f->slots, 16));
         current = f;
         if (f->save) {
             for (int k = 0; k < 6; k++)

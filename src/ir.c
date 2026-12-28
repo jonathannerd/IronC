@@ -109,6 +109,17 @@ static int store_bits(Type *t, int addr_id, int val) {
     emit(STORE, storage(t), addr_id, merged);
     return extract_bits(t, val, 0);
 }
+// Reserve the unoptimized layout as usual, but pack addressable record
+// storage together in the optimized layout before assigning spill homes.
+static int record_home(Type *t) {
+    int size = align_up(t->size, 8);
+    int align = t->align > 8 ? t->align : 8;
+    int offset = slot(fun, size, align);
+    if (!opt)
+        return offset;
+    fun->frame = align_up(fun->frame + size, align);
+    return fun->frame;
+}
 // Capture a by-value aggregate at its evaluation point, including a
 // padded final eightbyte so register moves never read past a C object.
 static int snapshot(Type *t, int src) {
@@ -116,7 +127,7 @@ static int snapshot(Type *t, int src) {
     s->type = t;
     s->name = "aggregate.tmp";
     s->local = 1;
-    s->offset = slot(fun, align_up(t->size, 8), t->align > 8 ? t->align : 8);
+    s->offset = record_home(t);
     Inst *p = value(ADDR, ptr(t), 0, 0);
     p->sym = s;
     emit(STORE, t, p->dst, src);
@@ -273,7 +284,7 @@ static int lower_node(Node *n) {
     if (op == VAARG) {
         Inst *i = value(op, t, x, 0);
         if (t->kind == RECORD)
-            i->result = slot(fun, align_up(t->size, 8), t->align > 8 ? t->align : 8);
+            i->result = record_home(t);
         return i->dst;
     }
     if (op == RET && t->kind == RECORD && t->size % 8)
@@ -300,7 +311,7 @@ static int lower_node(Node *n) {
         }
         Inst *call = value(CALL, t, x, 0);
         if (t->kind == RECORD)
-            call->result = slot(fun, align_up(t->size, 8), t->align > 8 ? t->align : 8);
+            call->result = record_home(t);
         call->from = n->a->type->base;
         call->argc = count;
         call->args = args;
@@ -321,6 +332,7 @@ void lower(Function *f) {
             f->sret = slot(f, 8, 8);
         if (f->sym->type->variadic)
             f->save = slot(f, 176, 16);
+        f->frame = f->slots;
         mark(label());
         lower_node(f->body);
         if (!ended()) {

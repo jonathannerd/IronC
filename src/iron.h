@@ -116,7 +116,8 @@ struct Function {
     Symbol *sym, *params;
     Node *body;
     Inst *first, *last;
-    int *reg;
+    int *reg, *homes;
+    int frame;
     int slots, sret, save, ngp, nfp, nstack;
     Function *next;
 };

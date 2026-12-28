@@ -264,13 +264,17 @@ static void eliminate(Function *f) {
     }
 }
 void optimize(Function *f) {
+    long before = 0, after = 0;
     hoisted = assigned = spills = 0;
     propagated = numbered = promoted = phi_count = 0;
     folded = simplified = branches = unreachable = dead = 0;
     for (; f; f = f->next) {
         verify(f);
-        if (!opt)
+        if (!opt) {
+            before += align_up(f->slots, 16);
+            after = before;
             continue;
+        }
         fold(f);
         if (verify_each)
             verify(f);
@@ -290,14 +294,16 @@ void optimize(Function *f) {
         eliminate(f);
         verify(f);
         allocate_registers(f);
+        before += align_up(f->slots, 16);
+        after += align_up(f->frame, 16);
     }
     if (report)
         fprintf(stderr,
                 "O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values "
                 "%d, promoted %d, phis %d, propagated %d, reused %d, hoisted %d, register values "
-                "%d, spills %d\n",
+                "%d, spills %d, fixed frames %ld -> %ld bytes\n",
                 opt, folded, simplified, branches, unreachable, dead, promoted, phi_count,
-                propagated, numbered, hoisted, assigned, spills);
+                propagated, numbered, hoisted, assigned, spills, before, after);
 }
 void dump_cfg(Function *f) {
     fprintf(out, "digraph IronC {\n");

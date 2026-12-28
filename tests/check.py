@@ -1,6 +1,7 @@
 """Independent compiler, ABI and driver regressions. Run from any directory."""
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -381,4 +382,21 @@ with tempfile.TemporaryDirectory() as tmp:
                 'int f(int n,int a[n][static 2]);', 'int f(int n, int n);',
                 'int f(int n); int a[n];', 'int f(void x);']:
         reject(src)
+    # Repeated calls must reuse homes without clobbering live arguments.
+    many = "x=step(x,x+1,x+2,x+3,x+4,x+5,x+6,inc(x+6));\n"*80
+    check("""static unsigned inc(unsigned x){return x+1;}
+    static unsigned step(unsigned a,unsigned b,unsigned c,unsigned d,
+                         unsigned e,unsigned f,unsigned g,unsigned h){
+        return a+b+c+d+e+f+g+h;
+    }
+    static unsigned work(unsigned x){""" + many + """
+        return x;
+    }
+    int main(void){unsigned x=42;for(int i=0;i<80;i++)x=x*8+28;
+        return work(42)!=x;}""")
+    run(cc,'-O1','--verify-each','-S','unit.c','-o','frames.s')
+    assembly=(work/'frames.s').read_bytes()
+    frames=re.findall(rb'movq %rsp, %rbp\s+subq \$(\d+), %rsp',assembly)
+    assert len(frames)==4 and max(map(int,frames))<=256,frames
+    cases+=1
     print(f'{cases} independent checks passed')

@@ -1,0 +1,7 @@
+#ifndef _IRON_STDDEF
+#define _IRON_STDDEF
+typedef unsigned long size_t;
+typedef long ptrdiff_t;
+#define NULL ((void *)0)
+#define offsetof(T, m) ((size_t)&(((T *)0)->m))
+#endif

@@ -1,0 +1,17 @@
+#ifndef _IRON_STDLIB
+#define _IRON_STDLIB
+#include <stddef.h>
+void exit(int);
+void abort(void);
+void *calloc(size_t,size_t);
+void *malloc(size_t);
+void *realloc(void *,size_t);
+void free(void *);
+int atexit(void (*fn)(void));
+int mkstemp(char *);
+long strtol(const char *,char **,int);
+unsigned long strtoul(const char *,char **,int);
+int atoi(const char *);
+char *getenv(const char *);
+#endif
+char *mkdtemp(char *);

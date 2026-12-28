@@ -60,8 +60,12 @@ static int lower_node(Node *n) {
     if(op==ADDR) return addr(n->a);
     if(op==VAR || op==DEREF) {
         int a=addr(n);
-        if(t->kind==ARRAY || t->kind==FUNC) return a;
+        if(t->kind==ARRAY || t->kind==FUNC || t->kind==RECORD) return a;
         return value(LOAD,t,a,0)->dst;
+    }
+    if(op==ZERO) {
+        emit(ZERO,t,addr(n->a),0);
+        return 0;
     }
     if(op==BLOCK) {
         for(Node *p=n->a;p;p=p->next) lower_node(p);
@@ -110,6 +114,8 @@ static int lower_node(Node *n) {
         return n->post?old:b;
     }
     int x=lower_node(n->a);
+    if(op==VASTART) { emit(op,t,x,0); return 0; }
+    if(op==VAARG) return value(op,t,x,0)->dst;
     if(op==RET) { emit(RET,t,x,0); return 0; }
     if(op==CAST && t->kind==VOID) return 0;
     if(op==CALL) {
@@ -135,6 +141,7 @@ static int lower_node(Node *n) {
 void lower(Function *f) {
     for(;f;f=f->next) {
         fun=f;
+        if(f->sym->type->variadic) f->save=slot(f,176,16);
         mark(label());
         lower_node(f->body);
         if(!ended()) {
@@ -147,7 +154,7 @@ void lower(Function *f) {
 char *opname(int op) {
     if(op<256) return fmt("%c",op);
     static char *names[]={"const","ret","var","deref","addr","cast","call","cond","block",
-        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br"};
+        "if","loop","jmp","block","eq","ne","le","ge","shl","shr","and","or","update","load","store","mov","br","zero","va_start","va_arg"};
     return names[op-NUM];
 }
 void dump(Function *f) {

@@ -1,17 +1,19 @@
+#define _DARWIN_C_SOURCE
 #define _POSIX_C_SOURCE 200809L
 #include "iron.h"
 #include <unistd.h>
 #include <sys/wait.h>
 #include <errno.h>
-#include <sys/stat.h>
 
 int darwin, verbose;
 FILE *out;
 static char *temps[1024];
 static int ntemp;
+static char *output_dir;
 
 static void cleanup(void) {
     while (ntemp) unlink(temps[--ntemp]);
+    if(output_dir) rmdir(output_dir);
 }
 
 static char *temp(char *base) {
@@ -91,7 +93,16 @@ int main(int argc, char **argv) {
     for(int i=0;i<count;i++) {
         if (dest && !strcmp(input[i],dest)) fail("output matches input");
     }
-    char *final=dest?temp(dest):NULL;
+    char *final=NULL;
+    if(dest) {
+        char *slash=strrchr(dest,'/');
+        char *dir=slash?slice(dest,slash-dest):".";
+        output_dir=mkdtemp(fmt("%s/.ironc.XXXXXX",dir));
+        if(!output_dir) fail("cannot create output directory for %s",dest);
+        // Mach-O link UUIDs depend on the basename. Keep it stable.
+        final=fmt("%s/output",output_dir);
+        temps[ntemp++]=final;
+    }
     for(int i=0;i<count;i++) {
         char *file=input[i], *ext=strrchr(file,'.');
         if (!mode && ext && !strcmp(ext,".o")) {

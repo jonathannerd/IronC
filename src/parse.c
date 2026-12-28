@@ -76,10 +76,10 @@ static Symbol *global(char *name,Type *t) {
     return s;
 }
 static Symbol *local(Token *name,Type *t) {
-    if(!name || !t->size) error(tok,"expected named complete object");
+    if(!name || (!t->size && t->kind!=ARRAY)) error(tok,"expected named complete object");
     Symbol *s=alloc(sizeof(Symbol));
     s->local=1; s->name=name->s; s->type=t;
-    s->offset=slot(fn,t->size,t->align);
+    if(t->size) s->offset=slot(fn,t->size,t->align);
     bind(name)->sym=s;
     return s;
 }
@@ -402,6 +402,23 @@ static Type *typename_paren(void) {
     return t;
 }
 static Node *unary(void) {
+    if(is("__builtin_va_start") || is("__builtin_va_arg")) {
+        int start=is("__builtin_va_start");
+        tok=tok->next;
+        need("(");
+        Node *ap=decay(expr(2));
+        need(",");
+        if(start) {
+            if(!fn || !fn->sym->type->variadic) error(tok,"va_start outside variadic function");
+            expr(2);
+            need(")");
+            return node(VASTART,tvoid,ap,NULL);
+        }
+        Type *t=declarator(spec(),NULL);
+        if(t->kind!=INT && t->kind!=PTR && t->kind!=REAL) error(tok,"unsupported va_arg type");
+        need(")");
+        return node(VAARG,t,ap,NULL);
+    }
     if(take("sizeof")) {
         Type *t=paren_type()?typename_paren():unary()->type;
         if(!t->size) error(tok,"invalid sizeof operand");
@@ -471,7 +488,113 @@ static Node *test(void) {
     need(")");
     return x;
 }
+// Flatten recursive aggregate initializers to typed stores in source order.
+typedef struct Init Init;
+struct Init { Type *type; int offset; Node *value; Init *next; };
+static Init *leaf(Init *tail,Type *t,int offset,Node *value) {
+    Init *i=alloc(sizeof(Init));
+    i->type=t; i->offset=offset; i->value=value;
+    tail->next=i;
+    return i;
+}
+static Init *initializer(Init *tail,Type *t,int off) {
+    if(t->kind==ARRAY && t->base->size==1 && tok->kind==STR) {
+        Symbol *s=atom()->sym;
+        int len=s->type->len;
+        if(!t->len) t->size=t->len=len;
+        if(len-1>t->len) error(tok,"string too long");
+        for(int j=0;j<len && j<t->len;j++) tail=leaf(tail,t->base,off+j,num(s->bytes[j],t->base));
+        return tail;
+    }
+    if(!take("{")) {
+        if(t->kind==ARRAY) error(tok,"expected array initializer");
+        return leaf(tail,t,off,cast(decay(expr(2)),t));
+    }
+    int index=0,max=0;
+    Field *f=t->fields;
+    while(!take("}")) {
+        if(t->kind==ARRAY) {
+            if(take("[")) {
+                long pos=constant_expr(expr(2));
+                if(pos<0 || pos>=100000000/t->base->size) error(tok,"invalid index");
+                index=pos; need("]"); need("=");
+            }
+            if(t->len && index>=t->len) error(tok,"too many array initializers");
+            tail=initializer(tail,t->base,off+index*t->base->size);
+            index++;
+            if(index>max) max=index;
+        } else if(t->kind==RECORD) {
+            if(take(".")) { f=field(t,ident()); need("="); }
+            if(!f) error(tok,"too many record initializers");
+            tail=initializer(tail,f->type,off+f->offset);
+            f=t->isunion?NULL:f->next;
+        } else {
+            if(index++) error(tok,"too many scalar initializers");
+            tail=initializer(tail,t,off);
+        }
+        if(!take(",")) { need("}"); break; }
+    }
+    if(t->kind==ARRAY && !t->len) {
+        t->len=max; t->size=max*t->base->size;
+    }
+    return tail;
+}
+static long address_expr(Node *n,Symbol **sym) {
+    if(n->op==CAST) return address_expr(n->a,sym);
+    if(n->op=='+' || n->op=='-') {
+        unsigned long a=address_expr(n->a,sym),b=constant_expr(n->b);
+        return n->op=='+'?a+b:a-b;
+    }
+    if(n->op==ADDR) {
+        if(n->a->op==DEREF) return address_expr(n->a->a,sym);
+        if(n->a->op!=VAR || n->a->sym->local) error(n->at,"invalid static address");
+        *sym=n->a->sym;
+        return 0;
+    }
+    return constant_expr(n);
+}
+static void static_init(Symbol *s) {
+    if(s->bytes) error(tok,"duplicate initializer");
+    Init head={0};
+    initializer(&head,s->type,0);
+    s->defined=1;
+    s->bytes=alloc(s->type->size);
+    for(Init *i=head.next;i;i=i->next) {
+        Symbol *sym=NULL;
+        unsigned long v=address_expr(i->value,&sym);
+        if(i->type->size>8 || i->offset+i->type->size>s->type->size) error(tok,"invalid static initializer");
+        if(sym) {
+            if(i->type->size!=8) error(tok,"invalid address size");
+            Reloc *r=alloc(sizeof(Reloc));
+            r->offset=i->offset; r->addend=v; r->sym=sym;
+            r->next=s->relocs; s->relocs=r;
+        } else {
+            for(int j=0;j<i->type->size;j++) s->bytes[i->offset+j]=v>>(8*j);
+        }
+    }
+}
+static Node *auto_init(Symbol *s) {
+    Init head={0};
+    Type *t=s->type;
+    int braces=is("{");
+    initializer(&head,t,0);
+    if(!s->offset) s->offset=slot(fn,t->size,t->align);
+    Node *x=node(BLOCK,tvoid,NULL,NULL);
+    Node **tail=&x->a;
+    if(braces && (t->kind==ARRAY || t->kind==RECORD)) {
+        *tail=node(ZERO,t,var(s),NULL); tail=&(*tail)->next;
+    }
+    for(Init *i=head.next;i;i=i->next) {
+        Node *dst=var(s);
+        if(i->type!=t || i->offset) dst=offset_node(dst,i->type,i->offset);
+        *tail=node('=',i->type,dst,i->value);
+        tail=&(*tail)->next;
+    }
+    return x;
+}
+
 static Node *declaration(void) {
+    int internal=take("static");
     int alias=take("typedef");
     Type *base=spec();
     Node *x=node(BLOCK,tvoid,NULL,NULL);
@@ -481,12 +604,17 @@ static Node *declaration(void) {
         Type *t=declarator(base,&name);
         if(!name) error(tok,"expected name");
         if(alias) bind(name)->alias=t;
-        else {
+        else if(internal) {
+            Symbol *s=global(fmt("Lstatic%d",label()),t);
+            s->internal=s->defined=1;
+            bind(name)->sym=s;
+            if(take("=")) static_init(s);
+        } else {
             Symbol *s=local(name,t);
             if(take("=")) {
-                *tail=node('=',t,var(s),cast(decay(expr(2)),t));
+                *tail=auto_init(s);
                 tail=&(*tail)->next;
-            }
+            } else if(!s->offset) error(name,"incomplete object");
         }
     } while(take(","));
     need(";");
@@ -540,7 +668,7 @@ static Node *statement(void) {
         need(";");
         return x;
     }
-    if(typename_start() || is("typedef")) return declaration();
+    if(typename_start() || is("typedef") || is("static")) return declaration();
     if(take(";")) return node(BLOCK,tvoid,NULL,NULL);
     Node *x=expr(1);
     need(";");
@@ -583,6 +711,7 @@ Function *parse(Token *tokens) {
             if(!s || s->type->kind!=t->kind) error(name,"conflicting declaration");
             if(t->kind!=FUNC) {
                 if(!ext) s->defined=1;
+                if(take("=")) { s->type=t; static_init(s); }
                 continue;
             }
             if(!take("{")) continue;

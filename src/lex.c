@@ -16,6 +16,8 @@ void error(Token *at,char *format,...) {
     vfprintf(stderr,format,ap);
     va_end(ap);
     fprintf(stderr,"\n");
+    for(Token *t=at->origin;t;t=t->origin)
+        fprintf(stderr,"%s:%d:%d: note: expanded from here\n",t->file,t->line,t->col);
     exit(1);
 }
 
@@ -97,22 +99,41 @@ Token *lex(char *name) {
     char *p=alloc(n+4);
     if (fread(p,1,n,f)!=(size_t)n) fail("read error");
     fclose(f);
+    for(int i=0;i<n;i++) if(!p[i]) fail("%s: embedded NUL",name);
+    return tokenize(name,p);
+}
+Token *tokenize(char *name,char *raw) {
+    int n=strlen(raw);
+    char *p=alloc(n+4), *start=p;
+    int *lines=alloc((n+1)*sizeof(int)), *cols=alloc((n+1)*sizeof(int));
+    int l=1,c=1,k=0;
+    for(int j=0;j<=n;j++) {
+        if(raw[j]=='\\' && (raw[j+1]=='\n' || (raw[j+1]=='\r' && raw[j+2]=='\n'))) {
+            j+=raw[j+1]=='\n'?1:2;
+            l++; c=1; continue;
+        }
+        lines[k]=l; cols[k]=c;
+        p[k++]=raw[j];
+        if(raw[j]=='\n') { l++; c=1; } else c++;
+    }
     Token head={0};
     Token *last=&head;
-    int line=1, col=1;
+    int line=1, lastline=0;
+    char *end=p;
     for (;;) {
-        if (*p=='\n') { line++; col=1; p++; continue; }
-        if (isspace((unsigned char)*p)) { col++; p++; continue; }
-        if (!strncmp(p,"//",2)) { while (*p && *p!='\n') { p++; col++; } continue; }
+        if (*p=='\n') { line++; p++; continue; }
+        if (isspace((unsigned char)*p)) { p++; continue; }
+        if (!strncmp(p,"//",2)) { while (*p && *p!='\n') { p++; } continue; }
         Token *t=alloc(sizeof(Token));
-        t->file=name; t->line=line; t->col=col;
+        t->file=name; t->line=lines[p-start]; t->col=cols[p-start];
+        t->space=p!=end; t->bol=lastline!=line;
         if (!strncmp(p,"/*",2)) {
-            p+=2; col+=2;
+            p+=2; 
             while (*p && strncmp(p,"*/",2)) {
-                if (*p++=='\n') { line++; col=1; } else col++;
+                if (*p++=='\n') { line++; }
             }
             if (!*p) error(t,"unterminated comment");
-            p+=2; col+=2; continue;
+            p+=2;  continue;
         }
         last=last->next=t;
         char *s=p;
@@ -120,7 +141,7 @@ Token *lex(char *name) {
         if (isalpha((unsigned char)*p) || *p=='_') {
             t->kind=IDENT;
             while (isalnum((unsigned char)*p) || *p=='_') p++;
-        } else if (isdigit((unsigned char)*p)) {
+        } else if (isdigit((unsigned char)*p) || (*p=='.' && isdigit((unsigned char)p[1]))) {
             t->kind=NUMBER;
             while (isalnum((unsigned char)*p) || *p=='.') p++;
         } else if(*p=='"' || *p=='\'') {
@@ -139,6 +160,6 @@ Token *lex(char *name) {
             p+=ops[i]?strlen(ops[i]):1;
         }
         t->s=slice(s,p-s);
-        col+=p-s;
+        lastline=line; end=p;
     }
 }

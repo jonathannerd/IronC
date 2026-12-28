@@ -16,24 +16,31 @@ enum { END, IDENT, NUMBER, STR, CHARACTER, PUNCT };
 struct Token {
     int kind, line, col, space, bol;
     char *file, *s;
-    Token *next;
+    Token *next, *origin;
+    struct Hide *hide;
 };
 enum { VOID, INT, PTR, ARRAY, FUNC, RECORD, REAL };
+typedef struct Field Field;
+struct Field { char *name; Type *type; int offset; Field *next; };
+typedef struct Reloc Reloc;
+struct Reloc { int offset; long addend; Symbol *sym; Reloc *next; };
 typedef struct Param Param;
 struct Param { Type *type; Token *name; Param *next; };
 struct Type {
     int kind, size, align, uns, ro, vol;
     Type *base;
     Param *params;
-    int variadic, unspecified, len;
+    int variadic, unspecified, len, isunion;
+    Field *fields;
 };
 enum { NUM=256, RET, VAR, DEREF, ADDR, CAST, CALL, COND, BLOCK, IF, LOOP, JUMP, LABEL,
-    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR };
+    EQ, NE, LE, GE, SHL, SHR, LAND, LOR, UPDATE, LOAD, STORE, MOVE, BR, ZERO };
 struct Symbol {
     char *name;
     Type *type;
     int offset, local, defined, internal;
     char *bytes;
+    Reloc *relocs;
     Symbol *next, *param;
 };
 struct Node {
@@ -79,7 +86,14 @@ char *fmt(char *format, ...);
 void fail(char *format, ...);
 void error(Token *at, char *format, ...);
 Token *lex(char *name);
+Token *tokenize(char *name,char *p);
+Token *preprocess(char *file);
+void option(char *s,char *arg);
 Function *parse(Token *tokens);
+long normalize(Type *t,unsigned long x);
+int evaluate(int op,Type *from,long a,long b,long *result);
+long constant_expr(Node *x);
+int pp_eval(Token *tokens);
 void lower(Function *fn);
 void dump(Function *fn);
 void assembly(Function *fn);

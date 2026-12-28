@@ -62,6 +62,11 @@ int main(int argc, char **argv) {
     for(int i=1;i<argc;i++) {
         char *a=argv[i];
         if (!strcmp(a,"-v")) verbose=1;
+        else if (!strcmp(a,"-E")) mode=4;
+        else if (a[0]=='-' && (a[1]=='I' || a[1]=='D')) {
+            if(!a[2] && i+1==argc) fail("missing option argument");
+            option(a,a[2]?a+2:argv[++i]);
+        }
         else if (!strcmp(a,"-S")) mode=1;
         else if (!strcmp(a,"--emit-ir")) mode=2;
         else if (!strcmp(a,"-c")) mode=3;
@@ -94,13 +99,19 @@ int main(int argc, char **argv) {
             continue;
         }
         if (!ext || strcmp(ext,".c")) fail("expected .c or .o file: %s",file);
-        Function *fn=parse(lex(file));
-        lower(fn);
-        char *path=mode==1 || mode==2 ? final : temp("/tmp/ironc");
+        Token *tokens=preprocess(file);
+        char *path=mode && mode!=3 ? final : temp("/tmp/ironc");
         out=path?fopen(path,"w"):stdout;
         if (!out) fail("cannot open output");
-        if (mode==2) dump(fn);
-        else assembly(fn);
+        if(mode==4) {
+            for(Token *t=tokens;t->kind;t=t->next) fprintf(out,"%s%s",t==tokens?"":t->bol?"\n":" ",t->s);
+            fprintf(out,"\n");
+        } else {
+            Function *fn=parse(tokens);
+            lower(fn);
+            if (mode==2) dump(fn);
+            else assembly(fn);
+        }
         if (ferror(out) || (path && fclose(out))) fail("output write failed");
         if (!mode || mode==3) {
             char *obj=mode?final:temp("/tmp/ironc");

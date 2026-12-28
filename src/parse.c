@@ -46,13 +46,17 @@ static Type *array(Type *base,int n) {
     t->base=base; t->len=n; t->align=base->align;
     return t;
 }
+typedef struct Tag Tag;
+struct Tag { char *name; Type *type; Tag *next; int level; };
+static Tag *tags;
 typedef struct Binding Binding;
-struct Binding { char *name; Symbol *sym; Type *alias; int level; Binding *next; };
+struct Binding { char *name; Symbol *sym; Type *alias; Node *value; int level; Binding *next; };
 static Binding *names;
 static int depth;
 static void enter(void) { depth++; }
 static void leave(void) {
     while(names && names->level==depth) names=names->next;
+    while(tags && tags->level==depth) tags=tags->next;
     depth--;
 }
 static Binding *lookup(char *name) {
@@ -84,7 +88,7 @@ static Node *statement(void);
 static Type *declarator(Type *base,Token **name);
 static int typename_start(void) {
     Binding *b=lookup(tok->s);
-    return (b && b->alias) || is("int") || is("char") || is("long") || is("short") ||
+    return (b && b->alias) || is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") || is("short") ||
         is("unsigned") || is("signed") || is("void") || is("const") || is("volatile");
 }
 static Type *qualify(Type *t,int ro,int vol) {
@@ -92,6 +96,7 @@ static Type *qualify(Type *t,int ro,int vol) {
     Type *q=alloc(sizeof(Type)); *q=*t; q->ro|=ro; q->vol|=vol;
     return q;
 }
+static Type *record(void);
 static Type *spec(void) {
     Type *t=NULL;
     int ro=0,vol=0,u=0,sg=0,n=0,sh=0,l=0;
@@ -106,6 +111,7 @@ static Type *spec(void) {
         else if(take("long")) l++;
         else if(take("char")) t=u?tuchar:tchar;
         else if(take("void")) t=tvoid;
+        else if(is("struct") || is("union") || is("enum")) t=record();
         else {
             Binding *b=lookup(tok->s);
             if(!n && !sh && !l && !u && !sg && b && b->alias) { t=b->alias; tok=tok->next; }
@@ -127,8 +133,9 @@ static Type *suffix(Type *base) {
         int n=0;
         if(!take("]")) {
             Node *length=expr(2);
-            if(length->op!=NUM || length->val<=0 || length->val>100000000) error(tok,"expected constant array bound");
-            n=length->val;
+            long size=constant_expr(length);
+            if(size<=0 || size>100000000) error(tok,"expected constant array bound");
+            n=size;
             need("]");
         }
         return array(suffix(base),n);
@@ -286,8 +293,67 @@ static Node *atom(void) {
     }
     Token *name=ident();
     Binding *b=lookup(name->s);
+    if(b && b->value) return num(b->value->val,tint);
     if(!b || !b->sym) error(name,"undeclared identifier '%s'",name->s);
     return var(b->sym);
+}
+static Type *record(void) {
+    int un=is("union"), en=is("enum");
+    tok=tok->next;
+    Token *name=tok->kind==IDENT?ident():NULL;
+    Tag *tag=tags;
+    while(tag && (!name || strcmp(tag->name,name->s))) tag=tag->next;
+    if(!tag || (is("{") && tag->level!=depth)) {
+        tag=alloc(sizeof(Tag)); tag->name=name?name->s:"";
+        tag->type=en?tint:type(RECORD,0,0);
+        tag->level=depth;
+        if(name) { tag->next=tags; tags=tag; }
+    }
+    Type *t=tag->type;
+    if(!take("{")) {
+        if(!name) error(tok,"expected tag or definition");
+        return t;
+    }
+    if(en) {
+        long v=0;
+        while(!take("}")) {
+            Token *id=ident();
+            if(take("=")) v=constant_expr(expr(2));
+            bind(id)->value=num(v,tint);
+            v=(unsigned long)v+1;
+            if(!take(",")) { need("}"); break; }
+        }
+        return tint;
+    }
+    if(t->fields || t->kind!=RECORD) error(tok,"duplicate or conflicting tag");
+    t->isunion=un; t->align=1;
+    Field **tail=&t->fields;
+    while(!take("}")) {
+        Type *base=spec();
+        do {
+            Token *id=NULL;
+            Type *ft=declarator(base,&id);
+            if(!id || ft==t || !ft->size) error(tok,"invalid field");
+            Field *f=alloc(sizeof(Field));
+            f->name=id->s; f->type=ft;
+            f->offset=un?0:align_up(t->size,ft->align);
+            if(ft->align>t->align) t->align=ft->align;
+            if(f->offset+ft->size>t->size) t->size=f->offset+ft->size;
+            *tail=f; tail=&f->next;
+        } while(take(","));
+        need(";");
+    }
+    t->size=align_up(t->size,t->align);
+    return t;
+}
+static Field *field(Type *t,Token *name) {
+    for(Field *f=t->fields;f;f=f->next) if(!strcmp(f->name,name->s)) return f;
+    error(name,"no field named %s",name->s);
+    return NULL;
+}
+static Node *offset_node(Node *base,Type *t,int offset) {
+    Node *p=node(ADDR,ptr(base->type),base,NULL);
+    return deref(node('+',ptr(t),p,num(offset,tlong)));
 }
 static Node *postfix(Node *x) {
     for(;;) {
@@ -312,6 +378,10 @@ static Node *postfix(Node *x) {
                 need(")");
             }
             if(p) error(tok,"too few arguments");
+        } else if(is(".") || is("->")) {
+            if(take("->")) x=deref(x); else need(".");
+            Field *f=field(x->type,ident());
+            x=offset_node(x,qualify(f->type,x->type->ro,x->type->vol),f->offset);
         } else if(take("++")) x=update(x,'+',num(1,tint),1);
         else if(take("--")) x=update(x,'-',num(1,tint),1);
         else return x;
@@ -476,16 +546,27 @@ static Node *statement(void) {
     need(";");
     return x;
 }
-Function *parse(Token *tokens) {
-    tok=tokens; names=NULL; globals=NULL; fn=NULL;
+static void init_types(Token *tokens) {
+    tok=tokens; tags=NULL; names=NULL; globals=NULL; fn=NULL;
     tint=type(INT,4,0); tuint=type(INT,4,1);
     tlong=type(INT,8,0); tulong=type(INT,8,1);
     tshort=type(INT,2,0); tushort=type(INT,2,1);
     tchar=type(INT,1,0); tuchar=type(INT,1,1); tvoid=type(VOID,0,0);
+}
+int pp_eval(Token *tokens) {
+    init_types(tokens);
+    tint=tlong; tuint=tulong;
+    Node *n=expr(3);
+    if(tok->kind) error(tok,"invalid conditional expression");
+    return constant_expr(n)!=0;
+}
+Function *parse(Token *tokens) {
+    init_types(tokens);
     Function *result=NULL,**tail=&result;
     while(tok->kind) {
         int internal=take("static"), ext=take("extern"), alias=take("typedef");
         Type *base=spec();
+        if(take(";")) continue;
         int definition=0;
         do {
             Token *name=NULL;

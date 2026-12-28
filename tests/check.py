@@ -180,4 +180,14 @@ with tempfile.TemporaryDirectory() as tmp:
     int main(void){bool a=false; return a || test(false) || !test(true);}''')
     reject('void f(void){} void g(void){return f();}')
     check('void f(void){} void g(void){return f();} int main(void){g();return 0;}',extra=['-fvoid-return'])
+    check('''int f(int b){int k;if(b) k=5;else k=5;return k*8+2;}
+    int main(void){return f(0)+f(1);}''',84)
+    join=run(cc,'--emit-ir','-O1','unit.c',stdout=None).stdout.split(b'func main')[0]
+    assert b'const.i32 42' in join and b'*.i32' not in join
+    cases+=1
+    check('''int bump(int *v){return ++*v;}
+    int test(int m){int n=2;int x=3;int y=4;
+      for(int i=0;i<m;i++){int t=x;x=y;y=t;if(i%3==1)n=bump(&x);else n+=y;}
+      return n+x*3+y*5;}
+    int main(void){return test(5);}''',40)
     print(f'{cases} independent checks passed')

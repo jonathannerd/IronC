@@ -251,5 +251,11 @@ void ssa(Function *f) {
     }
     dominance(g);
     promote(g);
-    if(!emit_ssa) destroy(g);
+    if(!emit_ssa) {
+        propagate(g);
+        if(verify_each) verify_ssa(g);
+        number_values(g);
+        if(verify_each) verify_ssa(g);
+        destroy(g);
+    }
 }

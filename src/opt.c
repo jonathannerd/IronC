@@ -163,7 +163,7 @@ static void eliminate(Function *f) {
     }
 }
 void optimize(Function *f) {
-    promoted=phi_count=0;
+    propagated=numbered=promoted=phi_count=0;
     folded=simplified=branches=unreachable=dead=0;
     for(;f;f=f->next) {
         verify(f);
@@ -182,8 +182,8 @@ void optimize(Function *f) {
         eliminate(f);
         verify(f);
     }
-    if(report) fprintf(stderr,"O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values %d, promoted %d, phis %d\n",
-        opt,folded,simplified,branches,unreachable,dead,promoted,phi_count);
+    if(report) fprintf(stderr,"O%d: folded %d, simplified %d, branches %d, unreachable blocks %d, dead values %d, promoted %d, phis %d, propagated %d, reused %d\n",
+        opt,folded,simplified,branches,unreachable,dead,promoted,phi_count,propagated,numbered);
 }
 void dump_cfg(Function *f) {
     fprintf(out,"digraph IronC {\n");

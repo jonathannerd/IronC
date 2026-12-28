@@ -98,3 +98,16 @@ class VirtualFiles:
         file[pos:pos+c]=cpu.mem_read(b,c)
         self.fd[a][1]+=c
         return c
+
+def guest(binary,args,files,out):
+    from elf_runner import emulate
+    fs=VirtualFiles(files)
+    # The watchdog bounds each execution. Disabling per-instruction tracing
+    # makes the large translation units substantially faster in Unicorn.
+    rc=emulate(binary,[binary.name,*args],budget=0,fs=fs)
+    if rc or fs.stdout or fs.stderr or fs.fd or fs.dirs:
+        raise RuntimeError((binary,args,rc,fs.stdout[:400],fs.stderr[:800],fs.fd,fs.dirs))
+    key=fs.path(out)
+    if set(fs.files)!={fs.path(p) for p in files}|{key}:
+        raise RuntimeError(('guest temporary files survived',set(fs.files)-{fs.path(p) for p in files}))
+    return bytes(fs.files[key])

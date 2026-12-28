@@ -11,7 +11,7 @@ import subprocess
 import sys
 import tempfile
 from elf_runner import emulate
-from virtual_files import VirtualFiles
+from virtual_files import VirtualFiles, guest
 
 root=Path(__file__).resolve().parents[1]
 build=Path(sys.argv[1] if len(sys.argv)>1 else 'build').resolve()
@@ -42,18 +42,6 @@ assembly={'start.o':'tests/start.s','system.o':'runtime/linux.s'}
 lib=['system.o']+[Path(path).stem+'.o' for path in runtime]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
-
-def guest(binary,args,files,out):
-    fs=VirtualFiles(files)
-    # The watchdog bounds each execution. Disabling per-instruction tracing
-    # makes the large translation units substantially faster in Unicorn.
-    rc=emulate(binary,[binary.name,*args],budget=0,fs=fs)
-    if rc or fs.stdout or fs.stderr or fs.fd or fs.dirs:
-        raise RuntimeError((binary,args,rc,fs.stdout[:400],fs.stderr[:800],fs.fd,fs.dirs))
-    key=fs.path(out)
-    if set(fs.files)!={fs.path(p) for p in files}|{key}:
-        raise RuntimeError(('guest temporary files survived',set(fs.files)-{fs.path(p) for p in files}))
-    return bytes(fs.files[key])
 
 def verify(stage):
     cases=[('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),

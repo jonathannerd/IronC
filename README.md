@@ -1,50 +1,65 @@
 # IronC
 
-IronC is a self-compiling C17 subset compiler targeting x86-64 Linux and a Darwin x86-64 test backend. It uses its own preprocessor, recursive descent parser, type and layout engine, constant evaluator, typed IronIR, optimizer and machine instruction selection. This is an experimental compiler. Use trusted inputs. See [status](docs/STATUS.md) for tested coverage and known limitations.
+IronC is an experimental, self-compiling C17 subset compiler for x86-64 Linux. A Darwin x86-64 backend supports local testing on Apple Silicon with Rosetta. The repository also builds a standalone assembler, static Linux linker and small freestanding C runtime. Use trusted inputs. See [verified results and open defects](docs/STATUS.md) and [design notes](docs/DESIGN.md).
 
-## Quick start
+## Build and run
 
-On Linux x86-64 use a native C17 toolchain. On Apple Silicon use Xcode Command Line Tools and Rosetta. Both paths need CMake and Python 3 for the test suite.
+Use an LP64 POSIX host with a C17 toolchain, CMake and Python 3. The normal hosted link needs a compatible x86-64 system driver and runtime. Mac builds use Xcode Command Line Tools and Rosetta. Linux builds currently expect x86-64.
 
 ```sh
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j4 && ctest --test-dir build -j4 --output-on-failure
-build/ironc -O1 --verify-each --opt-report acceptance/03_memory/queens.c -o build/queens
-build/queens; echo $?    # 92 after checking sizes 1 through 7
-scripts/verify-bootstrap.sh
-python3 scripts/explore.py
+build/ironc -O1 --verify-each -fintegrated-as examples/queens.c -o build/queens
+build/queens
 ```
 
-Open `build/explorer.html` locally. Generate another snapshot with `python3 scripts/explore.py path/to/input.c`. The explorer never executes the input.
+The program prints `1 0 0 2 10 4 40 92`. View the compiler's intermediate steps with `python3 scripts/explore.py`, then open `build/explorer.html` locally. Pass another source path to generate a different snapshot. The explorer never executes input programs.
 
 ## Driver
 
-The default links a program from one or more .c or .o files. Select one output mode per invocation. Use `-o path` to put output on disk. Successful compilations replace the destination by rename. For a header search path or macro definition use `-I dir` and `-DNAME=value`.
+Supply one or more .c, .o or .a files to link, or one .c file for a compile-only mode. Use `-o path` for a named output. The driver installs a successful output by rename. Use `-I dir` for headers and `-DNAME=value` for defines. The bundled headers are a partial implementation. Their absolute path is recorded by CMake. Rebuild after relocating the tree.
 
-| Mode | Product |
+| Option | Result |
 |---|---|
-| `-E` | Preprocessed tokens, spaced for inspection |
+| `-E` | Preprocessed tokens with spaces for inspection |
 | `--emit-ast` | Typed function bodies |
-| `--emit-ir` | Lowered IR at the selected optimization level |
-| `--emit-ssa` | Intermediate SSA snapshot before constant propagation |
+| `--emit-ir` | IronIR at the selected optimization level |
+| `--emit-ssa` | SSA snapshot before sparse constant propagation |
 | `--emit-cfg` | Graphviz DOT |
-| `-S` | AT&T assembly |
+| `-S` | AT&T x86-64 assembly |
 | `-c` | Relocatable object |
-| `--linux-static --ld=/path/to/ld.lld` | Linux executable with a minimal entry point, no libc |
+| `-fintegrated-as` | Use IronC's machine encoder and object writer |
+| `--target=x86_64-linux-gnu -c` | Emit ELF64 even on Darwin |
+| `--linux-static --ld=build/iron-ld` | Static ELF executable with a minimal entry point |
+| `-O0`, `-O1` | Stack-based default or optimized code |
+| `--verify-each`, `--opt-report`, `-v` | Extra pass checks, optimization counts and tool trace |
+| `-fvoid-return` | Allow a void return expression in a void function |
+| `-mlong-double-64` | Use binary64 for long double. This changes the ABI. Avoid calls requiring the normal x86 extended type. |
 
-`-O0` is the default. `-O1` enables optimization. Add `--verify-each` for intermediate invariants, `--opt-report` for counts and `-v` to trace external commands. Apple builds default to x86-64 Mach-O. Use `--target=x86_64-linux-gnu -c` for an ELF object there. The opt-in `-fvoid-return` permits returning a void expression in a void function.
-
-The compiler searches the bundled `include/` using the absolute path recorded by CMake. Rebuild after relocating the source tree. No external C preprocessor or fallback frontend is used. The host compiler builds Stage 0. The platform driver normally assembles IronC assembly and links objects with the target runtime. Cross-building freestanding Linux programs uses LLD. The dedicated tests in `acceptance/` are the unchanged starter pack.
-
-## More checks
+## Independent ELF path
 
 ```sh
-python3 scripts/linux.py
-python3 scripts/compare.py build/ironc --flag=-O1 --flag=--verify-each
-python3 tests/differential.py build/ironc --count 64
-python3 tests/malformed.py build/ironc 512
-python3 scripts/gumbo.py
-build/html
+python3 scripts/runtime.py build
+build/ironc -v -O1 -fintegrated-as --linux-static --ld=build/iron-ld \
+  examples/queens.c build/libiron.a -o build/demo-linux
 ```
 
-Gumbo uses the local Nokogiri 1.13.8 fork from the Mac SDK, or specify `--src /path/to/gumbo-parser/src`. It remains outside this repository. The demo parses real HTML and prints `greeting: A & B (2 items)`. The script also compares tree output and parser error counts with a reference build.
+Run `build/demo-linux` on Linux x86-64. On other systems use a compatible runner, for example `python3.12 scripts/elf_runner.py build/demo-linux` with the optional local emulator described in [STATUS](docs/STATUS.md). The runtime script builds an indexed archive from IronC objects. It also exercises the heap, strings, formatting and N-queens. The startup stub passes argc and argv, calls main and exits via a Linux syscall. It has no dynamic loader or hosted process initialization.
+
+The default hosted path delegates assembly and linking to the platform driver. Integrated assembly removes the external assembler. The freestanding route above uses IronC code for every compilation, assembly and link step. Neither path invokes another C frontend or preprocessor on candidate source. The supplied [acceptance pack](acceptance/) remains unchanged.
+
+## Bootstrap and real workloads
+
+```sh
+scripts/verify-bootstrap.sh
+python3.12 scripts/linux_bootstrap.py build
+python3 scripts/upstream.py --fetch
+build/upstream/lua -E tests/upstream/queens.lua
+build/upstream/sqlite
+python3.12 scripts/upstream.py --linux
+python3.12 scripts/elf_runner.py --large build/upstream/sqlite-linux
+```
+
+The hosted bootstrap needs no emulator. The optional ELF bootstrap uses Unicorn and an in-memory filesystem. It rebuilds the compiler, assembler, linker and runtime using the previous generation's x86-64 ELF binaries. The compile-only variant cannot spawn subprocesses. Python runs the compiler, assembler and linker separately.
+
+Only the explicit `--fetch` option downloads missing workload archives. The script validates SHA-256 digests, extracts just source and headers under a fresh build directory, and compiles unmodified translation units. Reference builds use the host toolchain. The tests cover Lua and luac, zlib's example, LZ4 and in-memory SQLite. The Linux run covers compression and SQLite. Try `python3 scripts/gumbo.py` for a separate HTML parser demo using an existing Nokogiri Gumbo source tree.

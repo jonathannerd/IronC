@@ -34,7 +34,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     run(assembler,root/'runtime/memory.s','-o','memory.o')
     run(ld,'--archive','system.o','memory.o','string.o','io.o','heap.o','math.o','format.o','files.o','convert.o','exit.o','-o',lib)
     for source,expected in [('tests/format.c',b'4294967295 00AB test -19\n'),('tests/heap.c',b'heap ok\n'),('tests/runtime.c',b'hello\n'),('examples/queens.c',b'1 0 0 2 10 4 40 92\n'),
-                            ('acceptance/03_memory/string.c',b'IronC\n'),('tests/characters.c',b''),('tests/byteops.c',b'')]:
+                            ('acceptance/03_memory/string.c',b'IronC\n'),('tests/characters.c',b''),('tests/byteops.c',b''),('tests/widths.c',b'')]:
         path=root/source
         demo=work/path.stem
         elf=work/(path.stem+'-linux')
@@ -48,9 +48,9 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             os.replace(demo,build/'queens-demo')
             os.replace(elf,build/'queens-demo-linux')
     os.replace(lib,build/'libiron.a')
-print('Seven host runs and seven standalone Linux links passed')
+print('Eight host runs and eight standalone Linux links passed')
 if not linux and not runner:
     print('Linux runtime execution blocked')
 
 else:
-    print('Executed 7 runtime ELF programs via','native Linux' if linux else runner)
+    print('Executed 8 runtime ELF programs via','native Linux' if linux else runner)

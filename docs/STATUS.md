@@ -31,3 +31,5 @@ Optimizer now includes executable-edge propagation, local expression numbering, 
 A standalone iron-as and the -fintegrated-as path now encode the emitted x86-64 subset and write ELF64 relocatable objects independently. The first encoding comparison matched 115,189 decoded instructions across 61 objects, including branch target checks. scripts/linux.py --integrated also passed all link inspections. Linux execution still pending.
 
 The same encoder now writes Darwin x86-64 Mach-O too. The first integrated build compiled all 14 compiler units through Stage 3 without a system assembler. All three executables identical and queens passed. The host linker and libc remain external.
+
+iron-ld now writes static Linux x86-64 ET_EXEC images. Both clang-assembled and integrated objects (18 programs × 2 modes × 2 assemblers) matched LLD-linked memory payloads using tests/layout.ld. The standalone tools also rebuilt with IronC and matched host-built output. tests/tools.py verified 12 clean rejections. Linux runtime still unverified.

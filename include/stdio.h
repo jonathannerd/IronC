@@ -13,6 +13,7 @@ extern FILE *stdin, *stdout, *stderr;
 #define SEEK_END 2
 #define EOF (-1)
 FILE *fopen(const char *,const char *);
+FILE *fdopen(int,const char *);
 int fclose(FILE *);
 int fflush(FILE *);
 char *fgets(char *,int,FILE *);

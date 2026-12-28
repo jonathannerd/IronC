@@ -23,3 +23,6 @@ add_test(NAME encoding COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}
 set_tests_properties(encoding PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME integrated COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/acceptance/run.py $<TARGET_FILE:ironc> --through 6 --cc ${REF} --flag=-O1 --flag=--verify-each --flag=-fintegrated-as)
 add_test(NAME independent_integrated COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/check.py $<TARGET_FILE:ironc> ${REF} -O1 --verify-each -fintegrated-as)
+add_executable(iron-ld src/link.c src/elf.c src/lex.c)
+target_compile_options(iron-ld PRIVATE -Wall -Wextra -Wpedantic)
+add_test(NAME standalone_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tools.py ${CMAKE_CURRENT_BINARY_DIR})

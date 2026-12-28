@@ -72,7 +72,15 @@ void write_object(Object *o,char *dest) {
         }
         if(!global) locals=index;
     }
-    for(Fix *r=o->fixups;r;r=r->next) {
+    // Fixups are pushed on a stack by the encoder. Restore section
+    // order so that references allocate GOT entries in first-use order.
+    Fix *sorted=NULL;
+    while(o->fixups) {
+        Fix *r=o->fixups;
+        o->fixups=r->next;
+        r->next=sorted; sorted=r;
+    }
+    for(Fix *r=sorted;r;r=r->next) {
         Name *s=r->name;
         if(r->kind==PC32 && s->section==r->section && !s->global) {
             long distance=s->offset+r->addend-r->offset;

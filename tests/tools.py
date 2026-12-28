@@ -1,0 +1,52 @@
+"""Validate the standalone tools, failed-output safety and self-built partners."""
+from pathlib import Path
+import json
+import struct
+import subprocess
+import sys
+import tempfile
+build=Path(sys.argv[1]).resolve()
+root=Path(__file__).resolve().parents[1]
+cc=Path(sys.argv[2]).resolve() if len(sys.argv)>2 else build/'ironc'
+def run(*args,error=None):
+    r=subprocess.run(args,cwd=wd,timeout=45,capture_output=True)
+    if error:
+        assert r.returncode==1 and error in r.stderr and not r.stdout,(args,r)
+        assert (wd/'keep').read_bytes()==b'original'
+        assert not list(wd.glob('keep.*'))
+    else:
+        assert (r.returncode,r.stdout,r.stderr)==(0,b'',b''),(args,r)
+
+with tempfile.TemporaryDirectory() as tmp:
+    wd=Path(tmp)
+    (wd/'keep').write_bytes(b'original')
+    commands=json.loads((build/'compile_commands.json').read_text())
+    for tool in ('iron-as','iron-ld'):
+        files=[row['file'] for row in commands if 'CMakeFiles/'+tool+'.dir/' in row['command']]
+        assert files
+        run(cc,'-fintegrated-as','--verify-each','-O1',*files,'-o',wd/tool)
+    run(cc,'-fintegrated-as','--target=x86_64-linux-gnu','-O1','-c',
+        root/'acceptance/03_memory/queens.c','-o','main.o')
+    (wd/'invalid.s').write_text('.text\nunknown %rax, %r8\n')
+    (wd/'duplicate.s').write_text('.text\nname:\nname:\n')
+    (wd/'broken.o').write_bytes(b'bad file')
+    (wd/'truncated.o').write_bytes((wd/'main.o').read_bytes()[:80])
+    for folder in (build,wd):
+        assembler=folder/'iron-as'
+        linker=folder/'iron-ld'
+        run(assembler,root/'tests/start.s','-o','start.o')
+        run(assembler,'invalid.s','-o','keep',error=b'opcode')
+        run(assembler,'duplicate.s','-o','keep',error=b'duplicate')
+        run(linker,'broken.o','-o','keep',error=b'invalid object')
+        run(linker,'truncated.o','-o','keep',error=b'invalid ELF range')
+        run(linker,'start.o','-o','keep',error=b'undefined symbol main')
+        run(linker,'start.o','main.o','main.o','-o','keep',error=b'duplicate definition')
+        run(linker,'start.o','main.o','-o','queens')
+        image=(wd/'queens').read_bytes()
+        assert image[:6]==b'\x7fELF\2\1' and struct.unpack_from('<Q',image,24)[0]==0x401000
+        if folder==build:
+            expected=image
+            expected_start=(wd/'start.o').read_bytes()
+        else:
+            assert image==expected and expected_start==(wd/'start.o').read_bytes()
+    print('Host and IronC-built tools: 12 clean rejections, identical startup objects and Linux executables')

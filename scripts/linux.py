@@ -12,6 +12,7 @@ import tempfile
 p=argparse.ArgumentParser()
 p.add_argument('build',nargs='?',type=Path,default=Path('build'))
 p.add_argument('--ld')
+p.add_argument('--native-link',action='store_true',help='link with iron-ld and compare memory to LLD')
 p.add_argument('--integrated',action='store_true')
 args=p.parse_args()
 build=args.build.resolve()
@@ -73,16 +74,44 @@ cases=[(1,'answer',42),(1,'another',117),(2,'arithmetic',0),(2,'calls',144),(2,'
        (4,'board main',0),(4,'macros',42),(5,'dispatch',42),(5,'conversions',0),(5,'varargs',36),
        (5,'mixed',0),(6,'effects',0),(6,'fold',217)]
 runner=shutil.which('qemu-x86_64')
+if args.native_link:
+    native_ld=build/'iron-ld'
+    if args.integrated:
+        run(build/'iron-as',root/'tests/start.s','-o',folder/'start.o')
+    else:
+        system=['clang','--target=x86_64-linux-gnu'] if platform.system()=='Darwin' else ['cc']
+        run(*system,'-x','assembler','-c',root/'tests/start.s','-o',folder/'start.o')
+    link=native_ld
+else:
+    link=ld
 for mode in ('-O0','-O1'):
     for level,names,status in cases:
         files=[groups[level]/(name+'.c') for name in names.split()]
         path=folder/(names.replace(' ','-')+mode)
-        run(cc,*flags_as,'--linux-static',f'--ld={ld}',mode,'--verify-each',*files,'-o',path)
+        run(cc,*flags_as,'--linux-static',f'--ld={link}',mode,'--verify-each',*files,'-o',path)
         inspect(path,2)
+        if args.native_link:
+            parts=[folder/'start.o']
+            for i,source in enumerate(files):
+                obj=folder/f'part{i}.o'
+                run(cc,*flags_as,'--target=x86_64-linux-gnu',mode,'--verify-each','-c',source,'-o',obj)
+                parts.append(obj)
+            raw=folder/'expected.bin'
+            run(ld,'-m','elf_x86_64','-static','-T',root/'tests/layout.ld',
+                '--oformat=binary','--no-relax',*parts,'-o',raw)
+            data=raw.read_bytes()
+            image=path.read_bytes()
+            assert int.from_bytes(image[24:32],'little')==0x401000
+            for j,(a,b) in enumerate(zip(data,image[4096:])):
+                if a!=b:
+                    raise RuntimeError(f'{path}: first difference at {j:#x}, expected {a:#x} observed {b:#x}')
+            assert image[4096:4096+len(data)]==data
         if native or runner:
             r=subprocess.run([path] if native else [runner,path],timeout=15,capture_output=True)
             assert (r.returncode,r.stdout,r.stderr)==(status,b'',b''),r
     print(mode,len(cases),'linked executable inspections passed')
+if args.native_link:
+    print('All 36 linked payloads matched reference layout byte for byte')
 if not native and not runner:
     print('BLOCKED Linux execution: no native runner or qemu-x86_64')
 else:

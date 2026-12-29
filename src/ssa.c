@@ -236,7 +236,7 @@ static void rename_tree(Promotion *p, int j) {
         c->variable->version = c->previous;
 }
 static int candidate(Function *f, Symbol *s) {
-    if (!s->local || s->type->vol || extended(s->type) ||
+    if (!s->local || s->type->vol || s->type->atomic || extended(s->type) ||
         (s->type->kind != INT && s->type->kind != PTR && s->type->kind != REAL))
         return 0;
     for (Symbol *p = f->params; p; p = p->param)

@@ -145,7 +145,18 @@ static int typename_start(void) {
     return (b && b->alias) || is("_Atomic") || is("_Complex") || is("_Bool") || is("double") ||
            is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") ||
            is("long") || is("short") || is("unsigned") || is("signed") || is("void") ||
-           is("const") || is("volatile");
+           is("const") || is("volatile") || is("restrict");
+}
+// A typedef may hide the pointer. Keep its shared type unchanged.
+static Type *restrict_pointer(Type *t) {
+    if (t->kind != PTR || t->base->kind == FUNC)
+        error(tok, "restrict requires a pointer to an object or incomplete type");
+    if (t->restricted)
+        return t;
+    Type *q = alloc(sizeof(Type));
+    *q = *t;
+    q->restricted = 1;
+    return q;
 }
 static Type *qualify(Type *t, int ro, int vol) {
     if (!ro && !vol)
@@ -198,6 +209,7 @@ static int alignment(void);
 static Type *spec(void);
 static Type *declaration_type(Specifiers *d) {
     Type *t = NULL;
+    int restricted = 0;
     int imaginary = 0, ro = 0, vol = 0, atomic = 0, u = 0, sg = 0, n = 0, sh = 0, l = 0;
     for (;;) {
         if (d && take("inline"))
@@ -224,6 +236,8 @@ static Type *declaration_type(Specifiers *d) {
             ro = 1;
         else if (take("volatile"))
             vol = 1;
+        else if (take("restrict"))
+            restricted = 1;
         else if (take("_Complex")) {
             if (imaginary++)
                 error(tok, "duplicate complex specifier");
@@ -233,7 +247,7 @@ static Type *declaration_type(Specifiers *d) {
                 if (t || u || n || sh || l || sg)
                     error(tok, "invalid atomic type");
                 t = declarator(spec(), NULL);
-                if (t->ro || t->vol || t->atomic)
+                if (t->ro || t->vol || t->atomic || t->restricted)
                     error(tok, "qualified atomic type name");
                 need(")");
             }
@@ -310,12 +324,14 @@ static Type *declaration_type(Specifiers *d) {
         int real = t->kind == REAL && !extended(t);
         if (t->atomic || (!record && !real && t->kind != INT && t->kind != PTR))
             error(tok, "unsupported atomic type or width");
-        t = qualify(t, 0, 1);
+        Type *copy = alloc(sizeof(Type));
+        *copy = *t;
+        t = copy;
         t->atomic = 1;
         if (record && t->align < t->size)
             t->align = t->size;
     }
-    return qualify(t, ro, vol);
+    return qualify(restricted ? restrict_pointer(t) : t, ro, vol);
 }
 static Type *spec(void) {
     return declaration_type(NULL);
@@ -453,6 +469,7 @@ static Type *suffix(Type *base) {
         if (written->kind == ARRAY) {
             p->type->ro = (written->param_flags & PARAM_CONST) != 0;
             p->type->vol = (written->param_flags & PARAM_VOLATILE) != 0;
+            p->type->restricted = (written->param_flags & PARAM_RESTRICT) != 0;
         }
         if (p->name) {
             p->symbol = alloc(sizeof(Symbol));
@@ -468,24 +485,24 @@ static Type *suffix(Type *base) {
     leave();
     return t;
 }
-static Type *declarator(Type *base, Token **name) {
+static Type *declarator_body(Type *base, Token **name) {
     while (take("*")) {
         base = ptr(base);
         while (is("const") || is("volatile") || is("restrict") || is("_Atomic")) {
             if (take("_Atomic"))
-                base->vol = base->atomic = 1;
+                base->atomic = 1;
             else if (take("const"))
                 base->ro = 1;
             else if (take("volatile"))
                 base->vol = 1;
-            else
-                tok = tok->next;
+            else if (take("restrict"))
+                base->restricted = 1;
         }
     }
     if (take("(")) {
         Type *hole = alloc(sizeof(Type));
         hole->size = hole->align = 1;
-        Type *inner = declarator(hole, name);
+        Type *inner = declarator_body(hole, name);
         need(")");
         *hole = *suffix(base);
         return inner;
@@ -493,6 +510,16 @@ static Type *declarator(Type *base, Token **name) {
     if (name && tok->kind == IDENT)
         *name = ident();
     return suffix(base);
+}
+static Type *declarator(Type *base, Token **name) {
+    Type *result = declarator_body(base, name);
+    // In (*restrict f)(void) the pointee is unknown until the suffix
+    // fills the placeholder for the parenthesized declarator.
+    for (Type *p = result; p && (p->kind == PTR || p->kind == ARRAY || p->kind == FUNC);
+         p = p->base)
+        if (p->restricted && p->base->kind == FUNC)
+            error(tok, "restrict cannot qualify a function pointer");
+    return result;
 }
 
 static Node *node(int op, Type *t, Node *a, Node *b) {
@@ -604,6 +631,13 @@ static Node *scale(Node *x, Type *p) {
                 p->base->extent ? cast(object_bytes(p->base), tlong) : num(p->base->size, tlong));
 }
 static int compatible(Type *a, Type *b);
+static int same_declaration(Type *a, Type *b) {
+    return a->ro == b->ro && a->vol == b->vol && a->atomic == b->atomic &&
+           a->restricted == b->restricted && compatible(a, b);
+}
+static int compatible_pointees(Type *a, Type *b) {
+    return a->atomic == b->atomic && compatible(a, b);
+}
 static Node *binary(int op, Node *a, Node *b) {
     a = decay(a);
     b = decay(b);
@@ -629,7 +663,7 @@ static Node *binary(int op, Node *a, Node *b) {
         return binary(op, b, a);
     if ((op == '+' || op == '-') && u->kind == PTR) {
         if (op == '-' && v->kind == PTR) {
-            if ((!u->base->size && !u->base->extent) || !compatible(u->base, v->base))
+            if ((!u->base->size && !u->base->extent) || !compatible_pointees(u->base, v->base))
                 error(tok, "pointer subtraction requires compatible complete types");
             return node('/', tlong, node('-', tlong, a, b),
                         u->base->extent ? cast(object_bytes(u->base), tlong)
@@ -641,7 +675,7 @@ static Node *binary(int op, Node *a, Node *b) {
     if (cmp && (u->kind == PTR || v->kind == PTR)) {
         int equality = op == EQ || op == NE;
         if (u->kind == PTR && v->kind == PTR) {
-            if (!compatible(u->base, v->base) &&
+            if (!compatible_pointees(u->base, v->base) &&
                 !(equality && (u->base->kind == VOID || v->base->kind == VOID)))
                 error(tok, "incompatible pointers in comparison");
             if (!equality && u->base->kind == FUNC)
@@ -683,8 +717,7 @@ static int compatible(Type *a, Type *b) {
     if (a->kind != b->kind)
         return 0;
     if (a->kind == PTR)
-        return a->base->ro == b->base->ro && a->base->vol == b->base->vol &&
-               compatible(a->base, b->base);
+        return same_declaration(a->base, b->base);
     if (a->kind == ARRAY)
         return (!a->len || !b->len || a->len == b->len) && compatible(a->base, b->base);
     if (a->kind == RECORD)
@@ -712,9 +745,9 @@ static Node *convert(Node *x, Type *t) {
     Type *from = x->type;
     if (t->kind == PTR && from->kind == PTR) {
         Type *a = t->base, *b = from->base;
-        if ((!a->ro && b->ro) || (!a->vol && b->vol))
+        if ((!a->ro && b->ro) || (!a->vol && b->vol) || (!a->restricted && b->restricted))
             error(tok, "conversion discards qualifiers");
-        if (a->kind != VOID && b->kind != VOID && !compatible(a, b))
+        if (a->kind != VOID && b->kind != VOID && !compatible_pointees(a, b))
             error(tok, "incompatible pointer types");
     } else if (t->kind == PTR) {
         if (from->kind != INT || constant_expr(x) != 0)
@@ -740,7 +773,7 @@ static Node *generic_selection(void) {
             if (!choice->size)
                 error(tok, "incomplete generic association");
             for (Param *q = seen; q; q = q->next)
-                if (compatible(q->type, choice))
+                if (same_declaration(q->type, choice))
                     error(tok, "duplicate generic association");
             Param *item = alloc(sizeof(Param));
             item->type = choice;
@@ -748,7 +781,8 @@ static Node *generic_selection(void) {
             seen = item;
             need(":");
             Node *candidate = expr(2);
-            if (!choice->ro && !choice->vol && compatible(control, choice))
+            if (!choice->ro && !choice->vol && !choice->restricted && !choice->atomic &&
+                compatible(control, choice))
                 match = candidate;
         }
     } while (take(","));
@@ -1400,9 +1434,12 @@ static Type *conditional_type(Node *a, Node *b) {
         if (void_null(b))
             return u;
         Type *p = u->base, *q = v->base;
-        if (!compatible(p, q) && p->kind != VOID && q->kind != VOID)
+        if (!compatible_pointees(p, q) && p->kind != VOID && q->kind != VOID)
             error(tok, "incompatible conditional pointers");
-        return ptr(qualify(q->kind == VOID ? q : p, p->ro || q->ro, p->vol || q->vol));
+        Type *base = q->kind == VOID ? q : p;
+        if (base->kind != VOID && (p->restricted || q->restricted))
+            base = restrict_pointer(base);
+        return ptr(qualify(base, p->ro || q->ro, p->vol || q->vol));
     }
     if (u->kind == PTR || v->kind == PTR) {
         Node *other = u->kind == PTR ? b : a;
@@ -1722,9 +1759,6 @@ static Node *auto_init(Symbol *s) {
     return x;
 }
 
-static int same_declaration(Type *a, Type *b) {
-    return a->ro == b->ro && a->vol == b->vol && a->atomic == b->atomic && compatible(a, b);
-}
 static void alias_type(Token *name, Type *t) {
     Binding *old = lookup(name->s);
     if (old && old->level == depth && old->alias && same_declaration(old->alias, t))

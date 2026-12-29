@@ -339,6 +339,23 @@ with tempfile.TemporaryDirectory() as tmp:
     reject('int main(void){int x=1;double *p=&x;}')
     reject('int main(void){return _Generic(1, int:1, signed:2);}')
     reject('int main(void){return _Generic(1, double:1);}')
+    qualifiers=pathlib.Path(__file__).resolve().with_name('qualifiers.c')
+    check(qualifiers.read_text())
+    ast=run(cc,'--emit-ast',qualifiers,stdout=None).stdout
+    assert b'var b : i32* const restrict' in ast and b'var out : i32* restrict' in ast
+    assert b'volatile _Atomic i32' in ast
+    cases+=1
+    for bad in ['restrict int n;', 'int restrict *p;', 'int (*restrict callback)(void);',
+                'typedef int (*Callback)(int); restrict Callback f;',
+                'typedef int *Ptr; _Atomic(Ptr restrict) p;',
+                'typedef int *Ptr; extern Ptr restrict p; extern Ptr p;',
+                'int *restrict p; int **view=&p;',
+                'int i; _Atomic int *a=&i;',
+                '_Atomic int a; volatile int *v=&a;',
+                'int f(int *p, _Atomic int *q){return p==q;}',
+                'int f(int *p, _Atomic int *q){return *(1?p:q);}',
+                'extern _Atomic int *p; extern volatile int *p;']:
+        reject(bad)
     check('''typedef struct Data Data; int read(const Data *p);
     static const Data *alias;
     struct Data {int key;};

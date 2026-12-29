@@ -157,7 +157,7 @@ static Type *record_word(Type *t, int shared) {
     w->size = t->size;
     w->align = shared ? t->size : t->origin->align;
     w->uns = 1;
-    w->vol = w->atomic = shared;
+    w->atomic = shared;
     return w;
 }
 static int materialize_record(Type *t, int bits) {
@@ -657,7 +657,15 @@ static char *describe(Type *t) {
     if (t->kind == VOID)
         return "void";
     if (t->kind == PTR)
-        return fmt("%s*", describe(t->base));
+        return fmt("%s*%s%s%s%s", describe(t->base), t->ro ? " const" : "",
+                   t->vol ? " volatile" : "", t->restricted ? " restrict" : "",
+                   t->atomic ? " _Atomic" : "");
+    if (t->ro || t->vol || t->atomic) {
+        Type plain = *t;
+        plain.ro = plain.vol = plain.atomic = 0;
+        return fmt("%s%s%s%s", t->ro ? "const " : "", t->vol ? "volatile " : "",
+                   t->atomic ? "_Atomic " : "", describe(&plain));
+    }
     if (t->bound)
         return fmt("%s[*]", describe(t->base));
     if (t->kind == ARRAY)
@@ -670,11 +678,7 @@ static char *describe(Type *t) {
         return fmt("%s(%d)", t->isunion ? "union" : "struct", t->size);
     if (t->boolean)
         return "bool";
-    return fmt("%s%s%c%d", t->ro ? "const " : "", t->vol ? "volatile " : "",
-               t->kind == REAL ? 'f'
-               : t->uns        ? 'u'
-                               : 'i',
-               extended(t) ? 80 : t->size * 8);
+    return fmt("%c%d", t->kind == REAL ? 'f' : t->uns ? 'u' : 'i', extended(t) ? 80 : t->size * 8);
 }
 static void dump_node(Node *node, int depth) {
     for (Node *x = node; x; x = x->next) {

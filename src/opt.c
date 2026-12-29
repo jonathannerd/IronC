@@ -304,7 +304,7 @@ static void prune(Function *f) {
 static int discardable(Inst *i) {
     if (!i->dst || i->op == CALL || i->op == VAARG || i->op >= FETCH)
         return 0;
-    if (i->op == LOAD && i->type->vol)
+    if (i->op == LOAD && (i->type->vol || i->type->atomic))
         return 0;
     return 1;
 }

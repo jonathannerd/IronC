@@ -42,7 +42,7 @@ struct Param {
     Param *next;
 };
 struct Type {
-    int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor, atomic;
+    int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor, atomic, restricted;
     Type *base, *origin, *variants;
     Param *params;
     int variadic, unspecified, len, isunion, flexible;

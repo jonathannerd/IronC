@@ -243,7 +243,51 @@ static struct Encoding forms[] = {{"leaq", 141, 0, 1, 1},
                                   {"cvtss2sd", 0x0f5a, 243, 0, 1},
                                   {"cvtsd2ss", 0x0f5a, 242, 0, 1},
                                   {NULL, 0, 0, 0, 0}};
+// x87 instructions used by the extended-precision backend. Arithmetic
+// uses the implicit pair ST(1), ST(0), with the AT&T mnemonic order.
+static int x87(char *op) {
+    static struct {
+        char *name;
+        int code;
+    } pair[] = {{"fchs", 0xd9e0},   {"faddp", 0xdec1}, {"fmulp", 0xdec9},  {"fsubp", 0xdee1},
+                {"fsubrp", 0xdee9}, {"fdivp", 0xdef1}, {"fdivrp", 0xdef9}, {NULL, 0}};
+    for (int j = 0; pair[j].name; j++) {
+        if (eq(op, pair[j].name)) {
+            put(pair[j].code >> 8);
+            put(pair[j].code & 255);
+            return 1;
+        }
+    }
+    if (eq(op, "fucomip") || eq(op, "fstp")) {
+        int cmp = eq(op, "fucomip");
+        if (!eat('%') || !eq(word(), "st") || !eat('(') || integer() != cmp || !eat(')'))
+            bad("invalid x87 stack operand");
+        if (cmp && (!eat(',') || !eat('%') || !eq(word(), "st")))
+            bad("expected %st");
+        put(cmp ? 0xdf : 0xdd);
+        put(cmp ? 0xe9 : 0xd8);
+        return 1;
+    }
+    static struct {
+        char *name;
+        int code, field;
+    } memory[] = {{"fldt", 0xdb, 5},   {"fstpt", 0xdb, 7}, {"flds", 0xd9, 0},
+                  {"fldl", 0xdd, 0},   {"fstps", 0xd9, 3}, {"fstpl", 0xdd, 3},
+                  {"fildll", 0xdf, 5}, {"faddl", 0xdc, 0}, {NULL, 0, 0}};
+    for (int j = 0; memory[j].name; j++) {
+        if (eq(op, memory[j].name)) {
+            Operand *a = operand();
+            if (a->indirect || (a->kind != MEM && a->kind != RIP))
+                bad("expected x87 memory operand");
+            encode(0, 0, memory[j].code, memory[j].field, a);
+            return 1;
+        }
+    }
+    return 0;
+}
 static void instruction(char *op) {
+    if (*op == 'f' && x87(op))
+        return;
     if (eq(op, "ret")) {
         put(195);
         return;

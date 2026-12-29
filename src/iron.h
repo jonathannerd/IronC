@@ -100,7 +100,8 @@ enum {
     COMPARE,
     STACK_ALLOC,
     STACK_RESTORE,
-    STACK_MARK
+    STACK_MARK,
+    TRAP
 };
 struct Symbol {
     char *name;
@@ -109,7 +110,7 @@ struct Symbol {
     char *bytes;
     Reloc *relocs;
     Symbol *next, *param, *outer_vla;
-    int saved_stack, promotion, external_definition, tls;
+    int saved_stack, promotion, external_definition, tls, no_return;
     Token *inline_declaration;
     Symbol *owner;
 };
@@ -168,8 +169,8 @@ unsigned name_bucket(char *s);
 void *alloc(int n);
 char *slice(char *s, int n);
 char *fmt(char *format, ...);
-void fail(char *format, ...);
-void error(Token *at, char *format, ...);
+_Noreturn void fail(char *format, ...);
+_Noreturn void error(Token *at, char *format, ...);
 char *spelling(Token *t);
 Token *lex(char *name);
 Token *tokenize(char *name, char *p);

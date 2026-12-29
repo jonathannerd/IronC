@@ -6,5 +6,5 @@ typedef int jmp_buf[37];
 typedef long jmp_buf[25];
 #endif
 int setjmp(jmp_buf);
-void longjmp(jmp_buf, int);
+_Noreturn void longjmp(jmp_buf, int);
 #endif

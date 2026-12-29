@@ -192,7 +192,7 @@ static Type *complex_type(Type *base) {
     return base->size == 4 ? tcfloat : tcdouble;
 }
 typedef struct {
-    int internal, ext, alias, automatic, reg, inlined, align, tag, tls;
+    int internal, ext, alias, automatic, reg, inlined, align, tag, tls, no_return;
 } Specifiers;
 static int alignment(void);
 static Type *spec(void);
@@ -202,6 +202,8 @@ static Type *declaration_type(Specifiers *d) {
     for (;;) {
         if (d && take("inline"))
             d->inlined = 1;
+        else if (d && take("_Noreturn"))
+            d->no_return = 1;
         else if (d && take("_Thread_local"))
             d->tls++;
         else if (d && take("extern"))
@@ -433,7 +435,7 @@ static Type *suffix(Type *base) {
         Specifiers modifiers = {0};
         Type *param_base = declaration_type(&modifiers);
         if (modifiers.alias || modifiers.ext || modifiers.internal || modifiers.automatic ||
-            modifiers.inlined || modifiers.align || modifiers.tls)
+            modifiers.inlined || modifiers.align || modifiers.tls || modifiers.no_return)
             error(tok, "invalid parameter specifier");
         local_bound = PARAM_BOUND;
         p->declared = declarator(param_base, &p->name);
@@ -1782,6 +1784,8 @@ static Node **extents(Node **tail, Type *t) {
     return &(*tail)->next;
 }
 static void function_specifiers(Specifiers *d, Type *t, Token *name) {
+    if (d->no_return && (t->kind != FUNC || d->alias))
+        error(name, "_Noreturn requires a function");
     if (d->inlined && (t->kind != FUNC || d->alias || !strcmp(name->s, "main")))
         error(name, "invalid inline declaration");
     if (t->kind == FUNC && (d->reg || d->automatic || d->tls))
@@ -1794,7 +1798,7 @@ static Node *declaration(void) {
     Node *x = node(BLOCK, tvoid, NULL, NULL);
     if (d.tls && !internal && !ext)
         error(tok, "block thread storage requires static or extern");
-    if (d.tag && !d.inlined && !d.tls && take(";"))
+    if (d.tag && !d.inlined && !d.tls && !d.no_return && take(";"))
         return x;
     Node **tail = &x->a;
     do {
@@ -1834,6 +1838,8 @@ static Node *declaration(void) {
             if (internal || is("="))
                 error(name, "invalid block linkage declaration");
             Symbol *s = linked_symbol(name, t, 0, 1, d.tls);
+            if (d.no_return)
+                s->no_return = 1;
             if (d.inlined)
                 s->inline_declaration = name;
         } else if (internal) {
@@ -2074,7 +2080,7 @@ static Node *statement(void) {
         return x;
     }
     if (typename_start() || is("extern") || is("_Alignas") || is("typedef") || is("static") ||
-        is("register") || is("auto") || is("inline") || is("_Thread_local"))
+        is("register") || is("auto") || is("inline") || is("_Thread_local") || is("_Noreturn"))
         return declaration();
     if (take(";"))
         return node(BLOCK, tvoid, NULL, NULL);
@@ -2137,7 +2143,7 @@ Function *parse(Token *tokens) {
         int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
         if (d.reg || d.automatic)
             error(tok, "invalid storage class at file scope");
-        if (!d.inlined && !d.tls && take(";"))
+        if (!d.inlined && !d.tls && !d.no_return && take(";"))
             continue;
         int definition = 0;
         do {
@@ -2163,6 +2169,8 @@ Function *parse(Token *tokens) {
                 }
                 continue;
             }
+            if (d.no_return)
+                s->no_return = 1;
             if (d.inlined)
                 s->inline_declaration = name;
             if (ext || !d.inlined)

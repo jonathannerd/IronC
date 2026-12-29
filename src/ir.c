@@ -42,7 +42,7 @@ static int addr(Node *n) {
 }
 static int ended(void) {
     Inst *i = fun->last;
-    return i && (i->op == JUMP || i->op == BR || i->op == RET);
+    return i && (i->op == JUMP || i->op == BR || i->op == RET || i->op == TRAP);
 }
 static void jump(int dest) {
     if (!ended())
@@ -421,7 +421,10 @@ static int lower_node(Node *n) {
     if (op == RET && t->kind == RECORD && t->size % 8)
         x = snapshot(t, x);
     if (op == RET) {
-        emit(RET, t, x, 0);
+        if (fun->sym->no_return)
+            emit(TRAP, tvoid, 0, 0);
+        else
+            emit(RET, t, x, 0);
         return 0;
     }
     if (op == CAST && t->kind == VOID)
@@ -447,6 +450,12 @@ static int lower_node(Node *n) {
         call->argc = count;
         call->args = args;
         call->types = types;
+        // A direct call to a declared non-returning function has no normal
+        // successor. Keep parsing the remaining expression in a fresh block.
+        if (n->a->op == ADDR && n->a->a->op == VAR && n->a->a->sym->no_return) {
+            emit(TRAP, tvoid, 0, 0);
+            mark(label());
+        }
         return call->dst;
     }
     int y = lower_node(n->b);
@@ -473,6 +482,8 @@ void lower(Function *f) {
         f->frame = f->slots;
         mark(label());
         lower_node(f->body);
+        if (!ended() && f->sym->no_return)
+            emit(TRAP, tvoid, 0, 0);
         if (!ended()) {
             Type *t = f->sym->type->base;
             int x = t->kind == VOID ? 0 : constant(t, 0);
@@ -531,7 +542,8 @@ char *opname(int op) {
                             "atomic_compare_exchange",
                             "stack_alloc",
                             "stack_restore",
-                            "stack_mark"};
+                            "stack_mark",
+                            "trap"};
     return names[op - NUM];
 }
 void dump(Function *f) {

@@ -5,7 +5,7 @@ int hoisted;
 static int folded, simplified, reduced, branches, unreachable, dead;
 
 static int terminal(int op) {
-    return op == JUMP || op == BR || op == RET;
+    return op == JUMP || op == BR || op == RET || op == TRAP;
 }
 // Dense block indices are local to one function, while label numbers
 // span the whole file. Use a half-full table to avoid scanning all blocks
@@ -152,6 +152,8 @@ static void verify(Function *f) {
         }
         if (i->op == STORE && !i->y)
             fail("IR: store without value");
+        if (i->op == TRAP && (i->type != tvoid || i->dst || i->x || i->y))
+            fail("IR: invalid trap");
         if (i->op == RET && i->type != f->sym->type->base)
             fail("IR: incorrect return");
         if (i->op == CALL && (!i->from || i->from->kind != FUNC || i->from->base != i->type))

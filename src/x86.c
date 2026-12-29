@@ -529,6 +529,10 @@ static void instruction(Inst *i) {
         line("L%d:", i->yes);
         return;
     }
+    if (op == TRAP) {
+        line("  ud2");
+        return;
+    }
     if (op == JUMP) {
         line("  jmp L%d", i->yes);
         return;

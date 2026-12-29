@@ -1,8 +1,8 @@
 #ifndef _IRON_STDLIB
 #define _IRON_STDLIB
 #include <stddef.h>
-void exit(int);
-void abort(void);
+_Noreturn void exit(int);
+_Noreturn void abort(void);
 void *calloc(size_t, size_t);
 void *malloc(size_t);
 void *realloc(void *, size_t);

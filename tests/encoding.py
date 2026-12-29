@@ -83,7 +83,7 @@ for row in json.loads((build/'compile_commands.json').read_text()):
     if 'CMakeFiles/ironc.dir/' in row['command']:
         flags=[a for a in shlex.split(row['command']) if a.startswith(('-D','-I'))]
         cases.append((Path(row['file']),['-O1',*flags]))
-for f in sorted((root/'acceptance').glob('*/*.c'))+list((root/'runtime').glob('*.c'))+list((root/'tests').glob('abi*.c'))+[root/'tests/conversion.c',root/'tests/atomic.c',root/'tests/atomic_widths.c',root/'tests/atomic_records.c',root/'tests/atomic_real.c',root/'tests/vla.c',root/'tests/extended.c',root/'tests/complex.c',root/'tests/identifiers.c',root/'tests/tls_main.c',root/'tests/tls_data.c']:
+for f in sorted((root/'acceptance').glob('*/*.c'))+list((root/'runtime').glob('*.c'))+list((root/'tests').glob('abi*.c'))+[root/'tests/conversion.c',root/'tests/atomic.c',root/'tests/atomic_widths.c',root/'tests/atomic_records.c',root/'tests/atomic_real.c',root/'tests/noreturn.c',root/'tests/vla.c',root/'tests/extended.c',root/'tests/complex.c',root/'tests/identifiers.c',root/'tests/tls_main.c',root/'tests/tls_data.c']:
     if f.stem not in ('bad_break','missing_semi','unknown_name','const_write'):
         cases.extend([(f,['-O0']),(f,['-O1'])])
 with ThreadPoolExecutor(max_workers=3) as pool:

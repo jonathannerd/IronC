@@ -47,7 +47,7 @@ struct Type {
     Param *params;
     int variadic, unspecified, len, isunion, flexible;
     Field *fields;
-    int param_flags, star;
+    int param_flags, star, is_complex;
     Node *bound;
     Symbol *extent;
 };
@@ -85,6 +85,11 @@ enum {
     SWITCH,
     LITERAL,
     FNEG,
+    PAIR,
+    REAL_PART,
+    IMAG_PART,
+    CONJUGATE,
+    IR_REF,
     FETCH,
     FETCH_AND,
     FETCH_OR,
@@ -145,6 +150,7 @@ char *opname(int op);
 extern int darwin, verbose, void_return, long_double64;
 extern FILE *out;
 extern Type *tint;
+extern Type *twide;
 typedef struct ArenaMark {
     void *chunk;
     char *pool;
@@ -167,6 +173,12 @@ void option(char *s, char *arg);
 Function *parse(Token *tokens);
 long normalize(Type *t, unsigned long x);
 int evaluate(int op, Type *from, long a, long b, long *result);
+typedef struct {
+    Node *re, *im;
+} Parts;
+Parts components(Token *at, int op, Type *to, Parts a, Parts b);
+Node *constant_real_part(Node *x);
+void store_complex(Node *x, char *p);
 long constant_expr(Node *x);
 void store_extended(Node *x, char *p);
 int constant_truth(Node *x);

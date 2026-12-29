@@ -134,8 +134,116 @@ static long real_op(Node *x, long a, long b) {
     error(x->at, "invalid floating constant expression");
     return 0;
 }
+// Complex arithmetic is expanded once for both constant evaluation and IronIR.
+// Leaves are already evaluated scalar components. No side effects are duplicated.
+static Node *scalar(Token *at, int op, Type *t, Node *a, Node *b) {
+    Node *n = alloc(sizeof(Node));
+    n->op = op;
+    n->at = at;
+    n->type = t;
+    n->a = a;
+    n->b = b;
+    return n;
+}
+static Node *converted(Token *at, Type *t, Node *v) {
+    if (!v)
+        return scalar(at, NUM, t, NULL, NULL);
+    return t == v->type ? v : scalar(at, CAST, t, v, NULL);
+}
+Parts components(Token *at, int op, Type *to, Parts x, Parts y) {
+    Type *t = to->is_complex ? to->base : to;
+    Node *a = x.re, *b = x.im, *c = y.re, *d = y.im;
+    Parts z = {0};
+    if (op == PAIR) {
+        z.re = a;
+        z.im = c;
+    } else if (op == REAL_PART || op == IMAG_PART) {
+        z.re = op == REAL_PART ? a : b;
+    } else if (op == CAST && to->boolean) {
+        z.re = scalar(at, '|', to, converted(at, to, a), converted(at, to, b));
+    } else if (op == CAST) {
+        z.re = converted(at, t, a);
+        if (to->is_complex)
+            z.im = converted(at, t, b);
+    } else if (op == EQ || op == NE) {
+        Node *re = scalar(at, op, tint, a, c);
+        Node *im = scalar(at, op, tint, converted(at, a->type, b), converted(at, c->type, d));
+        z.re = scalar(at, op == EQ ? '&' : '|', tint, re, im);
+    } else if (op == FNEG || op == CONJUGATE) {
+        z.re = op == FNEG ? scalar(at, FNEG, t, a, NULL) : a;
+        z.im = scalar(at, FNEG, t, b, NULL);
+    } else if (op == '+' || op == '-') {
+        z.re = scalar(at, op, t, a, c);
+        z.im = !d ? b : b ? scalar(at, op, t, b, d) : op == '+' ? d : scalar(at, FNEG, t, d, NULL);
+    } else if (op == '*' && (!b || !d)) {
+        z.re = scalar(at, '*', t, a, c);
+        z.im = scalar(at, '*', t, b ? b : a, d ? d : c);
+    } else if (op == '/' && !d) {
+        z.re = scalar(at, '/', t, a, c);
+        z.im = scalar(at, '/', t, b, c);
+    } else if (op == '*' || op == '/') {
+        // x87's exponent range holds every finite product of two binary64
+        // components. Widen before squaring to avoid spurious zeros/infinities.
+        Type *w = op == '/' ? twide : t;
+        a = converted(at, w, a);
+        b = converted(at, w, b);
+        c = converted(at, w, c);
+        d = converted(at, w, d);
+        Node *ac = scalar(at, '*', w, a, c), *bd = scalar(at, '*', w, b, d);
+        Node *bc = scalar(at, '*', w, b, c), *ad = scalar(at, '*', w, a, d);
+        if (op == '*') {
+            z.re = scalar(at, '-', t, ac, bd);
+            z.im = scalar(at, '+', t, ad, bc);
+        } else {
+            Node *den = scalar(at, '+', w, scalar(at, '*', w, c, c), scalar(at, '*', w, d, d));
+            z.re = converted(at, t, scalar(at, '/', w, scalar(at, '+', w, ac, bd), den));
+            z.im = converted(at, t, scalar(at, '/', w, scalar(at, '-', w, bc, ad), den));
+        }
+    } else
+        error(at, "unsupported complex expression");
+    return z;
+}
+static Node *fold_part(Node *v) {
+    if (!v || v->op == NUM || extended(v->type))
+        return v;
+    Node *n = scalar(v->at, NUM, v->type, NULL, NULL);
+    n->val = constant_expr(v);
+    return n;
+}
+static Parts constant_parts(Node *x) {
+    Parts a = {0}, b = {0};
+    if (x->op == COND)
+        return constant_parts(constant_truth(x->a) ? x->b : x->c);
+    if (!x->a || (x->op != CAST && x->op != PAIR && x->op != CONJUGATE && x->op != FNEG &&
+                  x->op != REAL_PART && x->op != IMAG_PART && x->op != EQ && x->op != NE &&
+                  x->op != '+' && x->op != '-' && x->op != '*' && x->op != '/'))
+        error(x->at, "expected complex constant expression");
+    if (x->a->type->is_complex)
+        a = constant_parts(x->a);
+    else
+        a.re = fold_part(x->a);
+    if (x->b) {
+        if (x->b->type->is_complex)
+            b = constant_parts(x->b);
+        else
+            b.re = fold_part(x->b);
+    }
+    Parts z = components(x->at, x->op, x->type, a, b);
+    z.re = fold_part(z.re);
+    z.im = fold_part(z.im);
+    return z;
+}
+Node *constant_real_part(Node *x) {
+    return constant_parts(x).re;
+}
+void store_complex(Node *x, char *p) {
+    Parts z = constant_parts(x);
+    int size = x->type->base->size;
+    memcpy(p, &z.re->val, size);
+    memcpy(p + size, &z.im->val, size);
+}
 long constant_expr(Node *x) {
-    if (extended(x->type))
+    if (extended(x->type) || x->type->is_complex)
         error(x->at, "expected a scalar constant representable in one word");
     if (x->op == NUM)
         return normalize(x->type, x->val);
@@ -147,6 +255,8 @@ long constant_expr(Node *x) {
         return constant_truth(x->a) && constant_truth(x->b);
     if (x->op == LOR)
         return constant_truth(x->a) || constant_truth(x->b);
+    if (x->a->type->is_complex || (x->b && x->b->type->is_complex))
+        return constant_real_part(x)->val;
     if (extended(x->a->type))
         return extended_operand(x);
     long a = constant_expr(x->a);

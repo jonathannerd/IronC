@@ -103,3 +103,18 @@ PairOverlay pair_overlay(PairOverlay v) {
     v.words[0] -= v.words[1];
     return v;
 }
+float _Complex complex_narrow(double _Complex x, float _Complex y) {
+    return x - y;
+}
+double _Complex complex_sum(int n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    double _Complex z = 0;
+    for (int i = 0; i < n; i++) {
+        float _Complex a = va_arg(ap, float _Complex);
+        double _Complex b = va_arg(ap, double _Complex);
+        z += a + b;
+    }
+    va_end(ap);
+    return z;
+}

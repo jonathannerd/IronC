@@ -2,7 +2,8 @@
 #include <errno.h>
 Type *tint, *tlong, *tuint, *tulong, *tchar, *tvoid;
 static Type *tdouble, *tld, *tfloat, *tbool, *tschar, *tll, *tull;
-static Type *tshort, *tuchar, *tushort;
+static Type *tshort, *tuchar, *tushort, *tcfloat, *tcdouble;
+Type *twide;
 static Token *tok;
 static Function *fn;
 static Symbol *func_name;
@@ -140,10 +141,10 @@ static Node *statement(void);
 static Type *declarator(Type *base, Token **name);
 static int typename_start(void) {
     Binding *b = lookup(tok->s);
-    return (b && b->alias) || is("_Atomic") || is("_Bool") || is("double") || is("float") ||
-           is("struct") || is("union") || is("enum") || is("int") || is("char") || is("long") ||
-           is("short") || is("unsigned") || is("signed") || is("void") || is("const") ||
-           is("volatile");
+    return (b && b->alias) || is("_Atomic") || is("_Complex") || is("_Bool") || is("double") ||
+           is("float") || is("struct") || is("union") || is("enum") || is("int") || is("char") ||
+           is("long") || is("short") || is("unsigned") || is("signed") || is("void") ||
+           is("const") || is("volatile");
 }
 static Type *qualify(Type *t, int ro, int vol) {
     if (!ro && !vol)
@@ -166,15 +167,39 @@ static Type *record(void);
 int extended(Type *t) {
     return t && t->kind == REAL && t->size == 16;
 }
+// Complex values have the layout and ABI of a pair of corresponding reals.
+// They remain arithmetic scalars for conversions, initializers and operators.
+static Type *pair_type(Type *base) {
+    Type *t = type(RECORD, base->size * 2, 0);
+    t->is_complex = 1;
+    t->origin = t;
+    t->base = base;
+    t->align = base->align;
+    t->fields = alloc(sizeof(Field));
+    t->fields->next = alloc(sizeof(Field));
+    t->fields->name = "$real";
+    t->fields->next->name = "$imag";
+    t->fields->type = t->fields->next->type = base;
+    t->fields->next->offset = base->size;
+    return t;
+}
+static Type *complex_type(Type *base) {
+    if (base->kind != REAL || base->flavor == 3)
+        error(tok, "expected float or double complex component");
+    return base->size == 4 ? tcfloat : tcdouble;
+}
 static Type *spec(void) {
     Type *t = NULL;
-    int ro = 0, vol = 0, atomic = 0, u = 0, sg = 0, n = 0, sh = 0, l = 0;
+    int imaginary = 0, ro = 0, vol = 0, atomic = 0, u = 0, sg = 0, n = 0, sh = 0, l = 0;
     for (;;) {
         if (take("const"))
             ro = 1;
         else if (take("volatile"))
             vol = 1;
-        else if (take("_Atomic")) {
+        else if (take("_Complex")) {
+            if (imaginary++)
+                error(tok, "duplicate complex specifier");
+        } else if (take("_Atomic")) {
             atomic = 1;
             if (take("(")) {
                 if (t || u || n || sh || l || sg)
@@ -234,6 +259,8 @@ static Type *spec(void) {
             : l    ? (u ? tulong : tlong)
             : sh   ? (u ? tushort : tshort)
                    : (u ? tuint : tint);
+    if (imaginary)
+        t = complex_type(t);
     if (atomic) {
         if (t->atomic || (t->kind != INT && t->kind != PTR))
             error(tok, "only integer and pointer atomics supported");
@@ -254,21 +281,21 @@ static Type *decaytype(Type *t) {
 static int fixed_bound(Node *x) {
     if (x->op == NUM)
         return 1;
-    if (x->op == CAST || x->op == FNEG)
+    if (x->op == CAST || x->op == FNEG || x->op == REAL_PART || x->op == IMAG_PART ||
+        x->op == CONJUGATE)
         return fixed_bound(x->a);
     if (x->op == COND || x->op == LAND || x->op == LOR) {
         if (!fixed_bound(x->a))
             return 0;
-        long v = constant_expr(x->a);
-        if (x->a->type->kind == REAL)
-            v = (unsigned long)v << (x->a->type->size == 4 ? 33 : 1);
+        int v = constant_truth(x->a);
         if (x->op == COND)
             return fixed_bound(v ? x->b : x->c);
         if ((x->op == LAND && !v) || (x->op == LOR && v))
             return 1;
         return fixed_bound(x->b);
     }
-    if ((x->op < 256 && strchr("+-*/%&|^<>", x->op)) || (x->op >= EQ && x->op <= SHR))
+    if (x->op == PAIR || (x->op < 256 && strchr("+-*/%&|^<>", x->op)) ||
+        (x->op >= EQ && x->op <= SHR))
         return fixed_bound(x->a) && fixed_bound(x->b);
     return 0;
 }
@@ -438,6 +465,12 @@ static Node *cast(Node *x, Type *t) {
         return x;
     if ((x->type->kind == REAL && t->kind == PTR) || (t->kind == REAL && x->type->kind == PTR))
         error(tok, "invalid pointer and floating conversion");
+    if (t->kind != VOID && (t->is_complex || x->type->is_complex)) {
+        Type *other = t->is_complex ? x->type : t;
+        if (!other->is_complex && other->kind != INT && other->kind != REAL)
+            error(tok, "invalid complex conversion");
+        return node(CAST, t, x, NULL);
+    }
     if (t->kind != VOID && (x->type->kind == RECORD || t->kind == RECORD) &&
         (x->type->kind != t->kind || x->type->origin != t->origin))
         error(tok, "incompatible aggregate conversion");
@@ -453,6 +486,8 @@ static Type *promote(Type *t) {
     return t->kind == INT && (t->size < 4 || (t->bits && t->bits < 32)) ? tint : t;
 }
 static Type *common(Type *a, Type *b) {
+    if (a->is_complex || b->is_complex)
+        return complex_type(common(a->is_complex ? a->base : a, b->is_complex ? b->base : b));
     a = promote(a);
     b = promote(b);
     if (a->kind == REAL || b->kind == REAL) {
@@ -523,10 +558,19 @@ static Node *binary(int op, Node *a, Node *b) {
         return node(op, v, a, b);
     if (u->kind == VOID || v->kind == VOID)
         error(tok, "void operand");
-    if (u->kind == RECORD || v->kind == RECORD)
+    if ((u->kind == RECORD && !u->is_complex) || (v->kind == RECORD && !v->is_complex))
         error(tok, "non-scalar operand");
     if (op == LAND || op == LOR)
-        return node(op, tint, a, b);
+        return node(op, tint, u->is_complex ? cast(a, tbool) : a,
+                    v->is_complex ? cast(b, tbool) : b);
+    if (u->is_complex || v->is_complex) {
+        int equality = op == EQ || op == NE;
+        if (u->kind == PTR || v->kind == PTR || (!equality && (op >= 256 || !strchr("+-*/", op))))
+            error(tok, "invalid complex operator");
+        Type *t = common(u, v);
+        return node(op, equality ? tint : t, cast(a, u->is_complex ? t : t->base),
+                    cast(b, v->is_complex ? t : t->base));
+    }
     if (op == '+' && v->kind == PTR && u->kind != PTR)
         return binary(op, b, a);
     if ((op == '+' || op == '-') && u->kind == PTR) {
@@ -576,6 +620,11 @@ static Node *update(Node *x, int op, Node *y, int post) {
     r->post = post;
     r->arithmetic = m->type;
     return r;
+}
+static Node *increment(Node *x, int op, int post) {
+    if (x->type->is_complex)
+        error(tok, "invalid complex increment");
+    return update(x, op, num(1, tint), post);
 }
 static int compatible(Type *a, Type *b) {
     if (a == b)
@@ -996,6 +1045,8 @@ static Type *record(void) {
     return t;
 }
 static Field *field(Type *t, Token *name) {
+    if (t->is_complex)
+        error(name, "complex values have no named fields");
     Field *f = member(t, name->s);
     if (f)
         return f;
@@ -1044,9 +1095,9 @@ static Node *postfix(Node *x) {
             Field *f = field(x->type, ident());
             x = offset_node(x, qualify(f->type, x->type->ro, x->type->vol), f->offset);
         } else if (take("++"))
-            x = update(x, '+', num(1, tint), 1);
+            x = increment(x, '+', 1);
         else if (take("--"))
-            x = update(x, '-', num(1, tint), 1);
+            x = increment(x, '-', 1);
         else
             return x;
     }
@@ -1085,6 +1136,25 @@ static Node *literal(Type *t) {
     return x;
 }
 static Node *unary(void) {
+    if (take("__iron_complex")) {
+        need("(");
+        Node *a = decay(expr(2));
+        need(",");
+        Node *b = decay(expr(2));
+        need(")");
+        Type *t = complex_type(common(a->type, b->type));
+        return node(PAIR, t, cast(a, t->base), cast(b, t->base));
+    }
+    if (is("__iron_real") || is("__iron_imag") || is("__iron_conj")) {
+        int op = is("__iron_real") ? REAL_PART : is("__iron_imag") ? IMAG_PART : CONJUGATE;
+        tok = tok->next;
+        need("(");
+        Node *a = decay(expr(2));
+        need(")");
+        if (!a->type->is_complex)
+            error(tok, "expected complex value");
+        return node(op, op == CONJUGATE ? a->type : a->type->base, a, NULL);
+    }
     if (take("__iron_fence")) {
         need("(");
         Node *order = expr(2);
@@ -1217,22 +1287,22 @@ static Node *unary(void) {
         return binary(EQ, unary(), num(0, tint));
     if (take("-")) {
         Node *x = unary();
-        if (x->type->kind == REAL)
+        if (x->type->kind == REAL || x->type->is_complex)
             return node(FNEG, x->type, x, NULL);
         return binary('-', num(0, tint), x);
     }
     if (take("+")) {
         Node *x = decay(unary());
-        if (x->type->kind != REAL && x->type->kind != INT)
+        if (!x->type->is_complex && x->type->kind != REAL && x->type->kind != INT)
             error(tok, "expected arithmetic operand");
         return node(CAST, promote(x->type), x, NULL);
     }
     if (take("~"))
         return binary('^', num(-1, tint), unary());
     if (take("++"))
-        return update(unary(), '+', num(1, tint), 0);
+        return increment(unary(), '+', 0);
     if (take("--"))
-        return update(unary(), '-', num(1, tint), 0);
+        return increment(unary(), '-', 0);
     return postfix(atom());
 }
 struct Operator {
@@ -1249,6 +1319,8 @@ static struct Operator ops[] = {{",", ',', 1},   {"=", '=', 2},   {"+=", '+', 2}
                                 {"*", '*', 13},  {"/", '/', 13},  {"%", '%', 13},  {NULL, 0, 0}};
 static Node *scalar_condition(Node *x) {
     x = decay(x);
+    if (x->type->is_complex)
+        return cast(x, tbool);
     if (x->type->kind == VOID || x->type->kind == RECORD)
         error(x->at, "expected scalar condition");
     return x;
@@ -1378,7 +1450,7 @@ static int string_initializer(Type *t, Token *p) {
 static Init *element(Init *tail, Type *t, int off, Node *pending) {
     if (!pending && (is("{") || string_initializer(t, tok)))
         return initializer(tail, t, off);
-    if (t->kind == ARRAY || t->kind == RECORD) {
+    if (t->kind == ARRAY || (t->kind == RECORD && !t->is_complex)) {
         if (t->kind == RECORD) {
             if (!pending)
                 pending = expr(2);
@@ -1480,7 +1552,7 @@ static Init *initializer(Init *tail, Type *t, int off) {
             index++;
             if (index > max)
                 max = index;
-        } else if (t->kind == RECORD) {
+        } else if (t->kind == RECORD && !t->is_complex) {
             int named = take(".");
             if (named)
                 f = field(t, ident());
@@ -1534,6 +1606,10 @@ static void static_init(Symbol *s) {
     for (Init *i = head.next; i; i = i->next) {
         if (i->offset < 0 || i->type->size > s->type->size - i->offset)
             error(tok, "invalid static initializer");
+        if (i->type->is_complex) {
+            store_complex(i->value, s->bytes + i->offset);
+            continue;
+        }
         if (extended(i->type)) {
             store_extended(i->value, s->bytes + i->offset);
             continue;
@@ -1963,6 +2039,9 @@ static void init_types(Token *tokens) {
     tld = type(REAL, long_double64 ? 8 : 16, 0);
     tld->flavor = 3;
     tfloat = type(REAL, 4, 0);
+    tcfloat = pair_type(tfloat);
+    tcdouble = pair_type(tdouble);
+    twide = long_double64 ? type(REAL, 16, 0) : tld;
     tint = type(INT, 4, 0);
     tuint = type(INT, 4, 1);
     tlong = type(INT, 8, 0);

@@ -124,7 +124,7 @@ int object_home(Function *fun, Type *t) {
 }
 // Capture a by-value aggregate at its evaluation point, including a
 // padded final eightbyte so register moves never read past a C object.
-static int snapshot(Type *t, int src) {
+static int temporary(Type *t) {
     Symbol *s = alloc(sizeof(Symbol));
     s->type = t;
     s->name = "aggregate.tmp";
@@ -132,9 +132,48 @@ static int snapshot(Type *t, int src) {
     s->offset = object_home(fun, t);
     Inst *p = value(ADDR, ptr(t), 0, 0);
     p->sym = s;
-    emit(STORE, t, p->dst, src);
     return p->dst;
 }
+static int snapshot(Type *t, int src) {
+    int home = temporary(t);
+    emit(STORE, t, home, src);
+    return home;
+}
+static int imag_addr(int home, Type *t) {
+    return word_op('+', home, constant(tlong, t->base->size), ptr(t->base));
+}
+static Node *reference(Type *t, int id) {
+    Node *x = alloc(sizeof(Node));
+    x->op = IR_REF;
+    x->type = t;
+    x->val = id;
+    return x;
+}
+static Parts split_value(Type *t, int id) {
+    Parts p = {0};
+    if (!t)
+        return p;
+    if (!t->is_complex) {
+        p.re = reference(t, id);
+        return p;
+    }
+    p.re = reference(t->base, value(LOAD, t->base, id, 0)->dst);
+    p.im = reference(t->base, value(LOAD, t->base, imag_addr(id, t), 0)->dst);
+    return p;
+}
+static int complex_op(Token *at, int op, Type *t, Type *left, int x, Type *right, int y) {
+    Parts a = split_value(left, x), b = split_value(right, y);
+    Parts z = components(at, op, t, a, b);
+    int re = lower_node(z.re);
+    if (!z.im)
+        return re;
+    int im = lower_node(z.im);
+    int home = temporary(t);
+    emit(STORE, t->base, home, re);
+    emit(STORE, t->base, imag_addr(home, t), im);
+    return home;
+}
+
 static int lower_node(Node *n) {
     if (!n)
         return 0;
@@ -142,6 +181,8 @@ static int lower_node(Node *n) {
         mark(label());
     Type *t = n->type;
     int op = n->op;
+    if (op == IR_REF)
+        return n->val;
     if (op == NUM) {
         int id = constant(t, n->val);
         fun->last->exponent = n->exponent;
@@ -151,6 +192,8 @@ static int lower_node(Node *n) {
         return addr(n->a);
     if (op == VAR || op == DEREF || op == LITERAL) {
         int a = addr(n);
+        if (t->is_complex)
+            return snapshot(t, a);
         if (t->kind == ARRAY || t->kind == FUNC || t->kind == RECORD)
             return a;
         int raw = value(LOAD, storage(t), a, 0)->dst;
@@ -257,12 +300,20 @@ static int lower_node(Node *n) {
     if (op == '=' || op == UPDATE) {
         int a = addr(n->a), old = 0;
         if (op == UPDATE) {
-            old = value(LOAD, storage(t), a, 0)->dst;
+            old = t->is_complex ? snapshot(t, a) : value(LOAD, storage(t), a, 0)->dst;
             if (t->bits)
                 old = extract_bits(t, old, t->shift);
         }
         int b = lower_node(n->b);
-        if (op == UPDATE) {
+        if (op == UPDATE && n->arithmetic->is_complex) {
+            Type *u = n->arithmetic, *lhs = t->is_complex ? u : u->base;
+            int x = old;
+            if (t != lhs)
+                x = complex_op(n->at, CAST, lhs, t, x, NULL, 0);
+            b = complex_op(n->at, n->val, u, lhs, x, n->b->type, b);
+            if (t != u)
+                b = complex_op(n->at, CAST, t, u, b, NULL, 0);
+        } else if (op == UPDATE) {
             Type *u = n->arithmetic;
             int lhs = old;
             if (t != u) {
@@ -330,6 +381,8 @@ static int lower_node(Node *n) {
     int y = lower_node(n->b);
     if (op == ',')
         return y;
+    if (t->is_complex || n->a->type->is_complex || (n->b && n->b->type->is_complex))
+        return complex_op(n->at, op, t, n->a->type, x, n->b ? n->b->type : NULL, y);
     Inst *i = value(op, t, x, y);
     i->from = n->a->type;
     return i->dst;
@@ -387,6 +440,11 @@ char *opname(int op) {
                             "switch",
                             "literal",
                             "fneg",
+                            "complex",
+                            "real",
+                            "imag",
+                            "conj",
+                            "ref",
                             "atomic_fetch_add",
                             "atomic_fetch_and",
                             "atomic_fetch_or",
@@ -411,9 +469,10 @@ void dump(Function *f) {
             if (i->dst)
                 fprintf(out, "v%d = ", i->dst);
             fprintf(out, "%s.%c%d", opname(i->op),
-                    i->type->kind == REAL ? 'f'
-                    : i->type->uns        ? 'u'
-                                          : 'i',
+                    i->type->is_complex     ? 'c'
+                    : i->type->kind == REAL ? 'f'
+                    : i->type->uns          ? 'u'
+                                            : 'i',
                     extended(i->type) ? 80 : i->type->size * 8);
             if (i->op == NUM && extended(i->type))
                 fprintf(out, " %04x:%016lx", i->exponent, (unsigned long)i->val);
@@ -450,6 +509,8 @@ static char *describe(Type *t) {
         return fmt("%s[%d]", describe(t->base), t->len);
     if (t->kind == FUNC)
         return fmt("fn -> %s", describe(t->base));
+    if (t->is_complex)
+        return fmt("complex %s", describe(t->base));
     if (t->kind == RECORD)
         return fmt("%s(%d)", t->isunion ? "union" : "struct", t->size);
     if (t->boolean)

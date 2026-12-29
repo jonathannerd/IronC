@@ -62,6 +62,17 @@ with tempfile.TemporaryDirectory() as tmp:
     int main(void){char buf[offsetof(struct R, a[1].x)];return sizeof buf;}''',24)
     reject('#include <stddef.h>\nstruct T{unsigned x:3;}; int f(void){return offsetof(struct T,x);}')
     check(pathlib.Path(__file__).with_name('extended.c').read_text())
+    check(pathlib.Path(__file__).with_name('complex.c').read_text())
+    for bad in ['int _Complex z;', 'double _Complex _Complex z;', '_Complex z;',
+                'double _Complex z; int f(void){return z<0;}',
+                'double _Complex z; int f(void){return z&1;}',
+                'double _Complex z; int f(void){return z++;}',
+                'float _Complex z; int f(void){return --z;}',
+                'float _Complex z; void *f(void){return (void*)z;}',
+                'double _Complex f(int *p){return (double _Complex)p;}',
+                'double _Complex f(void); double _Complex z=f();',
+                'const double _Complex z; void f(void){z=2;}']:
+        reject(bad)
     check('double y=1.5L; int main(void){return y!=1.5;}')
     reject('long long double x;')
     reject('long float x;')

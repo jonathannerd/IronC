@@ -149,7 +149,7 @@ static Real80 evaluate80(Node *x) {
     if (x->op == COND)
         return evaluate80(constant_truth(x->a) ? x->b : x->c);
     if (x->op == CAST)
-        return evaluate80(x->a);
+        return evaluate80(x->a->type->is_complex ? constant_real_part(x->a) : x->a);
     if (x->op == FNEG) {
         Real80 r = evaluate80(x->a);
         r.sign ^= 1;

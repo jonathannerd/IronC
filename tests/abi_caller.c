@@ -1,4 +1,5 @@
 #include "abi.h"
+void *memcpy(void *, const void *, unsigned long);
 int main(void) {
     Mixed p = {2.5, -4};
     Mixed q = adjust(p, 0.5, 12);
@@ -52,5 +53,19 @@ int main(void) {
     PairOverlay result_pair = pair_overlay(pair);
     if (result_pair.words[0] != 42 || result_pair.words[1] != 1)
         return 16;
+    double parts[2] = {3.25, -4.5};
+    float small[2] = {1.5f, 2.75f};
+    double _Complex z;
+    float _Complex sub;
+    memcpy(&z, parts, sizeof z);
+    memcpy(&sub, small, sizeof sub);
+    float _Complex diff = complex_narrow(z, sub);
+    memcpy(small, &diff, sizeof diff);
+    if (small[0] != 1.75f || small[1] != -7.25f)
+        return 17;
+    double _Complex answer = complex_sum(4, sub, z, sub, z, sub, z, diff, z);
+    memcpy(parts, &answer, sizeof answer);
+    if (parts[0] != 19.25 || parts[1] != -17)
+        return 18;
     return 0;
 }

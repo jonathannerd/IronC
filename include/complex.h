@@ -1,0 +1,14 @@
+#ifndef _IRON_COMPLEX
+#define _IRON_COMPLEX
+#define complex _Complex
+#define CMPLX(x, y) __iron_complex((double)(x), (double)(y))
+#define CMPLXF(x, y) __iron_complex((float)(x), (float)(y))
+#define _Complex_I CMPLXF(0, 1)
+#define I _Complex_I
+#define creal(z) __iron_real((double _Complex)(z))
+#define cimag(z) __iron_imag((double _Complex)(z))
+#define conj(z) __iron_conj((double _Complex)(z))
+#define crealf(z) __iron_real((float _Complex)(z))
+#define cimagf(z) __iron_imag((float _Complex)(z))
+#define conjf(z) __iron_conj((float _Complex)(z))
+#endif

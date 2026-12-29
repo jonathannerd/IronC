@@ -56,3 +56,5 @@ long double varied(int n, ...);
 Wrapped wrap(Wrapped v);
 Overlay overlay(Overlay v);
 PairOverlay pair_overlay(PairOverlay v);
+float _Complex complex_narrow(double _Complex x, float _Complex y);
+double _Complex complex_sum(int n, ...);

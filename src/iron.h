@@ -118,7 +118,11 @@ struct Node {
     int op;
     Type *type;
     Token *at;
-    Node *a, *b, *c, *d, *next, *case_next;
+    Node *a, *b, *c, *d, *next;
+    union {
+        Node *case_next;
+        Node **cases;
+    };
     Symbol *sym;
     long val;
     int label, end, post, exponent;

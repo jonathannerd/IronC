@@ -262,6 +262,69 @@ static int atomic_update(Node *n) {
     mark(done);
     return n->post ? old : desired;
 }
+static void test_case(Type *t, int op, int x, long key, int yes, int no) {
+    int y = constant(t, key);
+    Inst *cmp = value(op, tint, x, y);
+    cmp->from = t;
+    Inst *br = emit(BR, tint, cmp->dst, 0);
+    br->yes = yes;
+    br->no = no;
+}
+// A dense dispatch has already excluded values outside its interval.
+// Every leaf then has a unique destination. Sparse leaves must still
+// check equality because the input may fall in a gap between labels.
+static void dispatch(Type *t, int x, Node **cases, int n, int miss, int dense) {
+    if (!dense && n <= 4) {
+        for (int k = 0; k < n; ++k) {
+            int next = k + 1 == n ? miss : label();
+            test_case(t, EQ, x, cases[k]->val, cases[k]->label, next);
+            if (next != miss)
+                mark(next);
+        }
+        return;
+    }
+    int mid = n / 2;
+    int left = dense && mid == 1 ? cases[0]->label : label();
+    int right = dense && n - mid == 1 ? cases[mid]->label : label();
+    test_case(t, '<', x, cases[mid]->val, left, right);
+    if (!dense || mid > 1) {
+        mark(left);
+        dispatch(t, x, cases, mid, miss, dense);
+    }
+    if (!dense || n - mid > 1) {
+        mark(right);
+        dispatch(t, x, cases + mid, n - mid, miss, dense);
+    }
+}
+static void lower_switch(Node *n) {
+    int x = lower_node(n->a);
+    Type *t = n->a->type;
+    int miss = n->label ? n->label : n->end;
+    if (!opt || n->val < 8) {
+        for (Node *p = n->c; p; p = p->case_next) {
+            int next = label();
+            test_case(t, EQ, x, p->val, p->label, next);
+            mark(next);
+        }
+        jump(miss);
+        return;
+    }
+    Node **cases = n->cases;
+    int count = n->val;
+    unsigned long span = (unsigned long)cases[count - 1]->val - (unsigned long)cases[0]->val;
+    int dense = span == (unsigned long)count - 1;
+    if (dense) {
+        // Unsigned subtraction rejects inputs below the low endpoint by
+        // wrapping, including when the interval crosses signed zero.
+        Type *u = t->size == 8 ? tulong : tuint;
+        int low = constant(u, normalize(u, cases[0]->val));
+        int offset = word_op('-', x, low, u);
+        int inside = label();
+        test_case(u, '<', offset, count, inside, miss);
+        mark(inside);
+    }
+    dispatch(t, x, cases, count, miss, dense);
+}
 static int lower_node(Node *n) {
     if (!n)
         return 0;
@@ -316,18 +379,7 @@ static int lower_node(Node *n) {
         return 0;
     }
     if (op == SWITCH) {
-        int x = lower_node(n->a);
-        Type *tst = n->a->type;
-        for (Node *p = n->c; p; p = p->case_next) {
-            int y = constant(tst, p->val), next = label();
-            Inst *cmp = value(EQ, tint, x, y);
-            cmp->from = tst;
-            Inst *br = emit(BR, tint, cmp->dst, 0);
-            br->yes = p->label;
-            br->no = next;
-            mark(next);
-        }
-        jump(n->label ? n->label : n->end);
+        lower_switch(n);
         lower_node(n->b);
         mark(n->end);
         return 0;

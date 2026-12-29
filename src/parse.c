@@ -1940,6 +1940,32 @@ static Node *controlled(void) {
         error(tok, "variable array requires compound statement");
     return body;
 }
+// Order the dispatch table independently of the statement list. The label
+// numbers break ties in source order for deterministic duplicate diagnostics.
+static int signed_case(const void *a, const void *b) {
+    Node *x = *(Node *const *)a, *y = *(Node *const *)b;
+    if (x->val == y->val)
+        return (x->label > y->label) - (x->label < y->label);
+    return x->val > y->val ? 1 : -1;
+}
+static int unsigned_case(const void *a, const void *b) {
+    Node *x = *(Node *const *)a, *y = *(Node *const *)b;
+    if (x->val == y->val)
+        return signed_case(a, b);
+    return (unsigned long)x->val > (unsigned long)y->val ? 1 : -1;
+}
+static void order_cases(Node *s) {
+    if (s->val < 2)
+        return;
+    s->cases = alloc(s->val * sizeof(Node *));
+    int count = 0;
+    for (Node *p = s->c; p; p = p->case_next)
+        s->cases[count++] = p;
+    qsort(s->cases, count, sizeof(Node *), s->a->type->uns ? unsigned_case : signed_case);
+    for (int j = 1; j < count; ++j)
+        if (s->cases[j]->val == s->cases[j - 1]->val)
+            error(s->cases[j]->at, "duplicate case");
+}
 static Node *statement(void) {
     if (take("_Static_assert")) {
         assertion();
@@ -1963,6 +1989,7 @@ static Node *statement(void) {
         switch_node = x;
         x->end = brk = label();
         x->b = controlled();
+        order_cases(x);
         switch_node = old;
         break_vla = old_break;
         switch_vla = old_switch;
@@ -1978,9 +2005,7 @@ static Node *statement(void) {
         n->label = label();
         if (take("case")) {
             n->val = normalize(switch_node->a->type, constant_expr(expr(2)));
-            for (Node *p = switch_node->c; p; p = p->case_next)
-                if (p->val == n->val)
-                    error(tok, "duplicate case");
+            switch_node->val++;
             n->case_next = switch_node->c;
             switch_node->c = n;
         } else {

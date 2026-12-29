@@ -68,7 +68,7 @@ Only the explicit `--fetch` option downloads missing workload archives. The scri
 
 ## Language and runtime coverage
 
-The supported C17 subset includes integer and real arithmetic, pointers, function pointers, structs, unions, bit-fields, anonymous members, flexible array members, designated initializers, compound literals, generic selections, alignment, variadics, limited sequentially consistent atomics and variable-length arrays. String literals accept UTF-8, UTF-16, UTF-32 and wide prefixes. The default long double uses the x87 extended format with 64 significand bits in a 16-byte object. The compiler evaluates finite extended constants without relying on host long double. Complex types, thread-local storage and complete standard library coverage remain open.
+The supported C17 subset includes integer and real arithmetic, pointers, function pointers, structs, unions, bit-fields, anonymous members, flexible array members, designated initializers, compound literals, generic selections, alignment, variadics, sequentially consistent integer and pointer atomics and variable-length arrays. String literals accept UTF-8, UTF-16, UTF-32 and wide prefixes. The default long double uses the x87 extended format with 64 significand bits in a 16-byte object. The compiler evaluates finite extended constants without relying on host long double. Complex types, thread-local storage and complete standard library coverage remain open.
 
 Try a multidimensional array parameter, observe its dynamic stack operations and compare the optimized frames.
 

@@ -32,11 +32,15 @@ for _ in range(1024):
     dates.add(epoch+timedelta(seconds=rng.randint(-62135596800,253402300799)))
 stamps=[]
 rows=[]
+formatted=[]
 for dt in sorted(dates):
     span=dt-epoch
     stamps.append(span.days*86400+span.seconds)
     rows.append((dt.year,dt.month,dt.day,dt.hour,dt.minute,dt.second,
                  dt.isoweekday()%7,dt.timetuple().tm_yday))
+    iso,week,weekday=dt.isocalendar()
+    formatted.append((f'{dt.year:04}-{dt.month:02}-{dt.day:02} {dt.hour:02}:{dt.minute:02}:{dt.second:02} '
+                      f'{iso:04}-W{week:02}-{weekday} {iso%100:02} {dt:%U %W %j} +0000 UTC').encode())
 src='''#include <time.h>
 #include <unistd.h>
 static long times[]={'''+','.join(f'{n}L' for n in stamps)+'''};
@@ -47,6 +51,9 @@ int main(void) {
     int v[]={t.tm_year+1900,t.tm_mon+1,t.tm_mday,t.tm_hour,t.tm_min,t.tm_sec,t.tm_wday,t.tm_yday+1};
     if(write(1,v,sizeof(v))!=sizeof(v)) return 2;
     if(mktime(&t)!=times[i]) return 3;
+    char buffer[80];
+    size_t n=strftime(buffer,sizeof buffer,"%F %T %G-W%V-%u %g %U %W %j %z %Z",&t);
+    if(!n || write(1,buffer,n)!=n) return 4;
   }
   return 0;
 }
@@ -55,7 +62,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     work=Path(tmp)
     (work/'dates.c').write_text(src)
     for level in ('-O0','-O1'):
-        for file in (root/'tests/calendar.c',work/'dates.c'):
+        for file in (root/'tests/calendar.c',root/'tests/time_format.c',work/'dates.c'):
             exe=work/file.stem
             cmd=[cc,'--linux-static','--ld='+str(build/'iron-ld'),level,'--verify-each',
                  '-fintegrated-as',file,root/'runtime/calendar.c',build/'libiron.a','-o',exe]
@@ -63,11 +70,16 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             assert (r.returncode,r.stdout,r.stderr)==(0,b'',b''),r
             r=subprocess.run([*prefix,exe],capture_output=True,timeout=30)
             assert not r.returncode and not r.stderr,(file,r.returncode,r.stderr[:500])
-            if file.stem=='calendar':
+            if file.stem!='dates':
                 assert not r.stdout
             else:
-                actual=list(struct.iter_unpack('<8i',r.stdout))
-                assert len(actual)==len(rows),(len(actual),len(rows))
-                for stamp,a,b in zip(stamps,actual,rows):
-                    assert a==b,(stamp,a,b)
-        print(level,len(rows),'UTC dates, inverse timestamps, normalization and range checks passed')
+                offset=0
+                for stamp,row,text in zip(stamps,rows,formatted):
+                    actual=struct.unpack_from('<8i',r.stdout,offset)
+                    assert actual==row,(stamp,actual,row)
+                    offset+=32
+                    value=r.stdout[offset:offset+len(text)]
+                    assert value==text,(stamp,value,text)
+                    offset+=len(text)
+                assert offset==len(r.stdout),(offset,len(r.stdout))
+        print(level,len(rows),'UTC dates, formatted weeks, inverse timestamps, range and buffer checks passed')

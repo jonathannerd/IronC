@@ -82,3 +82,205 @@ time_t mktime(struct tm *t) {
     time_t seconds = days * 86400 + 3600L * t->tm_hour + 60L * t->tm_min + t->tm_sec;
     return gmtime_r(&seconds, t) ? seconds : -1;
 }
+
+// C-locale calendar formatting. Reserve the terminator when opening the
+// buffer so that neither nested composite formats nor padding can overrun it.
+typedef struct {
+    char *data;
+    size_t used, limit;
+} DateText;
+static int character(DateText *s, char c) {
+    if (s->used == s->limit)
+        return 0;
+    s->data[s->used++] = c;
+    return 1;
+}
+static int text(DateText *s, const char *name, int abbreviated) {
+    for (int j = 0; name[j] && (!abbreviated || j < 3); ++j)
+        if (!character(s, name[j]))
+            return 0;
+    return 1;
+}
+static int digits(DateText *s, long value, int width, int space) {
+    unsigned long v = value < 0 ? 0UL - (unsigned long)value : (unsigned long)value;
+    char number[24];
+    int n = 0;
+    do {
+        number[n++] = '0' + v % 10;
+        v /= 10;
+    } while (v);
+    if (value < 0 && !character(s, '-'))
+        return 0;
+    while (n < width)
+        number[n++] = space ? ' ' : '0';
+    while (n)
+        if (!character(s, number[--n]))
+            return 0;
+    return 1;
+}
+// The Thursday of an ISO week determines its year. Its zero-based
+// day number divided by seven then gives the zero-based week.
+static long iso_value(const struct tm *t, int week) {
+    long year = (long)t->tm_year + 1900;
+    long thursday = (long)t->tm_yday + 3 - ((long)t->tm_wday + 6) % 7;
+    if (thursday < 0) {
+        --year;
+        thursday += 365 + leap(year);
+    } else if (thursday >= 365 + leap(year)) {
+        thursday -= 365 + leap(year);
+        ++year;
+    }
+    return week ? thursday / 7 + 1 : year;
+}
+static int format_date(DateText *s, const char *format, const struct tm *t) {
+    static const char *days[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
+                                 "Thursday", "Friday", "Saturday"};
+    static const char *months[] = {"January",   "February", "March",    "April",
+                                   "May",       "June",     "July",     "August",
+                                   "September", "October",  "November", "December"};
+    while (*format) {
+        char c = *format++;
+        if (c != '%') {
+            if (!character(s, c))
+                return 0;
+            continue;
+        }
+        c = *format++;
+        if (c == 'E' || c == 'O')
+            c = *format++;
+        int width = 2;
+        long value = 0;
+        const char *part = NULL;
+        switch (c) {
+        case '%':
+        case 't':
+        case 'n':
+            if (!character(s, c == 't' ? '\t' : c == 'n' ? '\n' : '%'))
+                return 0;
+            continue;
+        case 'a':
+        case 'A':
+            if ((unsigned)t->tm_wday >= 7 || !text(s, days[t->tm_wday], c == 'a'))
+                return 0;
+            continue;
+        case 'b':
+        case 'B':
+        case 'h':
+            if ((unsigned)t->tm_mon >= 12 || !text(s, months[t->tm_mon], c != 'B'))
+                return 0;
+            continue;
+        case 'p':
+            if (!text(s, t->tm_hour < 12 ? "AM" : "PM", 0))
+                return 0;
+            continue;
+        case 'z':
+        case 'Z':
+            if (t->tm_isdst >= 0 && !text(s, c == 'z' ? "+0000" : "UTC", 0))
+                return 0;
+            continue;
+        case 'c':
+            part = "%a %b %e %T %Y";
+            break;
+        case 'x':
+        case 'D':
+            part = "%m/%d/%y";
+            break;
+        case 'X':
+        case 'T':
+            part = "%H:%M:%S";
+            break;
+        case 'F':
+            part = "%Y-%m-%d";
+            break;
+        case 'r':
+            part = "%I:%M:%S %p";
+            break;
+        case 'R':
+            part = "%H:%M";
+            break;
+        case 'Y':
+            value = (long)t->tm_year + 1900;
+            width = 4;
+            break;
+        case 'y':
+            value = (t->tm_year % 100 + 100) % 100;
+            break;
+        case 'C':
+            value = floor_div((long)t->tm_year + 1900, 100);
+            break;
+        case 'm':
+            value = (long)t->tm_mon + 1;
+            break;
+        case 'd':
+        case 'e':
+            value = t->tm_mday;
+            break;
+        case 'H':
+            value = t->tm_hour;
+            break;
+        case 'I':
+            value = ((long)t->tm_hour + 11) % 12 + 1;
+            break;
+        case 'M':
+            value = t->tm_min;
+            break;
+        case 'S':
+            value = t->tm_sec;
+            break;
+        case 'j':
+            value = (long)t->tm_yday + 1;
+            width = 3;
+            break;
+        case 'w':
+            value = t->tm_wday;
+            width = 1;
+            break;
+        case 'u':
+            value = t->tm_wday ? t->tm_wday : 7;
+            width = 1;
+            break;
+        case 'U':
+            value = ((long)t->tm_yday + 7 - t->tm_wday) / 7;
+            break;
+        case 'W':
+            value = ((long)t->tm_yday + 7 - ((long)t->tm_wday + 6) % 7) / 7;
+            break;
+        case 'g':
+            value = (iso_value(t, 0) % 100 + 100) % 100;
+            break;
+        case 'G':
+            value = iso_value(t, 0);
+            width = 4;
+            break;
+        case 'V':
+            value = iso_value(t, 1);
+            break;
+        default:
+            return 0;
+        }
+        if (part ? !format_date(s, part, t) : !digits(s, value, width, c == 'e'))
+            return 0;
+    }
+    return 1;
+}
+size_t strftime(char *dest, size_t capacity, const char *format, const struct tm *t) {
+    if (!capacity)
+        return 0;
+    DateText s = {dest, 0, capacity - 1};
+    if (!format_date(&s, format, t))
+        return 0;
+    dest[s.used] = 0;
+    return s.used;
+}
+char *asctime(const struct tm *t) {
+    static char buffer[26];
+    if (strftime(buffer, sizeof buffer, "%a %b %e %T %Y\n", t) != 25) {
+        errno = EOVERFLOW;
+        return NULL;
+    }
+    return buffer;
+}
+char *ctime(const time_t *clock) {
+    struct tm *t = localtime(clock);
+    return t ? asctime(t) : NULL;
+}

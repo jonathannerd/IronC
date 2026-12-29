@@ -90,6 +90,7 @@ enum {
     IMAG_PART,
     CONJUGATE,
     IR_REF,
+    DIV_SCALE,
     FETCH,
     FETCH_AND,
     FETCH_OR,

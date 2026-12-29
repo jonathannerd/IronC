@@ -189,6 +189,16 @@ Parts components(Token *at, int op, Type *to, Parts x, Parts y) {
         b = converted(at, w, b);
         c = converted(at, w, c);
         d = converted(at, w, d);
+        // There is no wider format for long double. Normalize the largest
+        // denominator component to about one, using a representable power
+        // of two. Applying the same factor to both operands cancels it out.
+        if (op == '/' && extended(t)) {
+            Node *scale = scalar(at, DIV_SCALE, w, c, d);
+            a = scalar(at, '*', w, a, scale);
+            b = scalar(at, '*', w, b, scale);
+            c = scalar(at, '*', w, c, scale);
+            d = scalar(at, '*', w, d, scale);
+        }
         Node *ac = scalar(at, '*', w, a, c), *bd = scalar(at, '*', w, b, d);
         Node *bc = scalar(at, '*', w, b, c), *ad = scalar(at, '*', w, a, d);
         if (op == '*') {

@@ -385,6 +385,11 @@ static int lower_node(Node *n) {
         return complex_op(n->at, op, t, n->a->type, x, n->b ? n->b->type : NULL, y);
     Inst *i = value(op, t, x, y);
     i->from = n->a->type;
+    // This synthetic leaf is shared by both halves of a single quotient.
+    if (op == DIV_SCALE) {
+        n->op = IR_REF;
+        n->val = i->dst;
+    }
     return i->dst;
 }
 void lower(Function *f) {
@@ -445,6 +450,7 @@ char *opname(int op) {
                             "imag",
                             "conj",
                             "ref",
+                            "div_scale",
                             "atomic_fetch_add",
                             "atomic_fetch_and",
                             "atomic_fetch_or",

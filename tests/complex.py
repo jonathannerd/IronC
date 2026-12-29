@@ -43,6 +43,15 @@ for tag, kind, suffix, width, span in [
         inputs.append((pair(a, b, rng.randint(-span, span)),
                        pair(c, d, rng.randint(-span, span))))
     expressions = [f"({x}){op}({y})" for x, y in inputs for op in "+-*/"]
+    ordinary_count=len(inputs)
+    if tag=="l":
+        # The quotient fits x87 even though the squares overflow or underflow.
+        for i in range(128):
+            e=rng.randint(9000,16000)*rng.choice((-1,1))
+            a=pair(2*i+3,-7*i-5,e+rng.randint(-100,100))
+            b=pair(1,rng.choice((1,-1)),e)
+            expressions.append(f"({a})/({b})")
+            inputs.append((a,b))
     ty = f"{kind} _Complex"
     for label, values in [("a", [x for x,y in inputs]), ("b", [y for x,y in inputs]),
                           ("fold", expressions)]:
@@ -55,10 +64,12 @@ for tag, kind, suffix, width, span in [
     }}
     """
     main += f"for(int i=0;i<{len(expressions)};i++) emit{tag}(fold{tag}[i]);\n"
-    main += f"for(int j=0;j<{len(inputs)};j++) {{\n"
+    main += f"for(int j=0;j<{ordinary_count};j++) {{\n"
     for op in "+-*/":
         main += f"emit{tag}(a{tag}[j]{op}b{tag}[j]);\n"
     main += "}\n"
+    if len(inputs)>ordinary_count:
+        main += f"for (int i={ordinary_count};i<{len(inputs)};i++) emit{tag}(a{tag}[i]/b{tag}[i]);\n"
     fields += [(kind, phase, expr, width*2) for phase in ("folded", "executed")
                for expr in expressions]
 

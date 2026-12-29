@@ -157,6 +157,17 @@ static Real80 evaluate80(Node *x) {
         r.sign ^= 1;
         return r;
     }
+    if (x->op == DIV_SCALE) {
+        Real80 a = evaluate80(x->a), b = evaluate80(x->b);
+        int e = a.sig ? a.exp : -16383;
+        if (b.sig && b.exp > e)
+            e = b.exp;
+        if (e < -16383)
+            e = -16383;
+        if (e > 16382)
+            e = 16382;
+        return normalized(HIGH, -e, 0);
+    }
     if (!x->a || !x->b || x->op >= 256 || !strchr("+-*/", x->op))
         error(x->at, "expected extended constant expression");
     Real80 a = evaluate80(x->a), b = evaluate80(x->b);

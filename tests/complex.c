@@ -55,6 +55,12 @@ static long double complex totals(int n, ...) {
     va_end(ap);
     return z;
 }
+#define UNIT_RATIO(x) (CMPLXL((x), (x)) / CMPLXL((x), -(x)))
+static long double complex ratios[] = {UNIT_RATIO(0x1p12000L), UNIT_RATIO(0x1p-12000L),
+                                       UNIT_RATIO(0x1p-16445L), UNIT_RATIO(0x1p16383L)};
+static long double complex ratio(long double x) {
+    return UNIT_RATIO(x);
+}
 int main(void) {
     if (table[0] != CMPLX(1, 2) || table[1] != 25 || table[2] != I || table[3] != CMPLX(-4, 3) ||
         table[4] != 6 || table[5] != 7 || table[6] != -I || imag != 6 || real != 1.25L || !truth ||
@@ -98,5 +104,13 @@ int main(void) {
     for (int j = 0; j < 20; j++)
         if (swap(q) - swap(q) != 0)
             return 11;
+    long double exponents[] = {0x1p12000L, 0x1p-12000L, 0x1p-16445L, 0x1p16383L};
+    for (int j = 0; j < 4; j++)
+        if (ratios[j] != I || ratio(exponents[j]) != I)
+            return 12;
+    volatile long double n = 0x1p12000L;
+    long double complex high = n + n * I;
+    if (high / high != 1)
+        return 13;
     return 0;
 }

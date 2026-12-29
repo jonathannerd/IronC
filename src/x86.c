@@ -326,6 +326,30 @@ static void extended_op(Inst *i) {
         line("  leaq -%d(%%rbp), %%rax", i->result);
         return;
     }
+    if (op == DIV_SCALE) {
+        // E is the larger biased exponent. The scale factor has explicit
+        // integer bit 1 and exponent max(1, 2*bias - E), including E=0.
+        int have_max = label(), normal = label();
+        line("  movzwq 8(%%rax), %%rdx");
+        line("  movzwq 8(%%rcx), %%rcx");
+        line("  andl $32767, %%edx");
+        line("  andl $32767, %%ecx");
+        line("  cmpl %%ecx, %%edx");
+        line("  jae L%d", have_max);
+        line("  movl %%ecx, %%edx");
+        line("L%d:", have_max);
+        line("  movl $32766, %%eax");
+        line("  subl %%edx, %%eax");
+        line("  cmpl $1, %%eax");
+        line("  jge L%d", normal);
+        line("  movl $1, %%eax");
+        line("L%d:", normal);
+        line("  movq %%rax, -%d(%%rbp)", i->result - 8);
+        line("  movabsq $%ld, %%rax", (long)(1UL << 63));
+        line("  movq %%rax, -%d(%%rbp)", i->result);
+        line("  leaq -%d(%%rbp), %%rax", i->result);
+        return;
+    }
     if (op == LOAD || op == FNEG) {
         line("  fldt (%%rax)");
         if (op == FNEG)

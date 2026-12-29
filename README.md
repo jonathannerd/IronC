@@ -34,6 +34,8 @@ Supply one or more .c, .o or .a files to link, or one .c file for a compile-only
 | `-O0`, `-O1` | Stack-based default or optimized code |
 | `--verify-each`, `--opt-report`, `-v` | Extra pass checks, optimization counts and tool trace |
 | `-fvoid-return` | Allow a void return expression in a void function |
+| `-mcx16`, `-mno-cx16` | Enable or disable 16-byte atomic records. Requires CMPXCHG16B and writable, 16-byte aligned storage. Off by default. |
+| `-ffreestanding` | Set __STDC_HOSTED__ to zero, as in --linux-static and the compile-only ELF compiler. |
 | `-mlong-double-64` | Use binary64 for long double. This changes the ABI. Avoid calls requiring the normal x86 extended type. |
 
 ## Independent ELF path
@@ -70,7 +72,9 @@ Only the explicit `--fetch` option downloads missing workload archives. The scri
 
 The supported C17 subset includes integer, real and complex arithmetic, pointers, function pointers, structs, unions, bit-fields, anonymous members, flexible array members, designated initializers, compound literals, generic selections, alignment, variadics, _Noreturn functions, variable-length arrays and sequentially consistent atomics for integers, pointers, float, double and records of 1, 2, 4 or 8 bytes. String literals accept UTF-8, UTF-16, UTF-32 and wide prefixes. The default long double uses the x87 extended format with 64 significand bits in a 16-byte object. The compiler evaluates finite extended constants without relying on host long double. All three complex precisions use the corresponding real component format. The bundled complex.h includes constructors, component access and conjugation. It lacks the full complex math library.
 
-Identifiers support UTF-8 and universal character names. The lexer processes C17 trigraphs, digraphs and line splices. IronC resolves inline linkage at the end of the translation unit and can call an external definition without inlining. Thread-local objects currently require Linux x86-64 and the local-exec TLS model. The standalone runtime initializes one thread and has no thread creation library. Standard library coverage is partial.
+Identifiers support UTF-8 and universal character names. The lexer processes C17 trigraphs, digraphs and line splices. IronC resolves inline linkage at the end of the translation unit and can call an external definition without inlining. Thread-local objects currently require Linux x86-64 and the local-exec TLS model. The standalone runtime initializes one thread and has no thread creation library. The parser preserves restrict on pointer typedefs and array parameters. It does not infer extra aliasing facts for optimization. Standard library coverage is partial.
+
+The Linux library now includes qsort, bsearch, timespec_get and Gregorian time conversion. Local time is always UTC. The compiler expands __DATE__ and __TIME__ in UTC. For reproducible timestamps, run the hosted compiler with `SOURCE_DATE_EPOCH=0` or another nonnegative Unix timestamp through year 9999.
 
 Try a multidimensional array parameter, observe its dynamic stack operations and compare the optimized frames.
 

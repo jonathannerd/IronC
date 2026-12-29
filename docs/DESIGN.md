@@ -126,3 +126,34 @@ These wall times include other test activity on the host and vary with system lo
 ## Character encodings
 
 Source literals use UTF-8. Adjacent tokens are scanned first to pick the common prefix, then decoded into the requested code units. A numeric escape writes one unit. A universal character name names a scalar. For U+1F642 the UTF-16 encoder subtracts 0x10000 and splits the result into ten-bit halves, yielding 0xd83d and 0xde42. A UTF-16 string can contain both, but a char16_t character constant must fit one unit. Invalid UTF-8, surrogate scalar values and out-of-range escapes are diagnosed. Decoding and concatenation take linear work in the literal bytes. The target uses 32-bit signed wchar_t, 16-bit unsigned char16_t and 32-bit unsigned char32_t. The runtime currently supplies wcslen and wcscmp.
+
+## Wide atomic records
+
+With -mcx16 the parser raises a 16-byte atomic record's alignment to 16. The two halves of an ordinary record can still be unaligned. The IR keeps an addressable snapshot for values returned from loads and exchanges. CMPXCHG16B compares the expected RDX:RAX pair with memory and writes RCX:RBX on success. For a load, both register pairs start at zero. Either memory was zero and remains zero or a failed comparison returns the observed bits. This operation needs writable memory even for reads. A failed store or exchange retries with the new observation. Compare-exchange instead updates the caller's expected pair. MOV and POP preserve the success flag until SETE reads it. RBX must survive the function call. The feature is opt-in because a baseline x86-64 CPU may lack this instruction.
+
+## Switch dispatch and branch selection
+
+The parser converts case labels to the promoted control type and sorts a separate pointer array. The comparison never subtracts signed keys. Label numbers break ties in source order, so two equal converted keys diagnose the later label even when the host qsort is unstable. For example, -1 and 4294967295U collide for an unsigned int switch. The body stays in source order for fallthrough. The standalone runtime uses an in-place binary max heap for qsort. Sifting after removing each maximum costs O(log n) comparisons, so sorting takes O(n log n) comparisons and constant auxiliary space. The parser uses O(n) extra pointers.
+
+At -O1 a switch with at least eight cases splits at the middle sorted key. Sparse leaves compare up to four keys before falling back to default. A contiguous range first checks the unsigned offset. For -4 through 3, the offset of -5 wraps to UINT_MAX and fails the bound of eight. Within the range a binary split always identifies a unique label, so the leaves need no equality test. Dispatch requires O(log n) comparisons, O(n) code and O(log n) compiler recursion depth. The -O0 path retains a linear equality chain. Across tests/switches.py the largest comparison depth fell from 128 to 8 for dense switches and 129 to 9 for sparse switches.
+
+When an integer comparison feeds only the following branch, instruction selection uses the processor flags directly. A second use would need the comparison value, so a linear operand count guards the transformation. A literal can join the comparison only when signed 32-bit extension gives the same 64-bit value. For instance, unsigned 4294967295 must stay in a register. If the positive destination is the next label, the code inverts the condition and jumps only to the other destination. Floating comparisons keep their unordered handling.
+
+### Switch measurements
+
+Run `python3 scripts/switch_cost.py build-sort/ironc build-flags/ironc` for the two Release builds at d0302cf and 7ae035e. On the Apple M4, both use -O1 --verify-each -fintegrated-as. The script measures one function's ELF .text, compilation of 16 functions to a Linux object and execution of 2,097,152 hosted x86-64 lookups via Rosetta. Half the lookups miss. Each program was warmed up, then timed three times in alternating order with the checksum verified. Timings include process startup.
+
+| Keys and build | Text bytes | Compile ms | Run ms |
+|---|---:|---|---|
+| Dense, d0302cf | 9,523 | 23.76, 24.09, 24.39 | 110.99, 109.84, 109.98 |
+| Dense, 7ae035e | 4,662 | 17.90, 17.34, 17.30 | 16.23, 17.31, 15.47 |
+| Sparse, d0302cf | 9,523 | 23.70, 24.15, 23.84 | 110.24, 110.51, 110.21 |
+| Sparse, 7ae035e | 5,529 | 19.34, 19.51, 19.81 | 17.95, 16.63, 19.24 |
+
+The intermediate tree-only version at bcf053c grew dense text to 9,586 bytes and sparse text to 11,234 bytes. Fusing branches recovered the extra space in this example. The measurements apply only to this workload and machine.
+
+## UTC calendar and translation timestamps
+
+The Linux runtime uses UTC for both local and universal time. Each 400-year Gregorian cycle has 146,097 days. The calendar first divides by complete cycles, then removes centuries, four-year blocks and years. It caps the final century and year indices at three so the last day of a leap cycle stays in that cycle. Integer division must round down for negative seconds. At timestamp −1 the day is −1 and the second of day is 86,399. Truncation toward zero would place it on January 1. The inverse normalizes months first and combines the other fields in signed 64-bit arithmetic. Both paths use bounded work and reject years that cannot fit tm_year. There is no daylight saving or time zone database.
+
+The preprocessor captures one UTC timestamp per driver invocation. The hosted build optionally accepts SOURCE_DATE_EPOCH, a decimal count from 0 through 253402300799. Guest tools use the emulated clock. Logical filenames affect __FILE__, conditional directives and diagnostics. The original physical path still controls relative includes.

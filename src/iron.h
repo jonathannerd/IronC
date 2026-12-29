@@ -99,7 +99,7 @@ struct Symbol {
     char *bytes;
     Reloc *relocs;
     Symbol *next, *param, *outer_vla;
-    int saved_stack;
+    int saved_stack, promotion;
 };
 struct Node {
     int op;
@@ -175,7 +175,7 @@ int pp_eval(Token *tokens);
 typedef struct Block Block;
 struct Block {
     Inst *start, *end;
-    int rank, idom;
+    int rank, idom, child, sibling;
     char *front;
     int succ[2], count, *pred, npred, live;
 };

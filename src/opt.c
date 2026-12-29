@@ -119,6 +119,8 @@ static void verify_stack(Graph *g) {
     }
 }
 static void verify(Function *f) {
+    ArenaMark scratch;
+    mark_arena(&scratch);
     Graph *g = graph(f);
     int dynamic = 0;
     Type **types = alloc(count_slots(f) * sizeof(Type *));
@@ -162,6 +164,7 @@ static void verify(Function *f) {
     }
     if (dynamic)
         verify_stack(g);
+    rewind_arena(&scratch);
 }
 static int *uses(Function *f) {
     int *u = alloc(count_slots(f) * sizeof(int));
@@ -259,6 +262,8 @@ static void fold(Function *f, int final) {
     }
 }
 static void prune(Function *f) {
+    ArenaMark scratch;
+    mark_arena(&scratch);
     Graph *g = graph(f);
     int *queue = alloc(g->n * sizeof(int));
     int end = 1;
@@ -284,6 +289,7 @@ static void prune(Function *f) {
             unreachable++;
     }
     *p = NULL;
+    rewind_arena(&scratch);
 }
 static int discardable(Inst *i) {
     if (!i->dst || i->op == CALL || i->op == VAARG || i->op >= FETCH)
@@ -293,6 +299,8 @@ static int discardable(Inst *i) {
     return 1;
 }
 static void eliminate(Function *f) {
+    ArenaMark scratch;
+    mark_arena(&scratch);
     int *u = uses(f);
     int changed = 1;
     while (changed) {
@@ -312,6 +320,7 @@ static void eliminate(Function *f) {
                 p = &i->next;
         }
     }
+    rewind_arena(&scratch);
 }
 void optimize(Function *f) {
     long before = 0, after = 0;

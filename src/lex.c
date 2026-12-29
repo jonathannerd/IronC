@@ -36,6 +36,7 @@ void mark_arena(ArenaMark *mark) {
     mark->left = left;
 }
 void rewind_arena(ArenaMark *mark) {
+    int used = mark->left - (chunks == mark->chunk ? left : 0);
     while (chunks != mark->chunk) {
         Chunk *chunk = chunks;
         chunks = chunk->prev;
@@ -44,8 +45,8 @@ void rewind_arena(ArenaMark *mark) {
     }
     pool = mark->pool;
     left = mark->left;
-    if (left)
-        memset(pool, 0, left);
+    if (used)
+        memset(pool, 0, used);
 }
 void release_arena(void) {
     ArenaMark start = {0};

@@ -202,6 +202,27 @@ with tempfile.TemporaryDirectory() as tmp:
     ssa=run(cc,'--emit-ssa',loops,stdout=None).stdout
     assert b'phi.i32 [B' in ssa
     cases+=1
+    # Only 'live' reaches a read. 'local' is overwritten on every path.
+    check('''int join(int a,int b) {
+        int local, live;
+        if(a){local=3;live=2;} else {local=4;live=7;}
+        local=10;
+        if(b) return local*live;
+        return 0;
+    }
+    int main(void){return join(0,1)+join(1,1)+join(1,0);}''',90)
+    ir=run(cc,'--emit-ssa','unit.c',stdout=None).stdout
+    assert ir.count(b'phi.i32 [B')==1,ir
+    cases+=1
+    # A loop both reads and writes its old version. One path performs a swap.
+    check('''int main(void){
+        int a=2,b=3;
+        for(int i=0;i<6;i++){
+            if(i%2){int t=a;a=b;b=t;}else{a+=b;b++;}
+        }
+        return a*10+b;
+    }''',115)
+
     check('''static inline int add(register int a){return a+__func__[0]-'a';}
     #line 40 "virtual.c"
     int main(void){return add(__LINE__)+(__FILE__[0]=='v');}''',41)

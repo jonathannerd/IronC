@@ -50,6 +50,8 @@ static void dominance(Graph *g) {
     }
     for (int j = 1; j < g->n; j++) {
         Block *x = &b[j];
+        x->sibling = b[x->idom].child;
+        b[x->idom].child = j;
         if (x->npred < 2)
             continue;
         for (int p = 0; p < x->npred; p++) {
@@ -67,112 +69,171 @@ static Inst *make(int op, Type *t, int dst, int x) {
     return i;
 }
 typedef struct Variable Variable;
-struct Variable {
-    Symbol *sym;
-    Type *type;
-    int old, limit;
-    Symbol **address;
-    Inst **phis;
+typedef struct Site Site;
+typedef struct Change Change;
+struct Site {
+    int block;
+    Site *next;
 };
-static int memory_ref(Variable *v, Inst *i) {
-    return v->sym && i->x && i->x < v->limit && v->address[i->x / 8] == v->sym;
+struct Variable {
+    int key, local, version;
+    Type *type;
+    Site *definitions, *reads;
+    Variable *next;
+};
+struct Change {
+    Variable *variable;
+    int previous;
+    Change *next;
+};
+typedef struct {
+    Graph *graph;
+    int limit;
+    Variable **map;
+    int *queue, *live, *defined, *placed;
+} Promotion;
+
+static void record_site(Site **list, int j) {
+    if (*list && (*list)->block == j)
+        return;
+    Site *s = alloc(sizeof(Site));
+    s->block = j;
+    s->next = *list;
+    *list = s;
 }
-static int defines(Variable *v, Inst *i) {
-    if (v->sym)
-        return i->op == STORE && memory_ref(v, i);
-    return i->dst == v->old;
+static Variable *lookup_variable(Promotion *p, int id, int local) {
+    if (!id || id / 8 >= p->limit)
+        return NULL;
+    Variable *v = p->map[id / 8];
+    return v && v->local == local ? v : NULL;
 }
-static void rename_tree(Graph *g, int j, Variable *v, int version) {
-    Block *b = &g->blocks[j];
-    if (v->phis[j])
-        version = v->phis[j]->dst;
-    for (Inst *i = b->start->next; i != b->end->next; i = i->next) {
-        if (i->op == PHI)
-            continue;
-        if (v->old) {
-            if (i->x == v->old)
-                i->x = version;
-            if (i->y == v->old)
-                i->y = version;
+static void record_read(Variable *v, int j) {
+    if (v && (!v->definitions || v->definitions->block != j))
+        record_site(&v->reads, j);
+}
+// Collect uses that can see a definition from outside the block. A read
+// after a local definition cannot make the incoming value live.
+static void sites(Promotion *p) {
+    Graph *g = p->graph;
+    for (int j = 0; j < g->n; j++) {
+        Block *b = &g->blocks[j];
+        for (Inst *i = b->start->next; i != b->end->next; i = i->next) {
+            record_read(lookup_variable(p, i->x, 0), j);
+            record_read(lookup_variable(p, i->y, 0), j);
             for (int k = 0; k < i->argc; k++)
-                if (i->args[k] == v->old)
-                    i->args[k] = version;
+                record_read(lookup_variable(p, i->args[k], 0), j);
+            if (i->op == LOAD)
+                record_read(lookup_variable(p, i->x, 1), j);
+            Variable *v =
+                i->op == STORE ? lookup_variable(p, i->x, 1) : lookup_variable(p, i->dst, 0);
+            if (v)
+                record_site(&v->definitions, j);
         }
-        if (defines(v, i)) {
-            if (v->sym) {
-                i->op = MOVE;
-                i->x = i->y;
-                i->y = 0;
+    }
+}
+static void place_phis(Promotion *p, Variable *v) {
+    Graph *g = p->graph;
+    int *queue = p->queue, end = 0, tag = v->key;
+    // Reuse the block tables for each variable using its unique slot index.
+    for (Site *s = v->definitions; s; s = s->next)
+        p->defined[s->block] = tag;
+    for (Site *s = v->reads; s; s = s->next) {
+        p->live[s->block] = tag;
+        queue[end++] = s->block;
+    }
+    for (int k = 0; k < end; k++) {
+        Block *b = &g->blocks[queue[k]];
+        for (int l = 0; l < b->npred; l++) {
+            int j = b->pred[l];
+            if (p->live[j] != tag && p->defined[j] != tag) {
+                p->live[j] = tag;
+                queue[end++] = j;
             }
-            version = i->dst = slot(g->fn, 8, 8);
-        } else if (i->op == LOAD && memory_ref(v, i)) {
+        }
+    }
+    // Iterated dominance frontier, restricted to live-in blocks.
+    end = 0;
+    for (Site *s = v->definitions; s; s = s->next)
+        queue[end++] = s->block;
+    for (int k = 0; k < end; k++) {
+        Block *b = &g->blocks[queue[k]];
+        for (int j = 0; j < g->n; j++) {
+            if (!b->front[j] || p->live[j] != tag || p->placed[j] == tag)
+                continue;
+            p->placed[j] = tag;
+            Block *to = &g->blocks[j];
+            Inst *phi = make(PHI, v->type, slot(g->fn, 8, 8), 0);
+            phi->result = tag;
+            phi->argc = to->npred;
+            phi->args = alloc(phi->argc * sizeof(int));
+            phi->incoming = alloc(phi->argc * sizeof(int));
+            for (int l = 0; l < phi->argc; l++)
+                phi->incoming[l] = g->blocks[to->pred[l]].start->yes;
+            phi->next = to->start->next;
+            to->start->next = phi;
+            phi_count++;
+            if (p->defined[j] != tag)
+                queue[end++] = j;
+        }
+    }
+}
+static void save_version(Change **log, Variable *v, int version) {
+    Change *c = alloc(sizeof(Change));
+    c->variable = v;
+    c->previous = v->version;
+    c->next = *log;
+    *log = c;
+    v->version = version;
+}
+static void rename_operand(Promotion *p, int *id) {
+    Variable *v = lookup_variable(p, *id, 0);
+    if (v)
+        *id = v->version;
+}
+// Rename all variables in one dominator-tree walk. Roll back just the
+// changes made here, so siblings see the same incoming versions.
+static void rename_tree(Promotion *p, int j) {
+    Graph *g = p->graph;
+    Block *b = &g->blocks[j];
+    Change *log = NULL;
+    for (Inst *i = b->start->next; i != b->end->next; i = i->next) {
+        if (i->op == PHI) {
+            save_version(&log, p->map[i->result], i->dst);
+            continue;
+        }
+        Variable *local = lookup_variable(p, i->x, 1);
+        Variable *v = lookup_variable(p, i->dst, 0);
+        rename_operand(p, &i->x);
+        rename_operand(p, &i->y);
+        for (int k = 0; k < i->argc; k++)
+            rename_operand(p, &i->args[k]);
+        if (local && i->op == STORE) {
+            v = local;
             i->op = MOVE;
-            i->x = version;
+            i->x = i->y;
+            i->y = 0;
+        } else if (local && i->op == LOAD) {
+            i->op = MOVE;
+            i->x = local->version;
+        }
+        if (v) {
+            i->dst = slot(g->fn, 8, 8);
+            save_version(&log, v, i->dst);
         }
     }
     for (int k = 0; k < b->count; k++) {
-        int dest = b->succ[k];
-        Inst *phi = v->phis[dest];
-        if (!phi)
-            continue;
-        Block *to = &g->blocks[dest];
-        for (int p = 0; p < to->npred; p++)
-            if (to->pred[p] == j)
-                phi->args[p] = version;
-    }
-    for (int k = 1; k < g->n; k++)
-        if (g->blocks[k].idom == j)
-            rename_tree(g, k, v, version);
-}
-static void promote_one(Graph *g, Variable *v) {
-    int *work = alloc(g->n * sizeof(int));
-    char *seen = alloc(g->n);
-    v->phis = alloc(g->n * sizeof(Inst *));
-    int end = 0;
-    for (int j = 0; j < g->n; j++) {
-        Block *b = &g->blocks[j];
-        for (Inst *i = b->start->next; i != b->end; i = i->next) {
-            if (defines(v, i)) {
-                seen[j] = 1;
-                work[end++] = j;
-                break;
-            }
-        }
-    }
-    if (!end)
-        return;
-    // Iterated dominance frontier (Cytron et al.).
-    for (int k = 0; k < end; k++) {
-        Block *b = &g->blocks[work[k]];
-        for (int j = 0; j < g->n; j++) {
-            if (!b->front[j] || v->phis[j])
+        Block *to = &g->blocks[b->succ[k]];
+        for (int l = 0; l < to->npred; l++) {
+            if (to->pred[l] != j)
                 continue;
-            Block *to = &g->blocks[j];
-            Inst *i = make(PHI, v->type, slot(g->fn, 8, 8), 0);
-            i->argc = to->npred;
-            i->args = alloc(i->argc * sizeof(int));
-            i->incoming = alloc(i->argc * sizeof(int));
-            for (int p = 0; p < i->argc; p++)
-                i->incoming[p] = g->blocks[to->pred[p]].start->yes;
-            i->next = to->start->next;
-            to->start->next = i;
-            v->phis[j] = i;
-            phi_count++;
-            if (!seen[j]) {
-                seen[j] = 1;
-                work[end++] = j;
-            }
+            for (Inst *phi = to->start->next; phi->op == PHI; phi = phi->next)
+                phi->args[l] = p->map[phi->result]->version;
         }
     }
-    // The initial version only reaches reads of an indeterminate local,
-    // or unused inputs of an unpruned phi. Give it a concrete bit pattern.
-    Inst *init = make(NUM, v->type, slot(g->fn, 8, 8), 0);
-    if (extended(v->type))
-        init->result = object_home(g->fn, v->type);
-    init->next = g->fn->first->next;
-    g->fn->first->next = init;
-    rename_tree(g, 0, v, init->dst);
-    promoted++;
+    for (int k = b->child; k; k = g->blocks[k].sibling)
+        rename_tree(p, k);
+    for (Change *c = log; c; c = c->next)
+        c->variable->version = c->previous;
 }
 static int candidate(Function *f, Symbol *s) {
     if (!s->local || s->type->vol || extended(s->type) ||
@@ -192,6 +253,8 @@ static void check_use(Graph *g, int *def, int *pos, int slot_id, int block, int 
         fail("SSA: v%d fails dominance in %s", slot_id, g->fn->name);
 }
 static void verify_ssa(Graph *g) {
+    ArenaMark scratch;
+    mark_arena(&scratch);
     int n = 1 + g->fn->slots / 8;
     int *def = alloc(n * sizeof(int)), *pos = alloc(n * sizeof(int));
     for (int j = 0; j < g->n; j++) {
@@ -226,6 +289,7 @@ static void verify_ssa(Graph *g) {
             }
         }
     }
+    rewind_arena(&scratch);
 }
 static void promote(Graph *g) {
     Function *f = g->fn;
@@ -251,24 +315,49 @@ static void promote(Graph *g) {
                 s->escapes = 1;
         }
     }
+    Promotion p = {0};
+    p.graph = g;
+    p.limit = n;
+    p.map = alloc(n * sizeof(Variable *));
+    p.queue = alloc(g->n * sizeof(int));
+    p.live = alloc(g->n * sizeof(int));
+    p.defined = alloc(g->n * sizeof(int));
+    p.placed = alloc(g->n * sizeof(int));
+    Variable *list = NULL;
     for (Inst *i = f->first; i; i = i->next) {
-        if (!i->dst || i->dst / 8 >= n)
+        int key = i->dst / 8;
+        if (!key || p.map[key])
             continue;
-        Variable v = {0};
-        v.address = address;
-        v.limit = n * 8;
-        Symbol *s = address[i->dst / 8];
+        Symbol *s = address[key];
         if (s && !s->escapes) {
-            s->escapes = 1;
-            v.sym = s;
-            v.type = s->type;
-        } else if (defs[i->dst / 8] > 1) {
-            v.old = i->dst;
-            v.type = i->type;
-        } else
+            if (s->promotion) {
+                p.map[key] = p.map[s->promotion];
+                continue;
+            }
+            s->promotion = key;
+        } else if (defs[key] <= 1)
             continue;
-        promote_one(g, &v);
+        Variable *v = alloc(sizeof(Variable));
+        v->key = key;
+        v->local = s != NULL;
+        v->type = s ? s->type : i->type;
+        v->next = list;
+        list = v;
+        p.map[key] = v;
     }
+    sites(&p);
+    for (Variable *v = list; v; v = v->next) {
+        place_phis(&p, v);
+        // An indeterminate read still needs a dominating IR definition.
+        Inst *init = make(NUM, v->type, slot(f, 8, 8), 0);
+        if (extended(v->type))
+            init->result = object_home(f, v->type);
+        init->next = f->first->next;
+        f->first->next = init;
+        v->version = init->dst;
+        promoted++;
+    }
+    rename_tree(&p, 0);
     verify_ssa(g);
 }
 // Preserve simultaneous semantics by staging every incoming value before

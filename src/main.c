@@ -279,11 +279,14 @@ int main(int argc, char **argv) {
         out = NULL;
         if (failed)
             fail("output write failed");
+        // Only the two paths cross the assembly boundary. Reclaim tokens,
+        // trees, IR and optimizer data before allocating the object image.
+        rewind_arena(&unit);
         if (!mode || mode == 3) {
             assemble(path, obj);
             link[n++] = obj;
+            rewind_arena(&unit);
         }
-        rewind_arena(&unit);
     }
     if (!mode) {
 #ifdef __APPLE__

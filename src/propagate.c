@@ -158,6 +158,8 @@ static void rewrite(Solver *s) {
     }
 }
 void propagate(Graph *g) {
+    ArenaMark scratch;
+    mark_arena(&scratch);
     Solver s = {0};
     s.g = g;
     s.values = alloc((1 + g->fn->slots / 8) * sizeof(Lattice));
@@ -189,6 +191,7 @@ void propagate(Graph *g) {
         transfer(&s, t);
     }
     rewrite(&s);
+    rewind_arena(&scratch);
 }
 
 // Exact-expression numbering, scoped to one basic block. No loads, calls,

@@ -11,4 +11,8 @@
 #define crealf(z) __iron_real((float _Complex)(z))
 #define cimagf(z) __iron_imag((float _Complex)(z))
 #define conjf(z) __iron_conj((float _Complex)(z))
+#define CMPLXL(x, y) __iron_complex((long double)(x), (long double)(y))
+#define creall(z) __iron_real((long double _Complex)(z))
+#define cimagl(z) __iron_imag((long double _Complex)(z))
+#define conjl(z) __iron_conj((long double _Complex)(z))
 #endif

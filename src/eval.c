@@ -204,9 +204,20 @@ Parts components(Token *at, int op, Type *to, Parts x, Parts y) {
     return z;
 }
 static Node *fold_part(Node *v) {
-    if (!v || v->op == NUM || extended(v->type))
+    if (!v || v->op == NUM)
         return v;
     Node *n = scalar(v->at, NUM, v->type, NULL, NULL);
+    // Collapse each component before its parent reuses it. Otherwise a
+    // chain of complex products could evaluate the same subtree exponentially.
+    if (extended(v->type)) {
+        char bytes[16];
+        store_extended(v, bytes);
+        memcpy(&n->val, bytes, 8);
+        memcpy(&n->exponent, bytes + 8, 2);
+        int negative = n->exponent & 0x8000;
+        n->exponent &= 0x7fff;
+        return negative ? scalar(v->at, FNEG, v->type, n, NULL) : n;
+    }
     n->val = constant_expr(v);
     return n;
 }
@@ -239,6 +250,11 @@ Node *constant_real_part(Node *x) {
 void store_complex(Node *x, char *p) {
     Parts z = constant_parts(x);
     int size = x->type->base->size;
+    if (extended(x->type->base)) {
+        store_extended(z.re, p);
+        store_extended(z.im, p + size);
+        return;
+    }
     memcpy(p, &z.re->val, size);
     memcpy(p + size, &z.im->val, size);
 }

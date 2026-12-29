@@ -38,6 +38,23 @@ static float complex variadic(int n, ...) {
 static double complex divide(double complex z, double complex w) {
     return z / w;
 }
+_Static_assert(sizeof(long double complex) == 32 && _Alignof(long double complex) == 16,
+               "complex x87");
+_Static_assert(_Generic(1.0L + I, long double complex: 1, default: 0), "complex rank");
+static long double complex w = CMPLXL(1 + 0x1p-63L, -1 - 0x1p-63L) * I;
+static long double component = cimagl(conjl(CMPLXL(1.5L, 0.25L) + 2 * I));
+static long double complex swap(long double complex x) {
+    return conjl(x) * I;
+}
+static long double complex totals(int n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    long double complex z = 0;
+    for (int i = 0; i < n; i++)
+        z += va_arg(ap, long double complex);
+    va_end(ap);
+    return z;
+}
 int main(void) {
     if (table[0] != CMPLX(1, 2) || table[1] != 25 || table[2] != I || table[3] != CMPLX(-4, 3) ||
         table[4] != 6 || table[5] != 7 || table[6] != -I || imag != 6 || real != 1.25L || !truth ||
@@ -71,5 +88,15 @@ int main(void) {
         return 7;
     if (25 / z != f || (z * I) != CMPLX(-4, 3) || (f *= I) != CMPLX(4, 3))
         return 8;
+    long double complex unit = CMPLXL(1, 1);
+    if (component != -2.25L || creall(w) - 1 != 0x1p-63L || cimagl(w) - 1 != 0x1p-63L)
+        return 9;
+    long double complex q = CMPLXL(3.5L, -1.25L);
+    if (swap(q) != CMPLXL(-1.25L, 3.5L) || swap(swap(q)) != q || totals(3, q, unit, -q) != unit ||
+        q / q != 1 || (double complex)q != CMPLX(3.5, -1.25))
+        return 10;
+    for (int j = 0; j < 20; j++)
+        if (swap(q) - swap(q) != 0)
+            return 11;
     return 0;
 }

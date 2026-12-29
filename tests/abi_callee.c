@@ -118,3 +118,15 @@ double _Complex complex_sum(int n, ...) {
     va_end(ap);
     return z;
 }
+long double _Complex complex_wide(long double _Complex z, int n, ...) {
+    va_list ap;
+    va_start(ap, n);
+    for (int i = 0; i < n; i++)
+        z = va_arg(ap, long double _Complex) - z;
+    va_end(ap);
+    return z;
+}
+WideComplex wrapped_complex(WideComplex x) {
+    x.z = -x.z;
+    return x;
+}

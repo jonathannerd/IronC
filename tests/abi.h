@@ -58,3 +58,8 @@ Overlay overlay(Overlay v);
 PairOverlay pair_overlay(PairOverlay v);
 float _Complex complex_narrow(double _Complex x, float _Complex y);
 double _Complex complex_sum(int n, ...);
+long double _Complex complex_wide(long double _Complex z, int n, ...);
+typedef struct {
+    long double _Complex z;
+} WideComplex;
+WideComplex wrapped_complex(WideComplex x);

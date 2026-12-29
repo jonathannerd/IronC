@@ -2,7 +2,7 @@
 #include <errno.h>
 Type *tint, *tlong, *tuint, *tulong, *tchar, *tvoid;
 static Type *tdouble, *tld, *tfloat, *tbool, *tschar, *tll, *tull;
-static Type *tshort, *tuchar, *tushort, *tcfloat, *tcdouble;
+static Type *tshort, *tuchar, *tushort, *tcfloat, *tcdouble, *tcld;
 Type *twide;
 static Token *tok;
 static Function *fn;
@@ -184,8 +184,10 @@ static Type *pair_type(Type *base) {
     return t;
 }
 static Type *complex_type(Type *base) {
-    if (base->kind != REAL || base->flavor == 3)
-        error(tok, "expected float or double complex component");
+    if (base->kind != REAL)
+        error(tok, "expected real floating complex component");
+    if (base->flavor == 3)
+        return tcld;
     return base->size == 4 ? tcfloat : tcdouble;
 }
 static Type *spec(void) {
@@ -2041,6 +2043,7 @@ static void init_types(Token *tokens) {
     tfloat = type(REAL, 4, 0);
     tcfloat = pair_type(tfloat);
     tcdouble = pair_type(tdouble);
+    tcld = pair_type(tld);
     twide = long_double64 ? type(REAL, 16, 0) : tld;
     tint = type(INT, 4, 0);
     tuint = type(INT, 4, 1);

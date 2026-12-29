@@ -148,6 +148,8 @@ static Real80 evaluate80(Node *x) {
         return normalized(x->val, (x->exponent ? x->exponent : 1) - 16383, 0);
     if (x->op == COND)
         return evaluate80(constant_truth(x->a) ? x->b : x->c);
+    if (x->op == REAL_PART || x->op == IMAG_PART)
+        return evaluate80(constant_real_part(x));
     if (x->op == CAST)
         return evaluate80(x->a->type->is_complex ? constant_real_part(x->a) : x->a);
     if (x->op == FNEG) {

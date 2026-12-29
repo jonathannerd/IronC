@@ -67,5 +67,20 @@ int main(void) {
     memcpy(parts, &answer, sizeof answer);
     if (parts[0] != 19.25 || parts[1] != -17)
         return 18;
+    long double wide_parts[2] = {1 + 0x1p-63L, -3.75L};
+    long double _Complex first;
+    memcpy(&first, wide_parts, sizeof first);
+    long double _Complex wide_result = complex_wide(first, 2, first, (long double _Complex)z);
+    memcpy(wide_parts, &wide_result, sizeof wide_result);
+    if (wide_parts[0] != 3.25L || wide_parts[1] != -4.5L)
+        return 19;
+    WideComplex wrap_z = {first};
+    WideComplex neg = wrapped_complex(wrap_z);
+    if (neg.z != -first)
+        return 20;
+    wide_result = complex_wide(first, 0);
+    memcpy(wide_parts, &wide_result, sizeof wide_result);
+    if (wide_parts[0] - 1 != 0x1p-63L || wide_parts[1] != -3.75L)
+        return 21;
     return 0;
 }

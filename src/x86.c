@@ -43,7 +43,7 @@ typedef struct Place Place;
 struct Place {
     int count, cls[2], index[2], memory, offset;
 };
-enum { NO_CLASS, INTEGER_CLASS, SSE_CLASS, X87_CLASS, X87_UP, MEMORY_CLASS };
+enum { NO_CLASS, INTEGER_CLASS, SSE_CLASS, X87_CLASS, X87_UP, COMPLEX_X87, MEMORY_CLASS };
 static int merge_class(int a, int b) {
     if (!a || a == b)
         return b;
@@ -87,6 +87,10 @@ static int abi_class(Type *t, int *cls) {
     return NO_CLASS;
 }
 static int return_class(Type *t) {
+    // Only the bare complex type gets two x87 return registers. Its
+    // parameters and even single-member wrappers still travel in memory.
+    if (t->is_complex && extended(t->base))
+        return COMPLEX_X87;
     int cls[2] = {0};
     return abi_class(t, cls);
 }
@@ -183,6 +187,12 @@ static void call(Inst *i) {
     line("  call *%s", home(i->x));
     if (bytes)
         line("  addq $%d, %%rsp", bytes);
+    if (return_class(i->type) == COMPLEX_X87) {
+        line("  fstpt -%d(%%rbp)", i->result);
+        line("  fstpt -%d(%%rbp)", i->result - 16);
+        line("  leaq -%d(%%rbp), %%rax", i->result);
+        return;
+    }
     if (return_class(i->type) == X87_CLASS) {
         save_extended(i);
         return;
@@ -200,7 +210,10 @@ static void call(Inst *i) {
     }
 }
 static void result_code(Inst *i, Function *f) {
-    if (return_class(i->type) == X87_CLASS && i->x)
+    if (return_class(i->type) == COMPLEX_X87 && i->x) {
+        line("  fldt 16(%%rax)");
+        line("  fldt (%%rax)");
+    } else if (return_class(i->type) == X87_CLASS && i->x)
         line("  fldt (%%rax)");
     else if (i->type->kind == REAL)
         line("  movq %%rax, %%xmm0");

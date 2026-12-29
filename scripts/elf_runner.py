@@ -92,7 +92,7 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
     cpu.hook_add(UC_HOOK_INSN,syscall,None,1,0,UC_X86_INS_SYSCALL)
     # The large SQLite workload retains its instruction cap and gets a
     # separate wall-clock allowance for heavily loaded emulation hosts.
-    seconds = 90 if fs is not None else 60 if budget > 100_000_000 else 12
+    seconds = 90 if fs is not None else 180 if budget > 100_000_000 else 12
     cpu.emu_start(entry,0,timeout=seconds*1_000_000,count=budget)
     if status is None:
         if cpu.query(UC_QUERY_TIMEOUT):

@@ -36,6 +36,7 @@ parser.add_argument("--fetch", action="store_true")
 parser.add_argument("--project", choices=projects, action="append")
 parser.add_argument("--linux", action="store_true", help="build freestanding LZ4 + zlib and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
+parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for guest compression builds")
 args = parser.parse_args()
 args.out = args.out.resolve()
 args.out.mkdir(exist_ok=True, parents=True)
@@ -141,6 +142,9 @@ def build(name, base, mode):
             assert b"large_inflate(): OK" in output and b"inflate with dictionary: hello, hello!" in output
     return output
 
+compression_parts = "adler32 compress crc32 deflate inffast inflate inftrees trees uncompr zutil".split()
+compression_output = b"LZ4 8192 bytes ok\nzlib 8192 bytes ok, bad checksum rejected\n"
+
 def freestanding():
     if args.project:
         parser.error("--linux builds both test executables together")
@@ -162,22 +166,33 @@ def freestanding():
         z = extract("zlib",base)
         l = extract("lz4",base)
         db = extract("sqlite",base)
-        parts = "adler32 compress crc32 deflate inffast inflate inftrees trees uncompr zutil".split()
-        comp_sources = [z/(part+".c") for part in parts] + [l/"lz4.c", tests/"compress.c"]
+        comp_sources = [z/(part+".c") for part in compression_parts] + [l/"lz4.c", tests/"compress.c"]
         comp_flags = ["-I",z,"-I",l,"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
         sql_flags = ["-I",db,"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
                      "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME",
                      "-mlong-double-64"]
         workloads = [
             ("compress",comp_flags,comp_sources,
-             b"LZ4 8192 bytes ok\nzlib 8192 bytes ok, bad checksum rejected\n"),
+             compression_output),
             ("sqlite",sql_flags,[db/"sqlite3.c",tests/"sql.c"],
              b"1000|500500|500.5|row-0001|row-1000\n0|199|99699\n1|200|99900\n"
              b"2|200|100100\n3|200|100300\n4|200|100500\nIronC|3.46.1\nok\n")]
         def run(*cmd, output=b""):
-            p = subprocess.run(cmd,cwd=base,capture_output=True,timeout=90)
-            if (p.returncode,p.stdout,p.stderr)!=(0,output,b""):
-                raise RuntimeError((cmd,p.returncode,p.stdout[:500],p.stderr[:1000]))
+            timeout = 210 if output else 180
+            try:
+                p = subprocess.run(cmd,cwd=base,capture_output=True,timeout=timeout)
+                if (p.returncode,p.stdout,p.stderr)!=(0,output,b""):
+                    raise RuntimeError((cmd,p.returncode,p.stdout[:500],p.stderr[:1000]))
+            except (subprocess.TimeoutExpired, RuntimeError) as error:
+                # Preserve the exact program on execution failures. The
+                # archive digest and compile flags identify its inputs.
+                if output:
+                    saved = Path(tempfile.mkdtemp(prefix="failed-elf-",dir=args.out))
+                    shutil.copy2(cmd[-1],saved/Path(cmd[-1]).name)
+                    (saved/"expected.txt").write_bytes(output)
+                    (saved/"failure.txt").write_text(repr(error))
+                    print("Saved failing ELF in",saved,file=sys.stderr)
+                raise
         for name, flags, files, expected in workloads:
             for mode in ("-O0","-O1"):
                 exe = base/(name+mode)
@@ -195,6 +210,65 @@ def freestanding():
                     run(*prefix,exe,output=expected)
                     print(name,mode,"matched full output via",prefix or "native Linux",flush=True)
             os.replace(exe,args.out/(name+"-linux"))
+
+def guest_compression(stage):
+    """Compile the compression workload with the ELF tools and compare each object."""
+    from elf_runner import emulate
+    from virtual_files import VirtualFiles, guest
+    stage = stage.resolve()
+    if args.linux or args.tools or args.project:
+        parser.error("--guest-stage selects the ELF compression test by itself")
+    with tempfile.TemporaryDirectory(dir=args.out) as tmp:
+        base = Path(tmp)
+        z = extract("zlib",base).relative_to(base)
+        l = extract("lz4",base).relative_to(base)
+        headers = {p.relative_to(root).as_posix():p.read_bytes()
+                   for p in (root/"include").rglob("*.h")}
+        headers.update({p.relative_to(base).as_posix():p.read_bytes()
+                        for p in base.rglob("*.h")})
+        sources = [z/(part+".c") for part in compression_parts]
+        driver = Path("runner.c")
+        (base/driver).write_bytes((tests/"compress.c").read_bytes())
+        sources += [l/"lz4.c",driver]
+        flags = ["--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",
+                 "-I",str(z),"-I",str(l),"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
+        for mode in ("-O1","-O0"):
+            objects = {}
+            for source in sources:
+                key = source.stem + ".o"
+                assert key not in objects
+                cmd = [*flags,mode,"-c",str(source),"-o",key]
+                files = {**headers, str(source):(base/source).read_bytes()}
+                obj = guest(stage/"ironc",cmd,files,key)
+                result = subprocess.run([args.compiler.resolve(),*cmd],cwd=base,
+                                        capture_output=True,timeout=60)
+                if result.returncode or result.stdout or result.stderr:
+                    raise RuntimeError((cmd,result.returncode,result.stderr[:1000]))
+                peer = base/key
+                assert obj == peer.read_bytes(),(source,mode,"guest and hosted objects differ")
+                peer.unlink()
+                objects[key] = obj
+                print(mode,source,"ELF object matched",flush=True)
+            # Exercise the guest archive index, member selection and archive order.
+            main = objects.pop("runner.o")
+            lib = guest(stage/"iron-ld",["--archive",*objects,"-o","libcodecs.a"],
+                        objects,"libcodecs.a")
+            parts = {"start.o":(stage/"start.o").read_bytes(),"runner.o":main,
+                     "libcodecs.a":lib,"libiron.a":(stage/"libiron.a").read_bytes()}
+            output = guest(stage/"iron-ld",[*parts,"-o","compress"],parts,"compress")
+            exe = base/"compress"
+            exe.write_bytes(output)
+            fs = VirtualFiles({})
+            rc = emulate(exe,["compress"],budget=1_500_000_000,fs=fs)
+            assert (rc,fs.stdout,fs.stderr)==(0,compression_output,b""),(mode,rc,fs.stdout,fs.stderr)
+            exe.chmod(0o755)
+            os.replace(exe,args.out/("compress-guest"+mode))
+            print(mode,"guest archive, link and execution passed",flush=True)
+            print(fs.stdout.decode(),end="",flush=True)
+
+if args.guest_stage:
+    guest_compression(args.guest_stage)
+    sys.exit(0)
 
 if args.linux:
     freestanding()

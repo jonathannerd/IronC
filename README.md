@@ -63,3 +63,17 @@ python3.12 scripts/elf_runner.py --large build/upstream/sqlite-linux
 The hosted bootstrap needs no emulator. The optional ELF bootstrap uses Unicorn and an in-memory filesystem. It rebuilds the compiler, assembler, linker and runtime using the previous generation's x86-64 ELF binaries. The compile-only variant cannot spawn subprocesses. Python runs the compiler, assembler and linker separately.
 
 Only the explicit `--fetch` option downloads missing workload archives. The script validates SHA-256 digests, extracts just source and headers under a fresh build directory, and compiles unmodified translation units. Reference builds use the host toolchain. The tests cover Lua and luac, zlib's example, LZ4 and in-memory SQLite. The Linux run covers compression and SQLite. Try `python3 scripts/gumbo.py` for a separate HTML parser demo using an existing Nokogiri Gumbo source tree.
+
+## Language and runtime coverage
+
+The supported C17 subset includes integer and real arithmetic, pointers, function pointers, structs, unions, bit-fields, anonymous members, flexible array members, designated initializers, compound literals, generic selections, alignment, variadics, limited sequentially consistent atomics and variable-length arrays. String literals accept UTF-8, UTF-16, UTF-32 and wide prefixes. Native extended long double, complex types, thread-local storage and complete standard library coverage remain open.
+
+Try a multidimensional array parameter, observe its dynamic stack operations and compare the optimized frames.
+
+```sh
+build/ironc -O1 --verify-each --emit-ir tests/vla.c -o build/vla.ir
+build/ironc -O1 --opt-report -fintegrated-as tests/vla.c -o build/vla
+build/vla
+```
+
+In the freestanding runtime, output files default to unbuffered writes. Full buffering is available with `setvbuf` for regular output streams. Use `fclose`, `fflush` or `exit` for pending writes. The minimal startup exits directly after a return from main. The freestanding compiler explicitly flushes and closes its intermediate files. The tests exercise seek positions, short writes and error recovery.

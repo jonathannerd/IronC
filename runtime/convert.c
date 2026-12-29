@@ -1,3 +1,5 @@
+#include <locale.h>
+#include <string.h>
 #include <stdlib.h>
 #include <ctype.h>
 #include <limits.h>
@@ -96,4 +98,47 @@ long strtol(const char *s, char **end, int base) {
 }
 int atoi(const char *s) {
     return strtol(s, NULL, 10);
+}
+
+int abs(int n) {
+    return n < 0 ? -n : n;
+}
+long labs(long n) {
+    return n < 0 ? -n : n;
+}
+int strcoll(const char *a, const char *b) {
+    return strcmp(a, b);
+}
+struct lconv *localeconv(void) {
+    static struct lconv c = {".", "", ""};
+    return &c;
+}
+char *setlocale(int category, const char *name) {
+    if (category < 0 || category > LC_ALL)
+        return NULL;
+    if (!name || !*name || !strcmp(name, "C") || !strcmp(name, "POSIX"))
+        return "C";
+    return NULL;
+}
+char *strerror(int n) {
+    switch (n) {
+    case 0:
+        return "Success";
+    case ENOENT:
+        return "No such file or directory";
+    case EINTR:
+        return "Interrupted system call";
+    case EAGAIN:
+        return "Resource temporarily unavailable";
+    case ENOMEM:
+        return "Cannot allocate memory";
+    case EINVAL:
+        return "Invalid argument";
+    case EDOM:
+        return "Numerical argument out of domain";
+    case ERANGE:
+        return "Numerical result out of range";
+    default:
+        return "Unknown error";
+    }
 }

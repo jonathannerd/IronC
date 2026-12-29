@@ -42,8 +42,10 @@ int main(int argc, char **argv) {
     if (fgetc(in) != EOF || !feof(in))
         return 12;
     rewind(in);
-    if (ferror(in) || feof(in) || fgetc(in) != 'a' || fclose(in))
+    if (ferror(in) || feof(in) || fgetc(in) != 'a')
         return 13;
+    if (freopen("a", "rb", in) != in || getc(in) != 'a' || getc(in) != 'b' || fclose(in))
+        return 18;
     for (int i = 0; i < 10000; i++)
         if (fputc(i, b) != (unsigned char)i)
             return 14;

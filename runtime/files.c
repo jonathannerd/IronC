@@ -1,3 +1,4 @@
+#include <time.h>
 #include "files.h"
 #include <stdlib.h>
 #include <string.h>
@@ -5,6 +6,7 @@
 #include <limits.h>
 #include <unistd.h>
 #include <fcntl.h>
+#include <errno.h>
 
 // Small Linux implementation for regular files. Reads use a one-page buffer.
 // Raw syscall wrappers return negative errors, checked here before conversion.
@@ -79,8 +81,10 @@ FILE *fopen(const char *path, const char *mode) {
     else
         return NULL;
     int fd = open(path, flags, 0666);
-    if (fd < 0)
+    if (fd < 0) {
+        errno = -fd;
         return NULL;
+    }
     FILE *f = calloc(1, sizeof(FILE));
     if (!f) {
         close(fd);
@@ -88,6 +92,24 @@ FILE *fopen(const char *path, const char *mode) {
     }
     f->fd = fd;
     f->writable = *mode == 'w';
+    return f;
+}
+FILE *freopen(const char *path, const char *mode, FILE *f) {
+    fflush(f);
+    unregister_file(f);
+    close(f->fd);
+    int standard = f == stdin || f == stdout || f == stderr;
+    FILE *opened = path ? fopen(path, mode) : NULL;
+    if (!opened) {
+        if (standard) {
+            f->fd = -1;
+            f->failed = 1;
+        } else
+            free(f);
+        return NULL;
+    }
+    *f = *opened;
+    free(opened);
     return f;
 }
 int fclose(FILE *f) {
@@ -150,6 +172,12 @@ int fgetc(FILE *f) {
         return f->input[f->start++];
     unsigned char c;
     return fread(&c, 1, 1, f) == 1 ? c : EOF;
+}
+int getc(FILE *f) {
+    return fgetc(f);
+}
+int getchar(void) {
+    return fgetc(stdin);
 }
 char *fgets(char *buf, int n, FILE *f) {
     if (n <= 0)
@@ -274,4 +302,22 @@ FILE *fdopen(int fd, const char *mode) {
         f->writable = *mode == 'w';
     }
     return f;
+}
+
+long __iron_clock_gettime(int id, long *stamp);
+time_t time(time_t *dst) {
+    long stamp[2];
+    time_t result = __iron_clock_gettime(0, stamp) ? -1 : stamp[0];
+    if (dst)
+        *dst = result;
+    return result;
+}
+clock_t clock(void) {
+    long stamp[2];
+    if (__iron_clock_gettime(2, stamp))
+        return -1;
+    return (unsigned long)stamp[0] * CLOCKS_PER_SEC + stamp[1] / 1000;
+}
+double difftime(time_t end, time_t start) {
+    return (double)end - (double)start;
 }

@@ -6,6 +6,7 @@ Install the wheel in an isolated build directory. See docs/STATUS.md.
 import os
 from pathlib import Path
 import struct
+import time
 import sys
 
 root=Path(__file__).resolve().parents[1]
@@ -76,6 +77,13 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
                 raise RuntimeError("unexpected munmap")
             uc.mem_unmap(arg,size)
             uc.reg_write(UC_X86_REG_RAX,0)
+        elif number == 228:  # CLOCK_REALTIME and CLOCK_PROCESS_CPUTIME_ID
+            if arg not in (0, 2):
+                uc.reg_write(UC_X86_REG_RAX, -22)
+                return
+            ns = time.time_ns() if arg == 0 else time.process_time_ns()
+            uc.mem_write(uc.reg_read(UC_X86_REG_RSI), struct.pack("<qq", *divmod(ns, 10**9)))
+            uc.reg_write(UC_X86_REG_RAX, 0)
         elif fs is not None:
             result=fs.syscall(uc,number,arg,uc.reg_read(UC_X86_REG_RSI),uc.reg_read(UC_X86_REG_RDX))
             uc.reg_write(UC_X86_REG_RAX,result)

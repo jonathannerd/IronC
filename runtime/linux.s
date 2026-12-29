@@ -80,4 +80,39 @@ chmod:
   movl $90, %eax
   syscall
   ret
+.globl __iron_clock_gettime
+__iron_clock_gettime:
+  movl $228, %eax
+  syscall
+  ret
+.globl setjmp
+setjmp:
+  movq %rbx, (%rdi)
+  movq %rbp, 8(%rdi)
+  movq %r12, 16(%rdi)
+  movq %r13, 24(%rdi)
+  movq %r14, 32(%rdi)
+  movq %r15, 40(%rdi)
+  movq %rsp, 48(%rdi)
+  movq (%rsp), %rcx
+  movq %rcx, 56(%rdi)
+  xorl %eax, %eax
+  ret
+.globl longjmp
+longjmp:
+  movl %esi, %eax
+  testl %eax, %eax
+  jne Lresume
+  movl $1, %eax
+Lresume:
+  movq (%rdi), %rbx
+  movq 8(%rdi), %rbp
+  movq 16(%rdi), %r12
+  movq 24(%rdi), %r13
+  movq 32(%rdi), %r14
+  movq 40(%rdi), %r15
+  movq 48(%rdi), %rsp
+  movq 56(%rdi), %rcx
+  movq %rcx, (%rsp)
+  ret
 .section .note.GNU-stack,"",@progbits

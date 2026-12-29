@@ -13,6 +13,8 @@ int mkstemp(char *);
 long strtol(const char *, char **, int);
 unsigned long strtoul(const char *, char **, int);
 double strtod(const char *, char **);
+float strtof(const char *, char **);
+long double strtold(const char *, char **);
 int atoi(const char *);
 #define RAND_MAX 2147483647
 int rand(void);

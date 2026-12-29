@@ -1,3 +1,4 @@
+#include <stdint.h>
 #include <locale.h>
 #include <string.h>
 #include <stdlib.h>
@@ -141,4 +142,86 @@ char *strerror(int n) {
     default:
         return "Unknown error";
     }
+}
+
+#include "../src/ratio.h"
+static int prefix(const char *s, const char *name) {
+    while (*name) {
+        if (tolower((unsigned char)*s++) != *name++)
+            return 0;
+    }
+    return 1;
+}
+static uint64_t read_real(const char *text, char **end, int single, int *se) {
+    const char *p = text;
+    if (end)
+        *end = (char *)text;
+    while (isspace((unsigned char)*p))
+        p++;
+    int negative = *p == '-';
+    if (negative || *p == '+')
+        p++;
+    uint64_t u = 0;
+    int range = 0, missing;
+    int infinity = prefix(p, "inf"), nan = prefix(p, "nan");
+    if (infinity) {
+        p += 3;
+        if (prefix(p, "inity"))
+            p += 5;
+    } else if (nan) {
+        p += 3;
+        if (*p == '(') {
+            const char *q = p + 1;
+            while (isalnum((unsigned char)*q) || *q == '_')
+                q++;
+            if (*q == ')')
+                p = q + 1;
+        }
+    } else {
+        const char *stop;
+        u = parse_ratio(p, &stop, single, se, &range, &missing);
+        if (stop == p)
+            return 0;
+        if (range)
+            errno = ERANGE;
+        p = stop;
+    }
+    if (end)
+        *end = (char *)p;
+    if (infinity || nan || range > 0) {
+        if (se) {
+            *se = 32767;
+            u = nan ? 0xc000000000000000UL : 0x8000000000000000UL;
+        } else if (single)
+            u = nan ? 0x7fc00000UL : 0x7f800000UL;
+        else
+            u = nan ? 0x7ff8000000000000UL : 0x7ff0000000000000UL;
+    }
+    if (negative) {
+        if (se)
+            *se |= 32768;
+        else
+            u |= 1UL << (single ? 31 : 63);
+    }
+    return u;
+}
+double strtod(const char *s, char **end) {
+    uint64_t bits = read_real(s, end, 0, NULL);
+    double x;
+    memcpy(&x, &bits, 8);
+    return x;
+}
+float strtof(const char *s, char **end) {
+    uint64_t bits = read_real(s, end, 1, NULL);
+    float x;
+    memcpy(&x, &bits, 4);
+    return x;
+}
+long double strtold(const char *s, char **end) {
+    int se = 0;
+    uint64_t bits = read_real(s, end, 0, &se);
+    long double x = 0;
+    memcpy(&x, &bits, 8);
+    memcpy((char *)&x + 8, &se, 2);
+    return x;
 }

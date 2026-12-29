@@ -78,3 +78,56 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 continue
             assert actual[offset:offset+8]==expected[offset:offset+8], (level, cases[j], ops[index], a,b)
         print(level,len(actual)//8,"numeric results passed, maximum transcendental error",worst,"ulps")
+
+# The end pointer is part of each conversion, including malformed exponents.
+strings = ["", "   +.", "0x", "0x.p2", ".0!", "-0.0", "  12.75tail", "2e+", "0x1.fp-",
+           "0x.4P+2zzz", "0x1f ", "0.125e002", "+INFINITYx", "-inf", "1e99999", "1e-99999",
+           "1.000000059604644775390626", "1.0000000000000000000542101086242752217003726400434971",
+           "0x1p-149", "0x1p-1074", "0x1p-16445", "0x1.fffffffffffffffep+16383"]
+strings += [f"{rng.randrange(1,10**35)}e{rng.randint(-355,274)}end" for _ in range(32)]
+strings += [f"-0x1.{rng.getrandbits(80):020x}p{rng.randrange(-16000,16000)}#" for _ in range(32)]
+driver = """#include <stdio.h>
+#include <stdlib.h>
+#include <errno.h>
+static const char *inputs[]={""" + ",".join('"'+x+'"' for x in strings) + """};
+int main(void) {
+    char *p;
+    for (int j=0;j<sizeof(inputs)/sizeof(inputs[0]);j++) {
+        const char *s=inputs[j];
+        float f=strtof(s,&p);
+        fwrite(&f,1,4,stdout);
+        putchar(p-s);
+        double d=strtod(s,&p);
+        fwrite(&d,1,8,stdout);
+        putchar(p-s);
+        long double l=strtold(s,&p);
+        fwrite(&l,1,10,stdout);
+        putchar(p-s);
+    }
+    double v=strtod("NaN(payload)end",&p);
+    if(v==v || *p!='e') return 1;
+    errno=0;
+    v=strtod("1e-99999",&p);
+    if(v!=0 || *p || errno!=ERANGE) return 2;
+    errno=0;
+    v=strtod("1e99999",&p);
+    if(v<1e308 || *p || errno!=ERANGE) return 3;
+    return 0;
+}"""
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    work = Path(tmp)
+    unit, exe = work/"strings.c", work/"check"
+    unit.write_text(driver)
+    assert not run(ref, "-std=c17", "-fno-builtin", unit, "-o", exe)
+    expected = run(exe)
+    assert len(expected)==25*len(strings)
+    for level in ("-O0","-O1"):
+        assert not run(candidate, level, "--verify-each", "-fintegrated-as",
+                       "--linux-static", "--ld="+str(build/"iron-ld"),
+                       unit, root/"runtime/convert.c", build/"libiron.a", "-o", exe)
+        actual = run(*prefix,exe)
+        assert len(actual)==len(expected)
+        for j,s in enumerate(strings):
+            got, want = [buf[j*25:(j+1)*25] for buf in (actual,expected)]
+            assert got==want,(level, s, got.hex(), want.hex())
+        print(level,3*len(strings),"strtof, strtod, strtold encodings and end positions matched")

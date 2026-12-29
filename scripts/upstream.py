@@ -172,9 +172,10 @@ def elf_workloads(base, in_guest):
             parser.error("SQLite needs the hosted cross-compiler and --linux")
         db = directory("sqlite")
         flags = ["-I",str(db),"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
-                 "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME"]
+                 "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DHAVE_LOCALTIME_R=1","-DIRON_UTC"]
         output = (b"1000|500500|500.5|row-0001|row-1000\n0|199|99699\n1|200|99900\n"
-                  b"2|200|100100\n3|200|100300\n4|200|100500\nIronC|3.46.1\nok\n")
+                  b"2|200|100100\n3|200|100300\n4|200|100500\n"
+                  b"2000-02-29 00:00:00|2038-01-19 03:14:08\nIronC|3.46.1\nok\n")
         yield "sqlite", flags, [db/"sqlite3.c"], "sql.c", output
 
 def freestanding():

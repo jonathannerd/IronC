@@ -12,6 +12,14 @@ struct tm {
     long tm_gmtoff;
     const char *tm_zone;
 };
+struct timespec {
+    time_t tv_sec;
+    long tv_nsec;
+};
+#define TIME_UTC 1
+int timespec_get(struct timespec *, int);
+struct tm *gmtime_r(const time_t *, struct tm *);
+struct tm *localtime_r(const time_t *, struct tm *);
 clock_t clock(void);
 time_t time(time_t *);
 double difftime(time_t, time_t);

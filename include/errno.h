@@ -13,7 +13,9 @@ int *__errno_location(void);
 #define ERANGE 34
 #ifdef __APPLE__
 #define EAGAIN 35
+#define EOVERFLOW 84
 #else
 #define EAGAIN 11
+#define EOVERFLOW 75
 #endif
 #define EWOULDBLOCK EAGAIN

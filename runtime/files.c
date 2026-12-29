@@ -308,6 +308,14 @@ FILE *fdopen(int fd, const char *mode) {
 }
 
 long __iron_clock_gettime(int id, long *stamp);
+int timespec_get(struct timespec *result, int base) {
+    long stamp[2];
+    if (base != TIME_UTC || __iron_clock_gettime(0, stamp))
+        return 0;
+    result->tv_sec = stamp[0];
+    result->tv_nsec = stamp[1];
+    return TIME_UTC;
+}
 time_t time(time_t *dst) {
     long stamp[2];
     time_t result = __iron_clock_gettime(0, stamp) ? -1 : stamp[0];

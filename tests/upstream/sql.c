@@ -54,6 +54,10 @@ int main(void) {
                       "select count(*),sum(id),avg(id),min(name),max(name) from t;"
                       "select a.grp, count(*), sum(b.id) from t a join t b on b.id=a.id+1"
                       " group by a.grp order by 1;"
+#ifdef IRON_UTC
+                      "select datetime(951782400,'unixepoch','localtime'),"
+                      " datetime(2147483648,'unixepoch','localtime');"
+#endif
                       "select json_extract('{\"name\":\"IronC\"}', '$.name'), sqlite_version();"
                       "pragma integrity_check;";
     if (sqlite3_exec(db, sql, row, NULL, &error) != SQLITE_OK) {

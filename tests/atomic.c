@@ -4,6 +4,13 @@ typedef struct {
 } Check;
 static _Atomic(Check) progress = {0, ~0U};
 static atomic_int torn;
+static _Atomic(double) units;
+static _Atomic(float) halves;
+static atomic_int attempts;
+static double quarter(void) {
+    attempts++;
+    return 0.25;
+}
 static atomic_int counter;
 static atomic_ushort small;
 static atomic_uchar bytes;
@@ -24,6 +31,8 @@ void *increment(void *unused) {
             if (atomic_compare_exchange_weak(&progress, &before, after))
                 break;
         }
+        units += quarter();
+        halves += 0.5f;
         counter++;
         atomic_fetch_add_explicit(&small, 1, memory_order_relaxed);
         atomic_fetch_add(&bytes, 3);
@@ -52,6 +61,8 @@ int check_results(void) {
         return 6;
     if (small != 24000 || bytes != (unsigned char)72000 || toggles || protected_count != 24000)
         return 7;
+    if (units != 6000.0 || halves != 12000.0f || attempts != 24000)
+        return 9;
     Check finish = progress;
     if (torn || finish.n != 24000 || finish.complement != ~24000U)
         return 8;

@@ -302,7 +302,8 @@ static Type *declaration_type(Specifiers *d) {
     if (atomic) {
         int record = t->kind == RECORD && !t->is_complex && !t->flexible &&
                      (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8);
-        if (t->atomic || (!record && t->kind != INT && t->kind != PTR))
+        int real = t->kind == REAL && !extended(t);
+        if (t->atomic || (!record && !real && t->kind != INT && t->kind != PTR))
             error(tok, "unsupported atomic type or width");
         t = qualify(t, 0, 1);
         t->atomic = 1;
@@ -655,11 +656,8 @@ static Node *binary(int op, Node *a, Node *b) {
 }
 static Node *update(Node *x, int op, Node *y, int post) {
     writable(x);
-    if (x->type->atomic &&
-        (x->type->boolean || (op != '+' && op != '-' && op != '&' && op != '|' && op != '^')))
+    if (x->type->atomic && (x->type->boolean || y->type->is_complex))
         error(tok, "unsupported atomic update");
-    if (x->type->atomic && y->type->kind != INT)
-        error(tok, "expected integer increment");
     Node *m = binary(op, x, y);
     if (x->type->kind == PTR && m->type->kind != PTR)
         error(tok, "invalid pointer update");
@@ -1270,8 +1268,11 @@ static Node *unary(void) {
         } else
             arg = convert(arg, t);
         need(")");
-        if (op != EXCHANGE && op != COMPARE)
+        if (op != EXCHANGE && op != COMPARE) {
+            if (t->kind != INT && t->kind != PTR)
+                error(tok, "atomic fetch requires integer or pointer");
             return update(obj, op, arg, 1);
+        }
         Node *x = node(op, op == COMPARE ? tbool : t->kind == RECORD ? t->origin : t, obj, arg);
         x->c = expect;
         return postfix(x);

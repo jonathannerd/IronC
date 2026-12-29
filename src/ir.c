@@ -193,6 +193,68 @@ static int complex_op(Token *at, int op, Type *t, Type *left, int x, Type *right
     return home;
 }
 
+static int updated_value(Node *n, int old, int b) {
+    Type *t = n->type;
+    if (n->arithmetic->is_complex) {
+        Type *u = n->arithmetic, *lhs = t->is_complex ? u : u->base;
+        int x = old;
+        if (t != lhs)
+            x = complex_op(n->at, CAST, lhs, t, x, NULL, 0);
+        b = complex_op(n->at, n->val, u, lhs, x, n->b->type, b);
+        if (t != u)
+            b = complex_op(n->at, CAST, t, u, b, NULL, 0);
+    } else {
+        Type *u = n->arithmetic;
+        int lhs = old;
+        if (t != u) {
+            Inst *extend = value(CAST, u, old, 0);
+            extend->from = t;
+            lhs = extend->dst;
+        }
+        Inst *calc = value(n->val, u, lhs, b);
+        calc->from = u;
+        b = calc->dst;
+        if (t != u) {
+            Inst *convert = value(CAST, t, b, 0);
+            convert->from = u;
+            b = convert->dst;
+        }
+    }
+    return b;
+}
+static void comparison_pointer(Inst *i, int address, Type *type) {
+    i->argc = 1;
+    i->args = alloc(sizeof(int));
+    i->args[0] = address;
+    i->types = alloc(sizeof(Type *));
+    i->types[0] = type;
+}
+// Compound operations without a single machine instruction retry on
+// contention. The address and RHS dominate the backedge. A failed CMPXCHG
+// replaces the private expected value, including the exact bits of a NaN.
+static int atomic_update(Node *n) {
+    Type *t = n->type;
+    Type *plain = alloc(sizeof(Type));
+    *plain = *t;
+    plain->vol = plain->atomic = 0;
+    int a = addr(n->a);
+    int b = lower_node(n->b);
+    int expected = temporary(plain);
+    int initial = value(LOAD, t, a, 0)->dst;
+    emit(STORE, plain, expected, initial);
+    int again = label(), done = label();
+    mark(again);
+    int old = value(LOAD, plain, expected, 0)->dst;
+    int desired = updated_value(n, old, b);
+    Inst *attempt = value(COMPARE, tint, a, desired);
+    attempt->from = t;
+    comparison_pointer(attempt, expected, ptr(plain));
+    Inst *branch = emit(BR, tint, attempt->dst, 0);
+    branch->yes = done;
+    branch->no = again;
+    mark(done);
+    return n->post ? old : desired;
+}
 static int lower_node(Node *n) {
     if (!n)
         return 0;
@@ -297,6 +359,10 @@ static int lower_node(Node *n) {
         mark(join);
         return dst;
     }
+    if (op == UPDATE && t->atomic &&
+        (n->arithmetic->kind == REAL ||
+         (n->val != '+' && n->val != '-' && n->val != '&' && n->val != '|' && n->val != '^')))
+        return atomic_update(n);
     if (op == EXCHANGE || op == COMPARE || (op == UPDATE && t->atomic)) {
         int a = addr(n->a);
         int b = lower_node(n->b);
@@ -316,13 +382,8 @@ static int lower_node(Node *n) {
         i->from = access;
         if (record && op == EXCHANGE)
             return materialize_record(object, i->dst);
-        if (op == COMPARE) {
-            i->argc = 1;
-            i->args = alloc(sizeof(int));
-            i->args[0] = expected;
-            i->types = alloc(sizeof(Type *));
-            i->types[0] = n->c->type;
-        }
+        if (op == COMPARE)
+            comparison_pointer(i, expected, n->c->type);
         if (op == UPDATE && !n->post)
             return word_op(operation == FETCH ? '+' : n->val, i->dst, b, t);
         return i->dst;
@@ -335,31 +396,8 @@ static int lower_node(Node *n) {
                 old = extract_bits(t, old, t->shift);
         }
         int b = lower_node(n->b);
-        if (op == UPDATE && n->arithmetic->is_complex) {
-            Type *u = n->arithmetic, *lhs = t->is_complex ? u : u->base;
-            int x = old;
-            if (t != lhs)
-                x = complex_op(n->at, CAST, lhs, t, x, NULL, 0);
-            b = complex_op(n->at, n->val, u, lhs, x, n->b->type, b);
-            if (t != u)
-                b = complex_op(n->at, CAST, t, u, b, NULL, 0);
-        } else if (op == UPDATE) {
-            Type *u = n->arithmetic;
-            int lhs = old;
-            if (t != u) {
-                Inst *extend = value(CAST, u, old, 0);
-                extend->from = t;
-                lhs = extend->dst;
-            }
-            Inst *calc = value(n->val, u, lhs, b);
-            calc->from = u;
-            b = calc->dst;
-            if (t != u) {
-                Inst *convert = value(CAST, t, b, 0);
-                convert->from = u;
-                b = convert->dst;
-            }
-        }
+        if (op == UPDATE)
+            b = updated_value(n, old, b);
         if (t->atomic && t->kind == RECORD) {
             int bits = value(LOAD, record_word(t, 0), b, 0)->dst;
             emit(STORE, record_word(t, 1), a, bits);

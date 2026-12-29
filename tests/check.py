@@ -371,8 +371,12 @@ with tempfile.TemporaryDirectory() as tmp:
     reject('#include <stdatomic.h>\natomic_int i; long e; int f(void){return atomic_compare_exchange_strong(&i,&e,1);}')
     reject('#include <stdatomic.h>\n_Atomic(int*) i; void f(void){atomic_fetch_add(&i,1.25);}')
     reject('_Atomic(const int) a;')
-    reject('_Atomic(double) a;')
-    reject('_Atomic int x;int f(void){return x*=2;}')
+    check('_Atomic(double) a; int main(void){a=2.5; return a!=2.5;}')
+    check('_Atomic int x;int f(void){return x*=2;} int main(void){x=21;return f();}',42)
+    check(pathlib.Path(__file__).with_name('atomic_real.c').read_text())
+    reject('_Atomic(long double) a;')
+    reject('#include <stdatomic.h>\n_Atomic double a; int f(void){return atomic_fetch_add(&a,1.0);}')
+    reject('_Atomic double a; int f(void){return a%=2;}')
     # These names share a bucket in the compiler's polynomial name hash.
     check("""#define Aa 18
     #define BB 13

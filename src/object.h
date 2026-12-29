@@ -16,7 +16,7 @@ struct Name {
     Name *next, *hash_next;
 };
 struct Fix {
-    int section, offset, kind;
+    int section, offset, kind, short_opcode;
     long addend;
     Name *name;
     Fix *next;

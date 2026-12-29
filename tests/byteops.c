@@ -42,5 +42,19 @@ int main(void) {
             }
         }
     }
+    for (unsigned gap = 0; gap <= 8; gap++) {
+        for (unsigned i = 0; i < 96; i++)
+            dst[i] = i;
+        if (memmove(dst, dst + gap, 80) != dst)
+            return 9;
+        for (unsigned i = 0; i < 80; i++)
+            if (dst[i] != i + gap)
+                return 10;
+        if (memmove(dst + gap, dst, 80) != dst + gap)
+            return 11;
+        for (unsigned i = 0; i < 80; i++)
+            if (dst[i + gap] != i + gap)
+                return 12;
+    }
     return 0;
 }

@@ -1,4 +1,8 @@
 .text
+# memmove may use this forward copy when the destination starts below
+# the source. Keep the overlap case out of the C memcpy contract.
+.globl __iron_forward_copy
+__iron_forward_copy:
 .globl memcpy
 memcpy:
   movq %rdi, %rax

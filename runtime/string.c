@@ -52,8 +52,18 @@ void *memcpy(void *dst, const void *src, size_t n) {
 void *memmove(void *dst, const void *src, size_t n) {
     unsigned char *a = dst;
     const unsigned char *b = src;
-    if ((uintptr_t)a <= (uintptr_t)b)
-        return memcpy(dst, src, n);
+    if (a == b || !n)
+        return dst;
+    if ((uintptr_t)a < (uintptr_t)b) {
+#ifdef IRON_ASM_STRING
+        extern void *__iron_forward_copy(void *, const void *, size_t);
+        return __iron_forward_copy(dst, src, n);
+#else
+        for (size_t i = 0; i < n; i++)
+            a[i] = b[i];
+        return dst;
+#endif
+    }
     while (n) {
         --n;
         a[n] = b[n];

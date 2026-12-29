@@ -382,13 +382,17 @@ static void instruction(char *op) {
     if (*op == 'j') {
         if (a->kind != DIRECT)
             bad("expected branch label");
+        int short_op = 0xeb;
         if (eq(op, "jmp"))
             put(233);
         else {
+            int cc = cond(op + 1);
             put(15);
-            put(128 + cond(op + 1));
+            put(128 + cc);
+            short_op = 0x70 + cc;
         }
         fix(a->sym, PC32, -4);
+        obj->fixups->short_opcode = short_op;
         return;
     }
     if (eq(op, "call")) {
@@ -564,6 +568,106 @@ static void parse_line(void) {
     if (*cursor && *cursor != '#')
         bad("trailing input");
 }
+// Original text offsets stay valid until every branch has its final width.
+// A short jump saves three bytes for JMP and four for a conditional jump.
+typedef struct {
+    Fix *fix;
+    int end, saved;
+} Branch;
+static int saving(Fix *f) {
+    return f->short_opcode ? (f->short_opcode == 0xeb ? 3 : 4) : 0;
+}
+static int compact_offset(Branch *jumps, int count, int old) {
+    int lo = 0, hi = count;
+    while (lo < hi) {
+        int mid = lo + (hi - lo) / 2;
+        if (jumps[mid].end <= old)
+            lo = mid + 1;
+        else
+            hi = mid;
+    }
+    return lo ? old - jumps[lo - 1].saved : old;
+}
+static void relax_branches(void) {
+    // Shrinking across an alignment directive may require growing its pad.
+    // Keep the original layout when the text has an explicit alignment.
+    if (obj->align[TEXT] > 1)
+        return;
+    int count = 0;
+    for (Fix *f = obj->fixups; f; f = f->next) {
+        if (f->section != TEXT || f->name->section != TEXT || f->name->global)
+            f->short_opcode = 0;
+        if (f->short_opcode)
+            count++;
+    }
+    if (!count)
+        return;
+    Branch *jumps = alloc(count * sizeof(Branch));
+    int j = count;
+    for (Fix *f = obj->fixups; f; f = f->next) {
+        if (!f->short_opcode)
+            continue;
+        jumps[--j].fix = f;
+        jumps[j].end = f->offset + 4;
+    }
+    // Start short. Lengthening an out-of-range jump can only increase
+    // distances across it, so each jump changes width at most once.
+    int changed;
+    do {
+        int total = 0;
+        for (int i = 0; i < count; i++) {
+            total += saving(jumps[i].fix);
+            jumps[i].saved = total;
+        }
+        changed = 0;
+        for (int i = 0; i < count; i++) {
+            Branch *b = &jumps[i];
+            Fix *f = b->fix;
+            if (!f->short_opcode)
+                continue;
+            int target = compact_offset(jumps, count, f->name->offset);
+            int disp = target - (b->end - b->saved);
+            if (disp < -128 || disp > 127) {
+                f->short_opcode = 0;
+                changed = 1;
+            }
+        }
+    } while (changed);
+    if (!jumps[count - 1].saved)
+        return;
+    Buffer *text = &obj->sections[TEXT];
+    int src = 0, dst = 0;
+    for (int i = 0; i < count; i++) {
+        Branch *b = &jumps[i];
+        Fix *f = b->fix;
+        if (!f->short_opcode)
+            continue;
+        int span = b->end - 2 - saving(f) - src;
+        memmove(text->data + dst, text->data + src, span);
+        dst += span;
+        int target = compact_offset(jumps, count, f->name->offset);
+        text->data[dst] = f->short_opcode;
+        text->data[dst + 1] = target - (dst + 2);
+        dst += 2;
+        src = b->end;
+    }
+    memmove(text->data + dst, text->data + src, text->len - src);
+    text->len -= src - dst;
+    for (Name *n = obj->names; n; n = n->next)
+        if (n->section == TEXT)
+            n->offset = compact_offset(jumps, count, n->offset);
+    Fix **link = &obj->fixups;
+    while (*link) {
+        Fix *f = *link;
+        if (f->short_opcode)
+            *link = f->next;
+        else {
+            if (f->section == TEXT)
+                f->offset = compact_offset(jumps, count, f->offset);
+            link = &f->next;
+        }
+    }
+}
 void assemble_object(char *input, char *output, int mac) {
     filename = input;
     lineno = 0;
@@ -584,6 +688,7 @@ void assemble_object(char *input, char *output, int mac) {
     }
     if (ferror(f) || fclose(f))
         fail("cannot read assembly");
+    relax_branches();
     if (obj->uses_tls && mac)
         fail("TLS assembly requires ELF output");
     if (mac)

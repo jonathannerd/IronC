@@ -36,3 +36,5 @@ add_test(NAME unicode_literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOU
 add_test(NAME buffered_streams COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/streams.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(buffered_streams PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
 add_test(NAME extended_precision COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/extended.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME numeric_runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/numeric_runtime.py ${CMAKE_CURRENT_BINARY_DIR} ${REF})
+set_tests_properties(numeric_runtime PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)

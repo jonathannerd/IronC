@@ -19,5 +19,11 @@ int main(void) {
         return 5;
     if (printf("%u %04X %.4s %d\n", UINT_MAX, 0xab, "test!", -19) != 25)
         return 6;
+    if (snprintf(buf, sizeof buf, "%+012.4f/%#.5g/%0.0f", -1.5, 0.125, 2.5) != 22 ||
+        strcmp(buf, "-000001.5000/0.12500/2"))
+        return 7;
+    if (snprintf(buf, sizeof buf, "%.20Lg", 1.0L + 0x1p-63L) != 21 ||
+        strcmp(buf, "1.0000000000000000001"))
+        return 8;
     return 0;
 }

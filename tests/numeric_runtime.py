@@ -131,3 +131,60 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             got, want = [buf[j*25:(j+1)*25] for buf in (actual,expected)]
             assert got==want,(level, s, got.hex(), want.hex())
         print(level,3*len(strings),"strtof, strtod, strtold encodings and end positions matched")
+
+# Exercise ties, a carry into the next decade, signed zero, the %g style
+# threshold after rounding, and hexadecimal precision with alternate form.
+nums = [0.0, -0.0, -2.5, 0.5, 3.5, 0.125, -0.0625, 9.999999, 0.0000999999,
+        99999.875, 1.0 / 3, 1e-307, 5e-324, -1e-311, 2.225073858507201e-308, 1.7976931348623157e308]
+nums += [math.ldexp(rng.uniform(-1,1),rng.randrange(-1040,1024)) for _ in range(24)]
+wide = ["0.0L","-0.0L","0.5L","2.5L","1.0L+0x1p-63L","-0.125L","1.0L/3",
+        "0x1.fffffffffffffffep80L","0x1p-88L","1.0e90L"]
+fmt = """#include <stdio.h>
+#include <string.h>
+static double values[]={""" + ",".join(x.hex() for x in nums) + """};
+static long double wide[]={""" + ",".join(wide) + r"""};
+int main(void) {
+    for(int j=0;j<sizeof(values)/sizeof(values[0]);j++) {
+        double d=values[j];
+        printf("%f|%+.0f|%#.3f|% .12E|%022.5e|%g|%#.4G|%.17g|%a|%#018.5A|%.*g\n",
+               d,d,d,d,d,d,d,d,d,d,j%20,d);
+    }
+    for(int j=0;j<sizeof(wide)/sizeof(wide[0]);j++) {
+        long double v=wide[j];
+        printf("%.21Lg|%.0Lf|%#-.10Le|%+*.*Lf|%d\n",v,v,v,-16,j+1,v,j);
+    }
+    char b[7];
+    int n=snprintf(b, sizeof b, "%08.2f %.4g %.3Le", -1.5, 0.003, 2.0L);
+    printf("%s %d\n",b,n);
+    printf("%#x %+08d %#.0o %#.5o %hhd %hhu %hd %hu %*s\n",
+           42,-11,0,14,255,257,65535,65537,-5,"x");
+    return 0;
+}"""
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    work = Path(tmp)
+    unit, exe = work/"render.c", work/"check"
+    unit.write_text(fmt)
+    assert not run(ref, "-std=c17", "-fno-builtin", unit, "-o", exe)
+    expected = run(exe)
+    # Darwin normalizes subnormal %a output to a leading 1. Our Linux ABI
+    # keeps the minimum normal exponent and an explicit 0 before the point.
+    lines = expected.splitlines(keepends=True)
+    for j,x in enumerate(nums):
+        if 0 < abs(x) < sys.float_info.min:
+            parts = lines[j].decode().split("|")
+            assert float.fromhex(parts[8]) == x
+            parts[8] = x.hex().replace("p-1022","").rstrip("0")+"p-1022"
+            scaled = round(math.ldexp(abs(x),1022+20))
+            sign = "-" if x<0 else ""
+            parts[9] = sign+"0X"+f"{scaled>>20:X}.{scaled%2**20:05X}P-1022".zfill(16-len(sign))
+            lines[j] = "|".join(parts).encode()
+    expected = b"".join(lines)
+    for level in ("-O0","-O1"):
+        assert not run(candidate,level,"--verify-each","-fintegrated-as",
+                       "--linux-static","--ld="+str(build/"iron-ld"),
+                       unit,root/"runtime/format.c",build/"libiron.a","-o",exe)
+        actual = run(*prefix,exe)
+        for j,(got,want) in enumerate(zip(actual.splitlines(),expected.splitlines())):
+            assert got==want,(level, j, got, want)
+        assert actual==expected
+        print(level,len(actual),"formatted bytes matched")

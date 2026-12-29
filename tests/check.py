@@ -299,6 +299,16 @@ with tempfile.TemporaryDirectory() as tmp:
     run(ref,'-pthread',pathlib.Path(__file__).resolve().with_name('threads.c'),'atomic.o','-o','threads')
     run(work/'threads')
     cases+=1
+    check(pathlib.Path(__file__).with_name('atomic_widths.c').read_text())
+    run(cc,'-O1','-S','unit.c','-o','widths.s')
+    asm=(work/'widths.s').read_bytes()
+    assert b'lock cmpxchgb' in asm and b'lock xaddw' in asm and asm.count(b'mfence')==2
+    cases+=1
+    reject('#include <stdatomic.h>\nint i; int f(void){return atomic_load(&i);}')
+    reject('#include <stdatomic.h>\nconst atomic_int i; void f(void){atomic_store(&i,2);}')
+    reject('#include <stdatomic.h>\natomic_int i; long e; int f(void){return atomic_compare_exchange_strong(&i,&e,1);}')
+    reject('#include <stdatomic.h>\n_Atomic(int*) i; void f(void){atomic_fetch_add(&i,1.25);}')
+    reject('_Atomic(const int) a;')
     reject('_Atomic(double) a;')
     reject('_Atomic int x;int f(void){return x*=2;}')
     # These names share a bucket in the compiler's polynomial name hash.

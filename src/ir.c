@@ -237,7 +237,11 @@ static int lower_node(Node *n) {
         int expected = lower_node(n->c);
         if (op == UPDATE && n->val == '-')
             b = word_op('-', constant(t, 0), b, t);
-        Inst *i = value(op == UPDATE ? FETCH : op, t, a, b);
+        int operation = n->val == '&'   ? FETCH_AND
+                        : n->val == '|' ? FETCH_OR
+                        : n->val == '^' ? FETCH_XOR
+                                        : FETCH;
+        Inst *i = value(op == UPDATE ? operation : op, t, a, b);
         i->from = n->a->type;
         if (op == COMPARE) {
             i->argc = 1;
@@ -247,7 +251,7 @@ static int lower_node(Node *n) {
             i->types[0] = n->c->type;
         }
         if (op == UPDATE && !n->post)
-            return word_op('+', i->dst, b, t);
+            return word_op(operation == FETCH ? '+' : n->val, i->dst, b, t);
         return i->dst;
     }
     if (op == '=' || op == UPDATE) {
@@ -282,7 +286,7 @@ static int lower_node(Node *n) {
         return n->post ? old : b;
     }
     int x = lower_node(n->a);
-    if (op == VASTART) {
+    if (op == VASTART || op == FENCE) {
         emit(op, t, x, 0);
         return 0;
     }
@@ -384,6 +388,10 @@ char *opname(int op) {
                             "literal",
                             "fneg",
                             "atomic_fetch_add",
+                            "atomic_fetch_and",
+                            "atomic_fetch_or",
+                            "atomic_fetch_xor",
+                            "atomic_fence",
                             "atomic_exchange",
                             "atomic_compare_exchange",
                             "stack_alloc",

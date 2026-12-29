@@ -474,6 +474,14 @@ static char *home(int v) {
         fail("missing frame home for v%d in %s", v, current->name);
     return fmt("-%d(%%rbp)", offset);
 }
+// Atomic transfers use the low portion of RCX or RDX. The full old
+// value is extended according to the object's signedness after the RMW.
+static void atomic_instruction(char *op, int size, int use_d, char *address) {
+    char suffix = size == 1 ? 'b' : size == 2 ? 'w' : size == 4 ? 'l' : 'q';
+    char *c = size == 1 ? "%cl" : size == 2 ? "%cx" : size == 4 ? "%ecx" : "%rcx";
+    char *d = size == 1 ? "%dl" : size == 2 ? "%dx" : size == 4 ? "%edx" : "%rdx";
+    line("  %s%c %s, (%s)", op, suffix, use_d ? d : c, address);
+}
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
@@ -551,23 +559,32 @@ static void instruction(Inst *i) {
         line("  xorl %%eax, %%eax");
         line("  rep stosb");
         return;
+    } else if (op == FENCE) {
+        line("  mfence");
+        return;
     } else if (op == STORE && i->type->atomic) {
-        line(i->type->size == 8 ? "  xchgq %%rcx, (%%rax)" : "  xchgl %%ecx, (%%rax)");
+        atomic_instruction("xchg", i->type->size, 0, "%rax");
         return;
     } else if (op == FETCH || op == EXCHANGE) {
-        if (op == FETCH)
-            line(i->type->size == 8 ? "  lock xaddq %%rcx, (%%rax)"
-                                    : "  lock xaddl %%ecx, (%%rax)");
-        else
-            line(i->type->size == 8 ? "  xchgq %%rcx, (%%rax)" : "  xchgl %%ecx, (%%rax)");
+        atomic_instruction(op == FETCH ? "lock xadd" : "xchg", i->type->size, 0, "%rax");
         line("  movq %%rcx, %%rax");
+    } else if (op == FETCH_AND || op == FETCH_OR || op == FETCH_XOR) {
+        // A failed cmpxchg reloads the observed value into the accumulator.
+        // Recompute the desired bits, without reevaluating the C operands.
+        int retry = label();
+        line("  movq %%rax, %%rdi");
+        line("  mov (%%rdi), %s", reg(i->type->size));
+        line("L%d:", retry);
+        line("  movq %%rax, %%rdx");
+        line("  %sq %%rcx, %%rdx", op == FETCH_AND ? "and" : op == FETCH_OR ? "or" : "xor");
+        atomic_instruction("lock cmpxchg", i->type->size, 1, "%rdi");
+        line("  jne L%d", retry);
     } else if (op == COMPARE) {
         int done = label();
-        int wide = i->from->size == 8;
         line("  movq %%rax, %%rdi");
         line("  movq %s, %%rdx", home(i->args[0]));
         line("  mov (%%rdx), %s", reg(i->from->size));
-        line(wide ? "  lock cmpxchgq %%rcx, (%%rdi)" : "  lock cmpxchgl %%ecx, (%%rdi)");
+        atomic_instruction("lock cmpxchg", i->from->size, 0, "%rdi");
         line("  je L%d", done);
         line("  mov %s, (%%rdx)", reg(i->from->size));
         line("L%d:", done);

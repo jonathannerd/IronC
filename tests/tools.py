@@ -29,6 +29,8 @@ with tempfile.TemporaryDirectory() as tmp:
         root/'acceptance/03_memory/queens.c','-o','main.o')
     (wd/'invalid.s').write_text('.text\nunknown %rax, %r8\n')
     (wd/'duplicate.s').write_text('.text\nname:\nname:\n')
+    (wd/'wrongwidth.s').write_text('.text\nlock cmpxchgb %ecx, (%rax)\n')
+    (wd/'register.s').write_text('.text\nlock xaddw %cx, %ax\n')
     (wd/'broken.o').write_bytes(b'bad file')
     (wd/'truncated.o').write_bytes((wd/'main.o').read_bytes()[:80])
     for folder in (build,wd):
@@ -37,6 +39,8 @@ with tempfile.TemporaryDirectory() as tmp:
         run(assembler,root/'tests/start.s','-o','start.o')
         run(assembler,'invalid.s','-o','keep',error=b'opcode')
         run(assembler,'duplicate.s','-o','keep',error=b'duplicate')
+        run(assembler,'wrongwidth.s','-o','keep',error=b'width mismatch')
+        run(assembler,'register.s','-o','keep',error=b'memory destination')
         run(linker,'broken.o','-o','keep',error=b'invalid object')
         run(linker,'truncated.o','-o','keep',error=b'invalid ELF range')
         run(linker,'start.o','-o','keep',error=b'undefined symbol main')
@@ -65,4 +69,4 @@ with tempfile.TemporaryDirectory() as tmp:
             archive=(wd/'lib.a').read_bytes()
         else:
             assert archive==(wd/'lib.a').read_bytes()
-    print('Host and IronC-built tools: 14 clean rejections, identical archives, startup objects and Linux executables')
+    print('Host and IronC-built tools: 18 clean rejections, identical archives, startup objects and Linux executables')

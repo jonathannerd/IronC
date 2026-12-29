@@ -214,10 +214,16 @@ struct Encoding {
 };
 static struct Encoding forms[] = {{"leaq", 141, 0, 1, 1},
                                   {"imulq", 0x0faf, 0, 1, 1},
+                                  {"xchgb", 134, 0, 0, 0},
+                                  {"xchgw", 135, 102, 0, 0},
                                   {"xchgq", 135, 0, 1, 0},
                                   {"xchgl", 135, 0, 0, 0},
+                                  {"xaddb", 0x0fc0, 0, 0, 0},
+                                  {"xaddw", 0x0fc1, 102, 0, 0},
                                   {"xaddq", 0x0fc1, 0, 1, 0},
                                   {"xaddl", 0x0fc1, 0, 0, 0},
+                                  {"cmpxchgb", 0x0fb0, 0, 0, 0},
+                                  {"cmpxchgw", 0x0fb1, 102, 0, 0},
                                   {"cmpxchgq", 0x0fb1, 0, 1, 0},
                                   {"cmpxchgl", 0x0fb1, 0, 0, 0},
                                   {"movslq", 99, 0, 1, 1},
@@ -301,6 +307,12 @@ static void instruction(char *op) {
         put(11);
         return;
     }
+    if (eq(op, "mfence")) {
+        put(0x0f);
+        put(0xae);
+        put(0xf0);
+        return;
+    }
     if (eq(op, "syscall")) {
         put(15);
         put(5);
@@ -319,11 +331,11 @@ static void instruction(char *op) {
         put(eq(s, "movsb") ? 164 : 170);
         return;
     }
-    if (eq(op, "lock")) {
+    int locked = eq(op, "lock");
+    if (locked) {
         op = word();
         if (strncmp(op, "xadd", 4) && strncmp(op, "cmpxchg", 7))
             bad("invalid lock prefix");
-        put(240);
     }
     Operand *a = operand();
     if (*op == 'j') {
@@ -376,7 +388,20 @@ static void instruction(char *op) {
         Operand *r = e->reverse ? b : a, *rm = e->reverse ? a : b;
         if (r->kind != REG)
             bad("expected register");
-        encode(e->prefix, e->wide, e->code, r->r, rm);
+        if (!strncmp(op, "xadd", 4) || !strncmp(op, "cmpxchg", 7) || !strncmp(op, "xchg", 4)) {
+            char suffix = op[strlen(op) - 1];
+            int width = suffix == 'b' ? 1 : suffix == 'w' ? 2 : suffix == 'l' ? 4 : 8;
+            if (r->width != width || (rm->kind == REG && rm->width != width))
+                bad("atomic register width mismatch");
+            if (locked && rm->kind != MEM && rm->kind != RIP)
+                bad("lock requires memory destination");
+        }
+        // Match the platform assembler's operand-size, lock, REX order.
+        if (e->prefix)
+            put(e->prefix);
+        if (locked)
+            put(240);
+        encode(0, e->wide, e->code, r->r, rm);
         return;
     }
     if (eq(op, "btcq") || eq(op, "btsq")) {

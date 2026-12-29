@@ -180,6 +180,8 @@ static Type *spec(void) {
                 if (t || u || n || sh || l || sg)
                     error(tok, "invalid atomic type");
                 t = declarator(spec(), NULL);
+                if (t->ro || t->vol || t->atomic)
+                    error(tok, "qualified atomic type name");
                 need(")");
             }
         } else if (t == tdouble && take("long"))
@@ -233,8 +235,8 @@ static Type *spec(void) {
             : sh   ? (u ? tushort : tshort)
                    : (u ? tuint : tint);
     if (atomic) {
-        if (t->atomic || t->kind != INT || (t->size != 4 && t->size != 8))
-            error(tok, "only 32/64-bit integer atomics supported");
+        if (t->atomic || (t->kind != INT && t->kind != PTR))
+            error(tok, "only integer and pointer atomics supported");
         t = qualify(t, 0, 1);
         t->atomic = 1;
     }
@@ -388,8 +390,10 @@ static Type *suffix(Type *base) {
 static Type *declarator(Type *base, Token **name) {
     while (take("*")) {
         base = ptr(base);
-        while (is("const") || is("volatile") || is("restrict")) {
-            if (take("const"))
+        while (is("const") || is("volatile") || is("restrict") || is("_Atomic")) {
+            if (take("_Atomic"))
+                base->vol = base->atomic = 1;
+            else if (take("const"))
                 base->ro = 1;
             else if (take("volatile"))
                 base->vol = 1;
@@ -559,7 +563,8 @@ static Node *binary(int op, Node *a, Node *b) {
 }
 static Node *update(Node *x, int op, Node *y, int post) {
     writable(x);
-    if (x->type->atomic && (op != '+' && op != '-'))
+    if (x->type->atomic &&
+        (x->type->boolean || (op != '+' && op != '-' && op != '&' && op != '|' && op != '^')))
         error(tok, "unsupported atomic update");
     if (x->type->atomic && y->type->kind != INT)
         error(tok, "expected integer increment");
@@ -1080,10 +1085,43 @@ static Node *literal(Type *t) {
     return x;
 }
 static Node *unary(void) {
+    if (take("__iron_fence")) {
+        need("(");
+        Node *order = expr(2);
+        if (order->type->kind != INT)
+            error(tok, "expected integer memory order");
+        need(")");
+        return node(FENCE, tvoid, order, NULL);
+    }
+    if (is("__iron_load") || is("__iron_store") || is("__iron_lock_free")) {
+        int load = is("__iron_load"), query = is("__iron_lock_free");
+        tok = tok->next;
+        need("(");
+        Node *address = decay(expr(2));
+        Node *obj = deref(address);
+        Type *t = obj->type;
+        if (!t->atomic)
+            error(tok, "expected atomic object");
+        if (load || query) {
+            need(")");
+            if (query)
+                return node(',', tbool, address, num(1, tbool));
+            return node(CAST, t, obj, NULL);
+        }
+        writable(obj);
+        need(",");
+        Node *arg = convert(decay(expr(2)), t);
+        need(")");
+        return cast(node('=', t, obj, arg), tvoid);
+    }
     if (is("__iron_fetch_add") || is("__iron_fetch_sub") || is("__iron_exchange") ||
+        is("__iron_fetch_and") || is("__iron_fetch_or") || is("__iron_fetch_xor") ||
         is("__iron_compare_exchange")) {
         int op = is("__iron_fetch_add")   ? '+'
                  : is("__iron_fetch_sub") ? '-'
+                 : is("__iron_fetch_and") ? '&'
+                 : is("__iron_fetch_or")  ? '|'
+                 : is("__iron_fetch_xor") ? '^'
                  : is("__iron_exchange")  ? EXCHANGE
                                           : COMPARE;
         tok = tok->next;
@@ -1097,14 +1135,20 @@ static Node *unary(void) {
         Node *expect = NULL;
         if (op == COMPARE) {
             expect = decay(expr(2));
-            if (expect->type->kind != PTR || expect->type->base->ro ||
+            if (expect->type->kind != PTR || expect->type->base->ro || expect->type->base->atomic ||
                 !compatible(t, expect->type->base))
                 error(tok, "expected pointer to matching scalar");
             need(",");
         }
-        Node *arg = convert(decay(expr(2)), t);
+        Node *arg = decay(expr(2));
+        if (t->kind == PTR && (op == '+' || op == '-')) {
+            if (arg->type->kind != INT)
+                error(tok, "expected atomic pointer increment");
+            arg = cast(arg, tlong);
+        } else
+            arg = convert(arg, t);
         need(")");
-        if (op == '+' || op == '-')
+        if (op != EXCHANGE && op != COMPARE)
             return update(obj, op, arg, 1);
         Node *x = node(op, op == COMPARE ? tbool : t, obj, arg);
         x->c = expect;

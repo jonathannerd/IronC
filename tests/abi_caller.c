@@ -87,5 +87,11 @@ int main(void) {
         return 22;
     if (get_increment() != shared_increment || shared_increment(41) != 42)
         return 23;
+    AtomPair init = {17, 42}, next_pair = {-11, 73};
+    _Atomic(AtomPair) shared = init;
+    AtomPair previous = change_pair(&shared, next_pair);
+    AtomPair updated = shared;
+    if (previous.a != 17 || previous.b != 42 || updated.a != -11 || updated.b != 73)
+        return 24;
     return 0;
 }

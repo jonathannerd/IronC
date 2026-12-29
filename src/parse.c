@@ -300,10 +300,14 @@ static Type *declaration_type(Specifiers *d) {
     if (imaginary)
         t = complex_type(t);
     if (atomic) {
-        if (t->atomic || (t->kind != INT && t->kind != PTR))
-            error(tok, "only integer and pointer atomics supported");
+        int record = t->kind == RECORD && !t->is_complex && !t->flexible &&
+                     (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8);
+        if (t->atomic || (!record && t->kind != INT && t->kind != PTR))
+            error(tok, "unsupported atomic type or width");
         t = qualify(t, 0, 1);
         t->atomic = 1;
+        if (record && t->align < t->size)
+            t->align = t->size;
     }
     return qualify(t, ro, vol);
 }
@@ -1138,6 +1142,8 @@ static Node *postfix(Node *x) {
                 x = deref(x);
             else
                 need(".");
+            if (x->type->atomic && lvalue(x))
+                error(tok, "load atomic object before selecting a member");
             Field *f = field(x->type, ident());
             x = offset_node(x, qualify(f->type, x->type->ro, x->type->vol), f->offset);
         } else if (take("++"))
@@ -1222,7 +1228,7 @@ static Node *unary(void) {
             need(")");
             if (query)
                 return node(',', tbool, address, num(1, tbool));
-            return node(CAST, t, obj, NULL);
+            return postfix(node(CAST, t->kind == RECORD ? t->origin : t, obj, NULL));
         }
         writable(obj);
         need(",");
@@ -1253,7 +1259,7 @@ static Node *unary(void) {
             expect = decay(expr(2));
             if (expect->type->kind != PTR || expect->type->base->ro || expect->type->base->atomic ||
                 !compatible(t, expect->type->base))
-                error(tok, "expected pointer to matching scalar");
+                error(tok, "expected pointer to matching non-atomic type");
             need(",");
         }
         Node *arg = decay(expr(2));
@@ -1266,9 +1272,9 @@ static Node *unary(void) {
         need(")");
         if (op != EXCHANGE && op != COMPARE)
             return update(obj, op, arg, 1);
-        Node *x = node(op, op == COMPARE ? tbool : t, obj, arg);
+        Node *x = node(op, op == COMPARE ? tbool : t->kind == RECORD ? t->origin : t, obj, arg);
         x->c = expect;
-        return x;
+        return postfix(x);
     }
     if (is("__builtin_va_start") || is("__builtin_va_arg")) {
         int start = is("__builtin_va_start");

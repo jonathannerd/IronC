@@ -51,7 +51,8 @@ def verify(stage):
            ('tests/runtime.c',0,b'hello\n'),('tests/format.c',0,b'4294967295 00AB test -19\n'),
            ('tests/heap.c',0,b'heap ok\n'),('tests/vla.c',0,b''), ('tests/extended.c',0,b''), ('tests/complex.c',0,b''), ('tests/characters.c',0,b''),
            ('tests/identifiers.c',0,b''), ('tests/spelling.c',0,b''), ('tests/tls_local.c',0,b''),
-           ('tests/byteops.c',0,b''), ('tests/widths.c',0,b''), ('tests/context.c',0,b''), ('tests/atomic_widths.c',0,b'')]
+           ('tests/byteops.c',0,b''), ('tests/widths.c',0,b''), ('tests/context.c',0,b''), ('tests/atomic_widths.c',0,b''),
+           ('tests/atomic_records.c',0,b'')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()

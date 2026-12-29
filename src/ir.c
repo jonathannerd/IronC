@@ -135,8 +135,27 @@ static int temporary(Type *t) {
     return p->dst;
 }
 static int snapshot(Type *t, int src) {
+    if (t->atomic)
+        t = t->origin;
     int home = temporary(t);
     emit(STORE, t, home, src);
+    return home;
+}
+// Only the transfer to or from the shared object is atomic. Keep record
+// values addressable for field selection, calls and returns. Move exactly
+// the representation width, even if the temporary has a padded stack home.
+static Type *record_word(Type *t, int shared) {
+    Type *w = alloc(sizeof(Type));
+    w->kind = INT;
+    w->size = t->size;
+    w->align = shared ? t->size : t->origin->align;
+    w->uns = 1;
+    w->vol = w->atomic = shared;
+    return w;
+}
+static int materialize_record(Type *t, int bits) {
+    int home = temporary(t->origin);
+    emit(STORE, record_word(t, 0), home, bits);
     return home;
 }
 static int imag_addr(int home, Type *t) {
@@ -192,6 +211,10 @@ static int lower_node(Node *n) {
         return addr(n->a);
     if (op == VAR || op == DEREF || op == LITERAL) {
         int a = addr(n);
+        if (t->atomic && t->kind == RECORD) {
+            int bits = value(LOAD, record_word(t, 1), a, 0)->dst;
+            return materialize_record(t, bits);
+        }
         if (t->is_complex)
             return snapshot(t, a);
         if (t->kind == ARRAY || t->kind == FUNC || t->kind == RECORD)
@@ -284,8 +307,15 @@ static int lower_node(Node *n) {
                         : n->val == '|' ? FETCH_OR
                         : n->val == '^' ? FETCH_XOR
                                         : FETCH;
-        Inst *i = value(op == UPDATE ? operation : op, t, a, b);
-        i->from = n->a->type;
+        Type *object = n->a->type;
+        int record = object->kind == RECORD;
+        if (record)
+            b = value(LOAD, record_word(object, 0), b, 0)->dst;
+        Type *access = record ? record_word(object, 1) : object;
+        Inst *i = value(op == UPDATE ? operation : op, record && op == EXCHANGE ? access : t, a, b);
+        i->from = access;
+        if (record && op == EXCHANGE)
+            return materialize_record(object, i->dst);
         if (op == COMPARE) {
             i->argc = 1;
             i->args = alloc(sizeof(int));
@@ -330,7 +360,10 @@ static int lower_node(Node *n) {
                 b = convert->dst;
             }
         }
-        if (t->bits)
+        if (t->atomic && t->kind == RECORD) {
+            int bits = value(LOAD, record_word(t, 0), b, 0)->dst;
+            emit(STORE, record_word(t, 1), a, bits);
+        } else if (t->bits)
             b = store_bits(t, a, b);
         else
             emit(STORE, t, a, b);

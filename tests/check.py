@@ -349,7 +349,20 @@ with tempfile.TemporaryDirectory() as tmp:
     run(work/'threads')
     cases+=1
     check(pathlib.Path(__file__).with_name('atomic_widths.c').read_text())
-    run(cc,'-O1','-S','unit.c','-o','widths.s')
+    check(pathlib.Path(__file__).with_name('atomic_records.c').read_text())
+    for bad in ['struct A {long x,y;}; _Atomic(struct A) a;',
+                'struct A {char x[3];}; _Atomic(struct A) a;',
+                'struct A {int x; char data[];}; _Atomic(struct A) a;',
+                'struct A; _Atomic(struct A) a;',
+                'struct A {int x;}; _Atomic(struct A) a; void f(void){a.x=3;}',
+                'struct A {int x;}; _Atomic(struct A) a; int f(void){return a.x;}']:
+        reject(bad)
+    # Read each fixture explicitly. check() reuses unit.c for other programs.
+    run(cc,'-O1','-S',pathlib.Path(__file__).resolve().with_name('atomic_records.c'),'-o','records.s')
+    records=(work/'records.s').read_bytes()
+    assert all(b'lock cmpxchg'+s in records for s in (b'b',b'w',b'l',b'q'))
+    cases+=1
+    run(cc,'-O1','-S',pathlib.Path(__file__).resolve().with_name('atomic_widths.c'),'-o','widths.s')
     asm=(work/'widths.s').read_bytes()
     assert b'lock cmpxchgb' in asm and b'lock xaddw' in asm and asm.count(b'mfence')==2
     cases+=1

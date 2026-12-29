@@ -69,3 +69,8 @@ inline int shared_increment(int x) {
     return x + 1;
 }
 int (*get_increment(void))(int);
+
+typedef struct {
+    int a, b;
+} AtomPair;
+AtomPair change_pair(_Atomic(AtomPair) *shared, AtomPair next);

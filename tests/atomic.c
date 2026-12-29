@@ -1,4 +1,9 @@
 #include <stdatomic.h>
+typedef struct {
+    unsigned n, complement;
+} Check;
+static _Atomic(Check) progress = {0, ~0U};
+static atomic_int torn;
 static atomic_int counter;
 static atomic_ushort small;
 static atomic_uchar bytes;
@@ -9,6 +14,16 @@ static _Atomic(long) tally;
 void *increment(void *unused) {
     (void)unused;
     for (int i = 0; i < 6000; i++) {
+        Check before = atomic_load(&progress);
+        for (;;) {
+            if (before.complement != ~before.n) {
+                torn = 1;
+                return 0;
+            }
+            Check after = {before.n + 1, ~(before.n + 1)};
+            if (atomic_compare_exchange_weak(&progress, &before, after))
+                break;
+        }
         counter++;
         atomic_fetch_add_explicit(&small, 1, memory_order_relaxed);
         atomic_fetch_add(&bytes, 3);
@@ -37,6 +52,9 @@ int check_results(void) {
         return 6;
     if (small != 24000 || bytes != (unsigned char)72000 || toggles || protected_count != 24000)
         return 7;
+    Check finish = progress;
+    if (torn || finish.n != 24000 || finish.complement != ~24000U)
+        return 8;
     atomic_store(&counter, 0);
     return counter;
 }

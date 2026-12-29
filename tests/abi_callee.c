@@ -138,3 +138,7 @@ extern int shared_increment(int);
 int (*get_increment(void))(int) {
     return shared_increment;
 }
+#include <stdatomic.h>
+AtomPair change_pair(_Atomic(AtomPair) *shared, AtomPair next) {
+    return atomic_exchange(shared, next);
+}

@@ -3,6 +3,11 @@
 #include <string.h>
 #include <time.h>
 
+#if !defined(__DATE__) || !defined(__TIME__) || !defined(__LINE__) || !defined(__FILE__)
+#error missing predefined macros
+#endif
+_Static_assert(sizeof(__DATE__) == 12 && sizeof(__TIME__) == 9, "calendar macro sizes");
+
 int main(void) {
     time_t before = -1;
     struct tm t;

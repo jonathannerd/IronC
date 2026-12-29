@@ -6,7 +6,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 
-int darwin, verbose, void_return, long_double64, cx16;
+int darwin, verbose, void_return, long_double64, cx16, freestanding;
 FILE *out;
 static char *temps[1024];
 static int ntemp, integrated;
@@ -115,11 +115,14 @@ int main(int argc, char **argv) {
             verbose = 1;
         else if (!strcmp(a, "--linux-static")) {
             standalone = 1;
+            freestanding = 1;
             darwin = 0;
         } else if (!strncmp(a, "--ld=", 5) && a[5])
             ld = a + 5;
         else if (!strcmp(a, "-fintegrated-as"))
             integrated = 1;
+        else if (!strcmp(a, "-ffreestanding"))
+            freestanding = 1;
         else if (!strcmp(a, "-E"))
             mode = 4;
         else if (a[0] == '-' && (a[1] == 'I' || a[1] == 'D')) {
@@ -170,6 +173,7 @@ int main(int argc, char **argv) {
     }
 #ifdef IRON_COMPILE_ONLY
     integrated = 1;
+    freestanding = 1;
     if (!mode)
         fail("freestanding build requires a compile-only mode such as -c or -S");
 #endif

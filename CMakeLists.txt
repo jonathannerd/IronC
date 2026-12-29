@@ -49,3 +49,4 @@ add_test(NAME switch_dispatch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOUR
 add_test(NAME x86_conditions COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/conditions.py $<TARGET_FILE:ironc>)
 add_test(NAME calendar COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/calendar.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(calendar PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
+add_test(NAME predefined_macros COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/predefined.py $<TARGET_FILE:ironc>)

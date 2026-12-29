@@ -1,4 +1,5 @@
 #include "iron.h"
+#include <time.h>
 
 typedef struct Macro Macro;
 typedef struct Hide Hide;
@@ -43,6 +44,34 @@ static Macro *find(char *s) {
         if (!strcmp(m->name, s))
             return m;
     return NULL;
+}
+static int is_defined(char *s) {
+    return find(s) || !strcmp(s, "__FILE__") || !strcmp(s, "__LINE__");
+}
+static int reserved_macro(Token *name) {
+    return same(name, "__FILE__") || same(name, "__LINE__") || same(name, "__DATE__") ||
+           same(name, "__TIME__") || same(name, "__STDC__") || same(name, "__STDC_VERSION__") ||
+           same(name, "__STDC_HOSTED__");
+}
+static char *filename_literal(char *name) {
+    char *text = alloc(4 * strlen(name) + 3);
+    char *q = text;
+    *q++ = '"';
+    for (unsigned char *p = (unsigned char *)name; *p; ++p) {
+        if (*p < 32 || *p == 127) {
+            *q++ = '\\';
+            *q++ = '0' + (*p >> 6);
+            *q++ = '0' + ((*p >> 3) & 7);
+            *q++ = '0' + (*p & 7);
+        } else {
+            if (*p == '"' || *p == '\\')
+                *q++ = '\\';
+            *q++ = *p;
+        }
+    }
+    *q++ = '"';
+    *q = 0;
+    return text;
 }
 static void undefine(char *s) {
     Macro **p = &macros[name_bucket(s)];
@@ -231,7 +260,7 @@ static Token *expand(Token *t) {
         }
         if (same(t, "__FILE__")) {
             t->kind = STR;
-            t->s = fmt("\"%s\"", t->file);
+            t->s = filename_literal(t->file);
         }
         tail = tail->next = t;
         t = next;
@@ -253,7 +282,7 @@ static int test_line(Token *at, Token *t) {
                 t = t->next;
             if (!t || t->kind != IDENT)
                 error(at, "expected macro name");
-            r->s = find(t->s) ? "1" : "0";
+            r->s = is_defined(t->s) ? "1" : "0";
             t = t->next;
             if (paren) {
                 if (!same(t, ")"))
@@ -281,7 +310,7 @@ static int test_line(Token *at, Token *t) {
     return pp_eval(root.next);
 }
 static Token *process(Token *list, int depth);
-static Token *include_file(Token *at, Token *args, int depth) {
+static Token *include_file(Token *at, Token *args, int depth, char *physical) {
     Token *a = expand(args);
     char *name = NULL;
     int quote = a && a->kind == STR && a->s[0] == '"';
@@ -300,8 +329,8 @@ static Token *include_file(Token *at, Token *args, int depth) {
     for (int i = quote ? -1 : 0; i <= ndirs; i++) {
         char *dir;
         if (i < 0) {
-            char *end = strrchr(at->file, '/');
-            dir = end ? slice(at->file, end - at->file) : ".";
+            char *end = strrchr(physical, '/');
+            dir = end ? slice(physical, end - physical) : ".";
         } else
             dir = i == ndirs ? IRON_HEADERS : dirs[i];
         char *path = name[0] == '/' ? name : fmt("%s/%s", dir, name);
@@ -322,6 +351,13 @@ struct IfState {
     int outer, done, other;
     IfState *prev;
 };
+static void remap(Token *t, int delta, char *logical) {
+    if ((long)t->line + delta > 2147483647L)
+        error(t, "logical line number exceeds 2147483647");
+    t->line += delta;
+    if (logical)
+        t->file = logical;
+}
 static Token *process(Token *list, int depth) {
     Token root = {0};
     Token *tail = &root, *t = list;
@@ -334,9 +370,7 @@ static Token *process(Token *list, int depth) {
             Token *last = at;
             while (t->kind && !(t->bol && same(t, "#"))) {
                 last = t;
-                t->line += delta;
-                if (logical)
-                    t->file = logical;
+                remap(t, delta, logical);
                 t = t->next;
             }
             if (active) {
@@ -354,6 +388,10 @@ static Token *process(Token *list, int depth) {
         t = t->next;
         while (t->kind && !t->bol)
             t = t->next;
+        int physical_line = at->line;
+        char *physical = at->file;
+        for (Token *p = at; p != t; p = p->next)
+            remap(p, delta, logical);
         Token *arg = range(key->next, t);
         if (same(key, "if") || same(key, "ifdef") || same(key, "ifndef")) {
             IfState *frame = alloc(sizeof(IfState));
@@ -366,7 +404,7 @@ static Token *process(Token *list, int depth) {
                 if (same(key, "if"))
                     active = test_line(at, arg);
                 else
-                    active = (find(arg->s) != NULL) != same(key, "ifndef");
+                    active = is_defined(arg->s) != same(key, "ifndef");
             }
             state->done = active;
         } else if (same(key, "elif") || same(key, "else")) {
@@ -382,14 +420,17 @@ static Token *process(Token *list, int depth) {
             active = state->outer;
             state = state->prev;
         } else if (active) {
+            if ((same(key, "define") || same(key, "undef")) && reserved_macro(arg))
+                error(arg, "cannot change predefined macro %s", arg->s);
             if (same(key, "line")) {
                 arg = expand(arg);
                 if (!arg || arg->kind != NUMBER)
                     error(at, "expected #line number");
-                long n = strtol(arg->s, NULL, 10);
-                if (n < 1 || n > 2147483647L)
+                char *end;
+                long n = strtol(arg->s, &end, 10);
+                if (*end || n < 1 || n > 2147483647L)
                     error(at, "invalid line number");
-                delta = n - at->line - 1;
+                delta = n - physical_line - 1;
                 if (arg->next) {
                     if (arg->next->kind != STR || arg->next->s[0] != '"' || arg->next->next)
                         error(at, "invalid #line filename");
@@ -401,7 +442,7 @@ static Token *process(Token *list, int depth) {
             else if (same(key, "undef") && arg)
                 undefine(arg->s);
             else if (same(key, "include"))
-                tail = append(tail, include_file(at, arg, depth));
+                tail = append(tail, include_file(at, arg, depth, physical));
             else if (same(key, "error"))
                 error(at, "#error %s", arg ? arg->s : "");
             else
@@ -429,13 +470,48 @@ static void builtin(char *s) {
         end = end->next;
     define(t, range(t, end));
 }
+// Capture one UTC instant per driver invocation. Arena-backed macro
+// bodies are recreated when each translation unit starts.
+static void date_macros(void) {
+    static int ready;
+    static time_t stamp;
+    if (!ready) {
+        stamp = time(NULL);
+#ifndef IRON_COMPILE_ONLY
+        char *epoch = getenv("SOURCE_DATE_EPOCH");
+        if (epoch) {
+            stamp = 0;
+            if (!*epoch)
+                fail("empty SOURCE_DATE_EPOCH");
+            while (*epoch) {
+                if (*epoch < '0' || *epoch > '9')
+                    fail("invalid SOURCE_DATE_EPOCH");
+                stamp = 10 * stamp + (*epoch++ - '0');
+                if (stamp > 253402300799L)
+                    fail("SOURCE_DATE_EPOCH exceeds the year 9999");
+            }
+        }
+#endif
+        ready = 1;
+    }
+    struct tm *t = gmtime(&stamp);
+    if (!t || t->tm_year < -1900 || t->tm_year > 8099)
+        fail("cannot represent translation date");
+    static char *months[] = {"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+                             "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"};
+    builtin(fmt("__DATE__ \"%s %2d %04d\"", months[t->tm_mon], t->tm_mday, 1900 + t->tm_year));
+    builtin(fmt("__TIME__ \"%02d:%02d:%02d\"", t->tm_hour, t->tm_min, t->tm_sec));
+}
 Token *preprocess(char *file) {
     memset(macros, 0, sizeof macros);
+    date_macros();
     builtin("__IRONC__ 1");
     if (cx16)
         builtin("__IRON_CX16__ 1");
     builtin("__x86_64__ 1");
     builtin("__STDC__ 1");
+    builtin(freestanding ? "__STDC_HOSTED__ 0" : "__STDC_HOSTED__ 1");
+    builtin("__STDC_NO_THREADS__ 1");
     builtin("__LP64__ 1");
     if (darwin)
         builtin("__MACH__ 1");

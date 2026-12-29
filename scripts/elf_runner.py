@@ -14,7 +14,7 @@ sys.path.insert(0,str(root/'build/emulator'))
 from unicorn import Uc, UC_ARCH_X86, UC_MODE_64, UC_HOOK_INSN, UC_QUERY_TIMEOUT
 from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RDI,
                               UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP, UC_X86_REG_R8,
-                              UC_X86_REG_R9, UC_X86_REG_R10)
+                              UC_X86_REG_R9, UC_X86_REG_R10, UC_X86_REG_FS_BASE)
 
 def emulate(file, arguments, budget=100_000_000, fs=None):
     image=file.read_bytes()
@@ -23,6 +23,7 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
     entry,phoff=struct.unpack_from('<QQ',image,24)
     entsize,count=struct.unpack_from('<HH',image,54)
     cpu=Uc(UC_ARCH_X86,UC_MODE_64)
+    phaddr = None
     for j in range(count):
         kind,flags,off,addr,_,size,mem,_=struct.unpack_from('<IIQQQQQQ',image,phoff+j*entsize)
         if kind==3:
@@ -31,6 +32,8 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
             continue
         if not size<=mem<=128*1024*1024 or off+size>len(image):
             raise ValueError('invalid segment')
+        if off <= phoff and phoff + count*entsize <= off + size:
+            phaddr = addr + phoff - off
         start=addr & -4096
         limit=(addr+mem+4095)&-4096
         perms=(flags&4)>>2 | (flags&2) | (flags&1)<<2
@@ -45,7 +48,8 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
         top-=len(data)
         cpu.mem_write(top,data)
         argv.append(top)
-    stack=[len(argv),*argv,0,0,0,0]
+    auxv = [3,phaddr,4,entsize,5,count,6,4096] if phaddr is not None else []
+    stack=[len(argv),*argv,0,0,*auxv,0,0]
     rsp=(top-8*len(stack))&-16
     cpu.mem_write(rsp,struct.pack('<'+'Q'*len(stack),*stack))
     cpu.reg_write(UC_X86_REG_RSP,rsp)
@@ -59,6 +63,9 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
         if number in (60,231):
             status=arg&255
             uc.emu_stop()
+        elif number == 158 and arg == 0x1002:  # arch_prctl(ARCH_SET_FS, base)
+            uc.reg_write(UC_X86_REG_FS_BASE, uc.reg_read(UC_X86_REG_RSI))
+            uc.reg_write(UC_X86_REG_RAX, 0)
         elif number==9:
             size=uc.reg_read(UC_X86_REG_RSI)
             opts=tuple(uc.reg_read(reg) for reg in (UC_X86_REG_RDX,UC_X86_REG_R10,UC_X86_REG_R8,UC_X86_REG_R9))

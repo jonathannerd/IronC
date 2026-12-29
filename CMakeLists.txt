@@ -40,3 +40,5 @@ add_test(NAME numeric_runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOUR
 set_tests_properties(numeric_runtime PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
 add_test(NAME complex_arithmetic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/complex.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME tls_objects COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_bad.py $<TARGET_FILE:ironc>)
+add_test(NAME tls_execution COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls.py ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(tls_execution PROPERTIES SKIP_RETURN_CODE 77)

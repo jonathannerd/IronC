@@ -36,7 +36,7 @@ def instructions(path):
     addrs={pc:n for n,(pc,_) in enumerate(rows)}
     for idx,(pc,text) in enumerate(rows):
         # Assembler relaxation legitimately changes offsets and jump lengths.
-        m=re.match(r'(j\w+) (0x[0-9a-f]+)',text)
+        m=re.match(r'(j\w+|callq?) (0x[0-9a-f]+)',text)
         if m:
             text=m[1]+' -> '+str(addrs[int(m[2],16)])
         rip=re.search(r'(-?0x[0-9a-f]+)\(%rip\)',text)
@@ -65,6 +65,12 @@ def compare(task):
                 if x!=y: raise RuntimeError((source,flags,index,x,y))
             raise RuntimeError((source,len(a),len(b)))
         assert a
+        if source.stem=='start':
+            # With direct calls the disassembler displays the PC following
+            # the instruction until link time. Verify the actual destination too.
+            for obj in (our,other):
+                rel=run(dump,'-r',obj)
+                assert re.findall(rb'R_X86_64_PLT32\s+(\S+)',rel)==[b'main-0x4'],rel
         if source.stem=='dispatch':
             rel=run(dump,'-r',our)
             assert rel.count(b'R_X86_64_64')==2 and b'square' in rel and b'step' in rel
@@ -72,7 +78,7 @@ def compare(task):
             rel=run(dump,'-r',our)
             assert b'R_X86_64_GOTPCREL' in rel and b'puts' in rel
         return len(a)
-cases=[(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'tests/start.s',[])]
+cases=[(root/'tests/tls_context.s',[]),(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'runtime/start.s',[])]
 for row in json.loads((build/'compile_commands.json').read_text()):
     if 'CMakeFiles/ironc.dir/' in row['command']:
         flags=[a for a in shlex.split(row['command']) if a.startswith(('-D','-I'))]

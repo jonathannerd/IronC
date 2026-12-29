@@ -26,11 +26,12 @@ struct Input {
 struct Entry {
     char *name;
     long addr, got;
-    int weak, needed;
+    int weak, needed, tls;
     Entry *next;
 };
 static Entry *defined[1024];
 static Buffer image;
+static int tls_start, tls_size, tls_align;
 static char *pending;
 static void cleanup(void) {
     if (pending)
@@ -102,8 +103,10 @@ static void parse_object(Input *f) {
             fail("%s: bad relocation table", path);
         if ((s->flags & 2) && (s->kind != PROGBITS && s->kind != NOBITS))
             fail("%s: unsupported allocated section %d", path, s->kind);
-        if ((s->flags & 2) && ((s->flags & 1024) || (s->flags & 5) == 5))
-            fail("%s: TLS or writable code unsupported", path);
+        if ((s->flags & 2) && (s->flags & 5) == 5)
+            fail("%s: writable code unsupported", path);
+        if ((s->flags & 1024) && (s->flags & 7) != 3)
+            fail("%s: invalid TLS section flags", path);
         if (s->kind == 9)
             fail("%s: expected explicit relocation addends", path);
     }
@@ -111,11 +114,12 @@ static void parse_object(Input *f) {
         get(f, f->strings->start + f->strings->size - 1, 1))
         fail("%s: invalid string table", path);
 }
-static void layout(Input *inputs, int writable) {
+static void layout(Input *inputs, int group) {
     for (Input *f = inputs; f; f = f->next) {
         for (int j = 1; j < f->count; j++) {
             Section *s = &f->sections[j];
-            if (!(s->flags & 2) || (s->flags & 1) != writable)
+            int kind = (s->flags & 1024) ? 2 : (s->flags & 1);
+            if (!(s->flags & 2) || kind != group)
                 continue;
             if (!s->align)
                 s->align = 1;
@@ -133,6 +137,30 @@ static void layout(Input *inputs, int writable) {
                 append_data(&image, f->bytes + s->start, s->size);
         }
     }
+}
+// Lay out one contiguous initialization image. Zero-filled input sections
+// are materialized, just like ordinary BSS. Round the end to the alignment
+// used by the startup code so TPOFF is measured from the thread pointer.
+static void layout_tls(Input *files) {
+    for (Input *f = files; f; f = f->next)
+        for (int j = 1; j < f->count; j++) {
+            Section *s = &f->sections[j];
+            if (!(s->flags & 1024))
+                continue;
+            if (s->align < 0 || s->align > PAGE || (s->align & (s->align - 1)))
+                fail("%s: invalid TLS alignment", f->path);
+            if (tls_align < 16)
+                tls_align = 16;
+            if (s->align > tls_align)
+                tls_align = s->align;
+        }
+    if (!tls_align)
+        return;
+    pad(&image, tls_align);
+    tls_start = image.len;
+    layout(files, 2);
+    pad(&image, tls_align);
+    tls_size = image.len - tls_start;
 }
 static char *symbol_name(Input *f, long pos) {
     long n = get(f, pos, 4);
@@ -183,6 +211,7 @@ static void collect(Input *f) {
         if (!e)
             e = lookup(name, 1);
         e->addr = address(f, p, sec);
+        e->tls = sec != 0xfff1 && (f->sections[sec].flags & 1024) != 0;
         e->weak = binding == 2;
     }
 }
@@ -264,6 +293,18 @@ static void relocate(Input *f) {
                 fail("%s: relocation outside section", f->path);
             long at = target->offset + offset;
             unsigned long value = resolve(f, index);
+            Entry *global = global_entry(f, index);
+            int section = get(f, f->symtab->start + index * 24 + 6, 2);
+            int tls =
+                global ? global->tls
+                       : section > 0 && section < f->count && (f->sections[section].flags & 1024);
+            if ((type == TPOFF32) != tls)
+                fail("%s: incompatible TLS relocation", f->path);
+            if (type == TPOFF32) {
+                if (!tls_size)
+                    fail("%s: empty TLS template", f->path);
+                value -= BASE + tls_start + tls_size;
+            }
             if (type == GOTPCREL || type == 41 || type == 42) {
                 Entry *e = global_entry(f, index);
                 if (e)
@@ -279,7 +320,7 @@ static void relocate(Input *f) {
             value += addend;
             if (type == PC32 || type == PLT32)
                 value -= BASE + at;
-            else if (type != ABS64 && type != 10 && type != 11)
+            else if (type != ABS64 && type != 10 && type != 11 && type != TPOFF32)
                 fail("%s: unsupported relocation %d", f->path, type);
             if (width == 4 && (type == 10 ? value > 4294967295UL : (long)value != (int)value))
                 fail("%s: relocation overflow", f->path);
@@ -294,11 +335,11 @@ static void segment(Buffer *h, int kind, int flags, int start, int size) {
     write_le(h, kind, 4);
     write_le(h, flags, 4);
     write_le(h, start, 8);
-    write_le(h, kind == 1 ? BASE + start : 0, 8);
-    write_le(h, kind == 1 ? BASE + start : 0, 8);
+    write_le(h, kind == 1 || kind == 7 ? BASE + start : 0, 8);
+    write_le(h, kind == 1 || kind == 7 ? BASE + start : 0, 8);
     write_le(h, size, 8);
     write_le(h, size, 8);
-    write_le(h, kind == 1 ? PAGE : 16, 8);
+    write_le(h, kind == 1 ? PAGE : kind == 7 ? tls_align : 16, 8);
 }
 typedef struct Demand Demand;
 struct Demand {
@@ -481,10 +522,12 @@ static void executable(long entry, int data, char *path) {
     write_le(&h, 0, 12);
     write_le(&h, 64, 2);
     write_le(&h, 56, 2);
-    write_le(&h, 3, 2);
+    write_le(&h, tls_size ? 4 : 3, 2);
     write_le(&h, 0, 6);
     segment(&h, 1, 5, 0, data);
     segment(&h, 1, 6, data, image.len - data);
+    if (tls_size)
+        segment(&h, 7, 4, tls_start, tls_size);
     segment(&h, 0x6474e551, 6, 0, 0);
     memcpy(image.data, h.data, h.len);
     save_buffer(path, &image, 1);
@@ -544,6 +587,7 @@ int main(int argc, char **argv) {
     pad(&image, PAGE);
     int data = image.len;
     layout(files, 1);
+    layout_tls(files);
     for (Input *f = files; f; f = f->next)
         collect(f);
     prepare_got(files);

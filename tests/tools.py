@@ -38,7 +38,7 @@ with tempfile.TemporaryDirectory() as tmp:
     for folder in (build,wd):
         assembler=folder/'iron-as'
         linker=folder/'iron-ld'
-        run(assembler,root/'tests/start.s','-o','start.o')
+        run(assembler,root/'runtime/start.s','-o','start.o')
         run(assembler,'invalid.s','-o','keep',error=b'opcode')
         run(assembler,'duplicate.s','-o','keep',error=b'duplicate')
         run(assembler,'wrongwidth.s','-o','keep',error=b'width mismatch')

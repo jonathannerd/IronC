@@ -25,6 +25,8 @@ def suite(job):
 jobs=[]
 for index,stage in enumerate(stages):
     candidate=stage/'ironc'
+    jobs.append((index,'tls-objects',[sys.executable,root/'tests/tls_bad.py',candidate]))
+    jobs.append((index,'complex',[sys.executable,root/'tests/complex.py',candidate,ref]))
     for opt in (0,1):
         flags=[f'-O{opt}','--verify-each']
         jobs.append((index,f'acceptance-O{opt}',[sys.executable,root/'acceptance/run.py',candidate,

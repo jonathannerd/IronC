@@ -82,10 +82,10 @@ if not runner and (root/'build/emulator/unicorn').is_dir():
 if args.native_link:
     native_ld=build/'iron-ld'
     if args.integrated:
-        run(build/'iron-as',root/'tests/start.s','-o',folder/'start.o')
+        run(build/'iron-as',root/'runtime/start.s','-o',folder/'start.o')
     else:
         system=['clang','--target=x86_64-linux-gnu'] if platform.system()=='Darwin' else ['cc']
-        run(*system,'-x','assembler','-c',root/'tests/start.s','-o',folder/'start.o')
+        run(*system,'-x','assembler','-c',root/'runtime/start.s','-o',folder/'start.o')
     link=native_ld
 else:
     link=ld

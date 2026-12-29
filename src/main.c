@@ -93,22 +93,10 @@ static void assemble(char *path, char *obj) {
     run(av);
 }
 
-// Freestanding x86-64 Linux entry. The kernel supplies argc and argv on
-// the initial stack. Return through SYS_exit without depending on libc.
+// Share the same entry code with the freestanding bootstrap.
 static char *startup(void) {
-    char *path = temp("/tmp/ironc"), *obj = temp("/tmp/ironc");
-    FILE *f = fopen(path, "w");
-    if (!f)
-        fail("cannot create startup assembly");
-    fputs(".text\n.globl _start\n_start:\n"
-          "  xorl %ebp,%ebp\n  movq (%rsp),%rdi\n  leaq 8(%rsp),%rsi\n"
-          "  andq $-16,%rsp\n  call main\n  movl %eax,%edi\n"
-          "  movl $60,%eax\n  syscall\n  ud2\n"
-          ".section .note.GNU-stack,\"\",@progbits\n",
-          f);
-    if (ferror(f) || fclose(f))
-        fail("cannot write startup assembly");
-    assemble(path, obj);
+    char *obj = temp("/tmp/ironc");
+    assemble(IRON_HEADERS "/../runtime/start.s", obj);
     return obj;
 }
 

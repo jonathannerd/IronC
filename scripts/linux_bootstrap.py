@@ -40,7 +40,7 @@ for path in runtime:
 flags['runtime/string.c']=['-DIRON_ASM_STRING']
 headers={p.relative_to(root).as_posix():p.read_bytes()
          for directory in ('src','include','runtime') for p in (root/directory).rglob('*.h')}
-assembly={'start.o':'tests/start.s','system.o':'runtime/linux.s','memory.o':'runtime/memory.s'}
+assembly={'start.o':'runtime/start.s','system.o':'runtime/linux.s','memory.o':'runtime/memory.s'}
 lib=['system.o','memory.o']+[Path(path).stem+'.o' for path in runtime]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
@@ -50,7 +50,7 @@ def verify(stage):
            ('acceptance/05_language/varargs.c',36,b''),('examples/queens.c',0,b'1 0 0 2 10 4 40 92\n'),
            ('tests/runtime.c',0,b'hello\n'),('tests/format.c',0,b'4294967295 00AB test -19\n'),
            ('tests/heap.c',0,b'heap ok\n'),('tests/vla.c',0,b''), ('tests/extended.c',0,b''), ('tests/complex.c',0,b''), ('tests/characters.c',0,b''),
-           ('tests/identifiers.c',0,b''), ('tests/spelling.c',0,b''),
+           ('tests/identifiers.c',0,b''), ('tests/spelling.c',0,b''), ('tests/tls_local.c',0,b''),
            ('tests/byteops.c',0,b''), ('tests/widths.c',0,b''), ('tests/context.c',0,b''), ('tests/atomic_widths.c',0,b'')]
     for path,want,output in cases:
         src=root/path

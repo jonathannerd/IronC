@@ -44,7 +44,7 @@ build/ironc -v -O1 -fintegrated-as --linux-static --ld=build/iron-ld \
   examples/queens.c build/libiron.a -o build/demo-linux
 ```
 
-Run `build/demo-linux` on Linux x86-64. On other systems use a compatible runner, for example `python3.12 scripts/elf_runner.py build/demo-linux` with the optional local emulator described in [STATUS](docs/STATUS.md). The runtime script builds an indexed archive from IronC objects. It also exercises the heap, strings, formatting and N-queens. The startup stub passes argc and argv, calls main and exits via a Linux syscall. It has no dynamic loader or hosted process initialization.
+Run `build/demo-linux` on Linux x86-64. On other systems use a compatible runner, for example `python3.12 scripts/elf_runner.py build/demo-linux` with the optional local emulator described in [STATUS](docs/STATUS.md). The runtime script builds an indexed archive from IronC objects. It also exercises the heap, strings, formatting and N-queens. The driver and guest bootstrap share [runtime/start.s](runtime/start.s). The entry point initializes any local-exec TLS template from the Linux auxiliary vector, passes argc and argv, calls main and exits via a Linux syscall. It has no dynamic loader or hosted process initialization.
 
 The default hosted path delegates assembly and linking to the platform driver. Integrated assembly removes the external assembler. The freestanding route above uses IronC code for every compilation, assembly and link step. Neither path invokes another C frontend or preprocessor on candidate source. The supplied [acceptance pack](acceptance/) remains unchanged.
 
@@ -68,7 +68,9 @@ Only the explicit `--fetch` option downloads missing workload archives. The scri
 
 ## Language and runtime coverage
 
-The supported C17 subset includes integer and real arithmetic, pointers, function pointers, structs, unions, bit-fields, anonymous members, flexible array members, designated initializers, compound literals, generic selections, alignment, variadics, sequentially consistent integer and pointer atomics and variable-length arrays. String literals accept UTF-8, UTF-16, UTF-32 and wide prefixes. The default long double uses the x87 extended format with 64 significand bits in a 16-byte object. The compiler evaluates finite extended constants without relying on host long double. Complex types, thread-local storage and complete standard library coverage remain open.
+The supported C17 subset includes integer, real and complex arithmetic, pointers, function pointers, structs, unions, bit-fields, anonymous members, flexible array members, designated initializers, compound literals, generic selections, alignment, variadics, sequentially consistent integer and pointer atomics and variable-length arrays. String literals accept UTF-8, UTF-16, UTF-32 and wide prefixes. The default long double uses the x87 extended format with 64 significand bits in a 16-byte object. The compiler evaluates finite extended constants without relying on host long double. All three complex precisions use the corresponding real component format. The bundled complex.h includes constructors, component access and conjugation. It lacks the full complex math library.
+
+Identifiers support UTF-8 and universal character names. The lexer processes C17 trigraphs, digraphs and line splices. IronC resolves inline linkage at the end of the translation unit and can call an external definition without inlining. Thread-local objects currently require Linux x86-64 and the local-exec TLS model. The standalone runtime initializes one thread and has no thread creation library. Standard library coverage is partial.
 
 Try a multidimensional array parameter, observe its dynamic stack operations and compare the optimized frames.
 

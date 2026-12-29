@@ -98,13 +98,13 @@ static int parameter(Macro *m, Token *t) {
 static Token *stringify(Token *at, Token *arg) {
     int n = 3;
     for (Token *t = arg; t; t = t->next)
-        n += 2 * strlen(t->s) + 1;
+        n += 2 * strlen(spelling(t)) + 1;
     char *buf = alloc(n), *q = buf;
     *q++ = '"';
     for (Token *t = arg; t; t = t->next) {
         if (t != arg && (t->space || t->bol))
             *q++ = ' ';
-        for (char *p = t->s; *p; p++) {
+        for (char *p = spelling(t); *p; p++) {
             if (*p == '"' || *p == '\\')
                 *q++ = '\\';
             *q++ = *p;
@@ -175,10 +175,11 @@ static Token *substitute(Macro *m, Token *at, Token **after) {
         } else
             part = copy(t);
         if (paste && !empty && part) {
-            Token *p = tokenize(at->file, fmt("%s%s", tail->s, part->s));
+            Token *p = tokenize(at->file, fmt("%s%s", spelling(tail), spelling(part)));
             if (!p->kind || p->next->kind)
                 error(at, "invalid token paste");
             tail->s = p->s;
+            tail->alternative = p->alternative;
             tail->kind = p->kind;
             part = part->next;
         }

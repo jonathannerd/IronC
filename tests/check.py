@@ -463,6 +463,18 @@ with tempfile.TemporaryDirectory() as tmp:
           "return x;} int main(void){return f(519)!=519||f(640)!=0;}")
     check(pathlib.Path(__file__).with_name('characters.c').read_text())
     check(pathlib.Path(__file__).with_name('identifiers.c').read_text())
+    spelling = pathlib.Path(__file__).with_name('spelling.c').read_text()
+    check(spelling)
+    check(spelling.replace('\n', '\r\n'))
+    check(spelling.replace('\n', '\r'))
+    (work/'spell.c').write_text('%:define P(a,b) a %:%: b\nP(<,:) ??( :> ??)\n')
+    run(cc, *flags, '-E', 'spell.c', stdout=b'<: [ :> ]\n')
+    cases += 1
+    bad = 'int main(void) ??< return unknown; ??>'
+    (work/'bad.c').write_text(bad)
+    p = run(cc,*flags,'-S','bad.c','-o','bad.s',status=1)
+    assert f'bad.c:1:{bad.index("unknown")+1}:'.encode() in p.stderr, p.stderr
+    cases += 1
     for bad in [r'\u0301x', r'\u1dc0', r'\u20d0', r'\ufe20', r'\u0061', r'\ud800',
                 r'\U00110000', r'\U0001fffe', r'\U000f0000', r'a\u3000', r'\u12', r'\u00D7']:
         reject('int '+bad+';')

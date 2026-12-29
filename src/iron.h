@@ -14,7 +14,7 @@ typedef struct Inst Inst;
 typedef struct Function Function;
 enum { END, IDENT, NUMBER, STR, CHARACTER, PUNCT };
 struct Token {
-    int kind, line, col, space, bol;
+    int kind, line, col, space, bol, alternative;
     char *file, *s;
     Token *next, *origin;
     struct Hide *hide;
@@ -166,6 +166,7 @@ char *slice(char *s, int n);
 char *fmt(char *format, ...);
 void fail(char *format, ...);
 void error(Token *at, char *format, ...);
+char *spelling(Token *t);
 Token *lex(char *name);
 Token *tokenize(char *name, char *p);
 Token *preprocess(char *file);

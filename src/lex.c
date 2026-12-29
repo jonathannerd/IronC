@@ -273,6 +273,19 @@ char *decode(Token *t, int width, int *len) {
     return r;
 }
 
+// The preprocessor needs the original digraph spelling for # and ##.
+// The parser and directive recognizer always see the ordinary punctuator.
+static char *digraphs[] = {"", "%:%:", "<:", ":>", "<%", "%>", "%:", NULL};
+static char *primary[] = {"", "##", "[", "]", "{", "}", "#"};
+char *spelling(Token *t) {
+    return t->alternative ? digraphs[t->alternative] : t->s;
+}
+static int newline(char *p) {
+    if (*p == '\r')
+        return p[1] == '\n' ? 2 : 1;
+    return *p == '\n';
+}
+static Token *scan(char *name, char *raw, int source);
 Token *lex(char *name) {
     FILE *f = fopen(name, "rb");
     if (!f)
@@ -289,28 +302,55 @@ Token *lex(char *name) {
     for (int i = 0; i < n; i++)
         if (!p[i])
             fail("%s: embedded NUL", name);
-    return tokenize(name, p);
+    return scan(name, p, 1);
 }
 Token *tokenize(char *name, char *raw) {
+    return scan(name, raw, 0);
+}
+static Token *scan(char *name, char *raw, int source) {
     int n = strlen(raw);
     char *p = alloc(n + 4), *start = p;
     // Record physical line starts in the spliced buffer. Empty spliced
     // lines share one offset. Advancing through all of them preserves columns.
     int count = 1;
-    for (int j = 0; j < n; j++)
-        if (raw[j] == '\n')
+    for (int j = 0; j < n; j++) {
+        if (newline(raw + j)) {
             count++;
+            j += newline(raw + j) - 1;
+        }
+    }
     int *begins = alloc(count * sizeof(int));
-    int l = 0, k = 0;
+    int *columns = NULL;
+    int l = 0, k = 0, first = 0;
     for (int j = 0; j <= n; j++) {
-        if (raw[j] == '\\' && (raw[j + 1] == '\n' || (raw[j + 1] == '\r' && raw[j + 2] == '\n'))) {
-            j += raw[j + 1] == '\n' ? 1 : 2;
+        int col = j - first + 1;
+        char c = raw[j];
+        if (source && c == '?' && raw[j + 1] == '?' && raw[j + 2]) {
+            char *keys = "=/'()!<>-";
+            char *match = strchr(keys, raw[j + 2]);
+            if (match) {
+                if (!columns)
+                    columns = alloc((n + 1) * sizeof(int));
+                c = "#\\^[]|{}~"[match - keys];
+                j += 2;
+            }
+        }
+        // Phase 1 runs before splicing, including inside comments and literals.
+        if (c == '\\' && newline(raw + j + 1)) {
+            j += newline(raw + j + 1);
             begins[++l] = k;
+            first = j + 1;
             continue;
         }
-        p[k++] = raw[j];
-        if (raw[j] == '\n')
+        if (columns)
+            columns[k] = col;
+        if (c == '\n' || c == '\r') {
+            j += newline(raw + j) - 1;
+            p[k++] = '\n';
             begins[++l] = k;
+            first = j + 1;
+        } else
+            p[k++] = c;
     }
     l = 0;
     Token head = {0};
@@ -338,7 +378,8 @@ Token *tokenize(char *name, char *raw) {
         while (l + 1 < count && begins[l + 1] <= p - start)
             l++;
         t->line = l + 1;
-        t->col = (int)(p - start) - begins[l] + 1;
+        t->col =
+            columns && columns[p - start] ? columns[p - start] : (int)(p - start) - begins[l] + 1;
         t->space = p != end;
         t->bol = lastline != line;
         if (!strncmp(p, "/*", 2)) {
@@ -386,10 +427,23 @@ Token *tokenize(char *name, char *raw) {
             p++;
         } else {
             t->kind = PUNCT;
-            int i = 0;
-            while (ops[i] && strncmp(p, ops[i], strlen(ops[i])))
-                i++;
-            p += ops[i] ? strlen(ops[i]) : 1;
+            if (strchr("%<:", *p)) {
+                for (int j = 1; digraphs[j]; j++) {
+                    int len = strlen(digraphs[j]);
+                    if (!strncmp(p, digraphs[j], len)) {
+                        t->alternative = j;
+                        t->s = primary[j];
+                        p += len;
+                        break;
+                    }
+                }
+            }
+            if (!t->alternative) {
+                int i = 0;
+                while (ops[i] && strncmp(p, ops[i], strlen(ops[i])))
+                    i++;
+                p += ops[i] ? strlen(ops[i]) : 1;
+            }
         }
         if (!t->s)
             t->s = slice(s, p - s);

@@ -258,7 +258,7 @@ int main(int argc, char **argv) {
 #endif
         if (mode == 4) {
             for (Token *t = tokens; t->kind; t = t->next)
-                fprintf(out, "%s%s", t == tokens ? "" : t->bol ? "\n" : " ", t->s);
+                fprintf(out, "%s%s", t == tokens ? "" : t->bol ? "\n" : " ", spelling(t));
             fprintf(out, "\n");
         } else {
             Function *fn = parse(tokens);

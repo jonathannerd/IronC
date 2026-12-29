@@ -7,7 +7,11 @@ static void line(char *s, ...) {
     fputc('\n', out);
 }
 static char *mangle(Symbol *s) {
-    return darwin ? fmt("_%s", s->name) : s->name;
+    char *name = darwin ? fmt("_%s", s->name) : s->name;
+    for (char *p = name; *p; p++)
+        if ((unsigned char)*p >= 128)
+            return fmt("\"%s\"", name);
+    return name;
 }
 static char *reg(int size) {
     if (size == 1)

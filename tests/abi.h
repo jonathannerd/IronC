@@ -63,3 +63,5 @@ typedef struct {
     long double _Complex z;
 } WideComplex;
 WideComplex wrapped_complex(WideComplex x);
+extern int 变量;
+int \u03c0(int \u03bb);

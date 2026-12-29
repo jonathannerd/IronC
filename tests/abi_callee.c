@@ -130,3 +130,7 @@ WideComplex wrapped_complex(WideComplex x) {
     x.z = -x.z;
     return x;
 }
+int \u53d8\u91cf = 37;
+int π(int λ) {
+    return 变量 + λ;
+}

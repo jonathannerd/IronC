@@ -82,5 +82,8 @@ int main(void) {
     memcpy(wide_parts, &wide_result, sizeof wide_result);
     if (wide_parts[0] - 1 != 0x1p-63L || wide_parts[1] != -3.75L)
         return 21;
+    int (*fonction)(int) = \u03c0;
+    if (变量 != 37 || fonction(5) != 42)
+        return 22;
     return 0;
 }

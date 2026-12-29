@@ -462,6 +462,10 @@ with tempfile.TemporaryDirectory() as tmp:
     check("unsigned f(unsigned n){unsigned x=0;"+big+
           "return x;} int main(void){return f(519)!=519||f(640)!=0;}")
     check(pathlib.Path(__file__).with_name('characters.c').read_text())
+    check(pathlib.Path(__file__).with_name('identifiers.c').read_text())
+    for bad in [r'\u0301x', r'\u1dc0', r'\u20d0', r'\ufe20', r'\u0061', r'\ud800',
+                r'\U00110000', r'\U0001fffe', r'\U000f0000', r'a\u3000', r'\u12', r'\u00D7']:
+        reject('int '+bad+';')
     for src in [r'int a[]=U"x";', 'char x[]=L"y";', 'int x=u8\'x\';',
                 r'char x[]="\u123";', r'char x[]="\ud800";', r'char x[]="\U00110000";',
                 r'char x[]="\x100";', r'char x[]="\400";', r'char x[]="\u0041";',

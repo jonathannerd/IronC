@@ -152,6 +152,70 @@ static int encode_scalar(Token *t, char *r, int width, unsigned c) {
     r[0] = (n == 2 ? 0xc0 : n == 3 ? 0xe0 : 0xf0) | c;
     return n;
 }
+// Consume a universal character name starting just after the backslash.
+static unsigned universal(Token *t, char **cursor) {
+    char *p = *cursor;
+    int digits = *p++ == 'u' ? 4 : 8;
+    unsigned c = 0;
+    for (int j = 0; j < digits; j++) {
+        if (!isxdigit((unsigned char)*p))
+            error(t, "incomplete universal character name");
+        c = c * 16 + hex_digit(*p++);
+    }
+    if (c < 0xa0 && c != 0x24 && c != 0x40 && c != 0x60)
+        error(t, "invalid universal character name");
+    *cursor = p;
+    return c;
+}
+// C17 Annex D, including the additional noninitial-only ranges.
+// Treat UTF-8 in the source and the equivalent universal name identically.
+static int identifier_scalar(unsigned c, int initial) {
+    static unsigned ranges[][2] = {
+        {0xa8, 0xa8},     {0xaa, 0xaa},     {0xad, 0xad},     {0xaf, 0xaf},     {0xb2, 0xb5},
+        {0xb7, 0xba},     {0xbc, 0xbe},     {0xc0, 0xd6},     {0xd8, 0xf6},     {0xf8, 0x167f},
+        {0x1681, 0x180d}, {0x180f, 0x1fff}, {0x200b, 0x200d}, {0x202a, 0x202e}, {0x203f, 0x2040},
+        {0x2054, 0x2054}, {0x2060, 0x218f}, {0x2460, 0x24ff}, {0x2776, 0x2793}, {0x2c00, 0x2dff},
+        {0x2e80, 0x2fff}, {0x3004, 0x3007}, {0x3021, 0x302f}, {0x3031, 0xd7ff}, {0xf900, 0xfd3d},
+        {0xfd40, 0xfdcf}, {0xfdf0, 0xfe44}, {0xfe47, 0xfffd}};
+    if (c >= 0x10000)
+        return c <= 0xefffd && (c & 0xffff) < 0xfffe;
+    if (initial && ((c >= 0x300 && c <= 0x36f) || (c >= 0x1dc0 && c <= 0x1dff) ||
+                    (c >= 0x20d0 && c <= 0x20ff) || (c >= 0xfe20 && c <= 0xfe2f)))
+        return 0;
+    for (unsigned i = 0; i < sizeof ranges / sizeof ranges[0]; i++) {
+        if (c < ranges[i][0])
+            return 0;
+        if (c <= ranges[i][1])
+            return 1;
+    }
+    return 0;
+}
+static int non_ascii(char *p) {
+    return (unsigned char)*p >= 128 || (*p == '\\' && (p[1] == 'u' || p[1] == 'U'));
+}
+// Rewrite just the identifier in place. UTF-8 never needs more bytes than
+// the original spelling. Keep the read cursor for physical source columns.
+static char *identifier(Token *t, char *p) {
+    char *start = p, *out = p;
+    while (1) {
+        if (non_ascii(p)) {
+            unsigned c;
+            if (*p == '\\') {
+                p++;
+                c = universal(t, &p);
+            } else
+                c = scalar(t, &p);
+            if (!identifier_scalar(c, out == start))
+                error(t, "invalid identifier character U+%04X", c);
+            out += encode_scalar(t, out, 1, c);
+        } else if (isalnum((unsigned char)*p) || *p == '_') {
+            *out++ = *p++;
+        } else
+            break;
+    }
+    t->s = slice(start, out - start);
+    return p;
+}
 char *decode(Token *t, int width, int *len) {
     char *p = t->s;
     if (*p != '"' && *p != '\'')
@@ -167,15 +231,8 @@ char *decode(Token *t, int width, int *len) {
         p++;
         unsigned c = (unsigned char)*p++;
         if (c == 'u' || c == 'U') {
-            int digits = c == 'u' ? 4 : 8;
-            c = 0;
-            for (int j = 0; j < digits; j++) {
-                if (!isxdigit((unsigned char)*p))
-                    error(t, "incomplete universal character name");
-                c = c * 16 + hex_digit(*p++);
-            }
-            if (c < 0xa0 && c != 0x24 && c != 0x40 && c != 0x60)
-                error(t, "invalid universal character name");
+            p--;
+            c = universal(t, &p);
             n += encode_scalar(t, r + n, width, c);
             continue;
         }
@@ -306,10 +363,9 @@ Token *tokenize(char *name, char *raw) {
             p++;
         else if (p[0] == 'u' && p[1] == '8' && p[2] == '"')
             p += 2;
-        if (isalpha((unsigned char)*p) || *p == '_') {
+        if (isalpha((unsigned char)*p) || *p == '_' || non_ascii(p)) {
             t->kind = IDENT;
-            while (isalnum((unsigned char)*p) || *p == '_')
-                p++;
+            p = identifier(t, p);
         } else if (isdigit((unsigned char)*p) || (*p == '.' && isdigit((unsigned char)p[1]))) {
             t->kind = NUMBER;
             while (isalnum((unsigned char)*p) || *p == '.') {
@@ -335,7 +391,8 @@ Token *tokenize(char *name, char *raw) {
                 i++;
             p += ops[i] ? strlen(ops[i]) : 1;
         }
-        t->s = slice(s, p - s);
+        if (!t->s)
+            t->s = slice(s, p - s);
         lastline = line;
         end = p;
     }

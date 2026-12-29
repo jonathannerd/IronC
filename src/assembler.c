@@ -32,6 +32,16 @@ static int eat(char c) {
 }
 static char *word(void) {
     spaces();
+    if (*cursor == '"') {
+        char *s = ++cursor;
+        while (*cursor && *cursor != '"' && *cursor != '\n' && *cursor != '\\')
+            cursor++;
+        if (*cursor != '"' || cursor == s)
+            bad("invalid quoted symbol");
+        char *name = slice(s, cursor - s);
+        cursor++;
+        return name;
+    }
     char *start = cursor;
     while (isalnum((unsigned char)*cursor) || *cursor == '_' || *cursor == '.' || *cursor == '$')
         cursor++;
@@ -112,7 +122,7 @@ static Operand *operand(void) {
         reg_name(o);
         return o;
     }
-    if (isalpha((unsigned char)*cursor) || *cursor == '_' || *cursor == '.') {
+    if (*cursor == '"' || isalpha((unsigned char)*cursor) || *cursor == '_' || *cursor == '.') {
         o->sym = intern(word());
         if (eat('@')) {
             if (!eq(word(), "GOTPCREL"))

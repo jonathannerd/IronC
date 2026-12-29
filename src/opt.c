@@ -176,7 +176,7 @@ static void verify(Function *f) {
         verify_stack(g);
     rewind_arena(&scratch);
 }
-static int *uses(Function *f) {
+int *operand_uses(Function *f) {
     int *u = alloc(count_slots(f) * sizeof(int));
     for (Inst *i = f->first; i; i = i->next) {
         if (i->x)
@@ -311,7 +311,7 @@ static int discardable(Inst *i) {
 static void eliminate(Function *f) {
     ArenaMark scratch;
     mark_arena(&scratch);
-    int *u = uses(f);
+    int *u = operand_uses(f);
     int changed = 1;
     while (changed) {
         changed = 0;

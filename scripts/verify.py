@@ -28,6 +28,7 @@ def suite(job):
 jobs=[]
 for index,stage in enumerate(stages):
     candidate=stage/'ironc'
+    jobs.append((index,'conditions',[sys.executable,root/'tests/conditions.py',candidate]))
     jobs.append((index,'switches',[sys.executable,root/'tests/switches.py',candidate,ref]))
     jobs.append((index,'cx16',[sys.executable,root/'tests/cx16.py',candidate]))
     jobs.append((index,'tls-objects',[sys.executable,root/'tests/tls_bad.py',candidate]))

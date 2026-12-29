@@ -46,3 +46,4 @@ add_test(NAME branch_layout COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE
 add_test(NAME atomic_pairs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cx16.py $<TARGET_FILE:ironc>)
 set_tests_properties(atomic_pairs PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME switch_dispatch COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/switches.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME x86_conditions COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/conditions.py $<TARGET_FILE:ironc>)

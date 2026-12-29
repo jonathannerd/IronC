@@ -216,6 +216,7 @@ Graph *graph(Function *f);
 extern int opt, verify_each, report, emit_ssa, phi_count, promoted;
 extern int propagated, numbered, hoisted, assigned, spills;
 void allocate_registers(Function *f);
+int *operand_uses(Function *f);
 void propagate(Graph *g);
 void number_values(Graph *g);
 void ssa(Function *f);

@@ -568,6 +568,54 @@ static void atomic_pair(Inst *i) {
     }
     line("  movq %%rax, %s", home(i->dst));
 }
+static char *comparison(int op, int uns, int inverse) {
+    if (op == EQ || op == NE)
+        return ((op == EQ) != inverse) ? "e" : "ne";
+    if (op == '<' || op == GE)
+        return ((op == '<') != inverse) ? (uns ? "b" : "l") : (uns ? "ae" : "ge");
+    if (op == '>' || op == LE)
+        return ((op == '>') != inverse) ? (uns ? "a" : "g") : (uns ? "be" : "le");
+    return NULL;
+}
+static int falls_through(Inst *i, int target) {
+    return opt && i->next && i->next->op == LABEL && i->next->yes == target;
+}
+static void branch_flags(Inst *br, int op, int uns) {
+    if (falls_through(br, br->yes)) {
+        if (br->yes != br->no)
+            line("  j%s L%d", comparison(op, uns, 1), br->no);
+        return;
+    }
+    line("  j%s L%d", comparison(op, uns, 0), br->yes);
+    if (!falls_through(br, br->no))
+        line("  jmp L%d", br->no);
+}
+// Use the CPU flags directly when the comparison feeds only the next
+// branch. Include an adjacent literal only if CMP's sign extension will
+// reproduce its complete target representation.
+static Inst *compare_branch(Inst *first, int *uses) {
+    int immediate = first->op == NUM;
+    Inst *i = immediate ? first->next : first;
+    if (!i || !i->dst || !i->next || i->next->op != BR || i->next->x != i->dst ||
+        uses[i->dst / 8] != 1 || !i->from || i->from->kind == REAL ||
+        !comparison(i->op, i->from->uns, 0))
+        return NULL;
+    long literal = 0;
+    if (immediate) {
+        if (first->dst != i->y || uses[first->dst / 8] != 1 || first->type->kind != INT)
+            return NULL;
+        literal = normalize(first->type, first->val);
+        if (literal < -2147483647L - 1 || literal > 2147483647L)
+            return NULL;
+    }
+    line("  movq %s, %%rax", home(i->x));
+    if (immediate)
+        line("  cmpq $%ld, %%rax", literal);
+    else
+        line("  cmpq %s, %%rax", home(i->y));
+    branch_flags(i->next, i->op, i->from->uns);
+    return i->next;
+}
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
@@ -579,7 +627,8 @@ static void instruction(Inst *i) {
         return;
     }
     if (op == JUMP) {
-        line("  jmp L%d", i->yes);
+        if (!falls_through(i, i->yes))
+            line("  jmp L%d", i->yes);
         return;
     }
     if (i->x && op != CALL)
@@ -596,8 +645,7 @@ static void instruction(Inst *i) {
         else if (i->type->kind == REAL)
             line(i->type->size == 4 ? "  shll $1, %%eax" : "  shlq $1, %%rax");
         line("  testq %%rax, %%rax");
-        line("  jne L%d", i->yes);
-        line("  jmp L%d", i->no);
+        branch_flags(i, NE, 0);
         return;
     }
     if (op == STACK_ALLOC || op == STACK_MARK) {
@@ -723,19 +771,7 @@ static void instruction(Inst *i) {
     else if (op == SHR)
         line(u ? "  shrq %%cl, %%rax" : "  sarq %%cl, %%rax");
     else if (op != CAST && op != MOVE) {
-        char *cc = NULL;
-        if (op == EQ)
-            cc = "e";
-        if (op == NE)
-            cc = "ne";
-        if (op == '<')
-            cc = u ? "b" : "l";
-        if (op == '>')
-            cc = u ? "a" : "g";
-        if (op == LE)
-            cc = u ? "be" : "le";
-        if (op == GE)
-            cc = u ? "ae" : "ge";
+        char *cc = comparison(op, u, 0);
         if (!cc)
             fail("unimplemented operation %d", op);
         line("  cmpq %%rcx, %%rax");
@@ -792,8 +828,17 @@ void assembly(Function *f) {
                 line("  movaps %%xmm%d, -%d(%%rbp)", k, f->save - 48 - 16 * k);
         }
         arguments(f);
-        for (Inst *i = f->first; i; i = i->next)
-            instruction(i);
+        ArenaMark scratch;
+        mark_arena(&scratch);
+        int *uses = opt ? operand_uses(f) : NULL;
+        for (Inst *i = f->first; i; i = i->next) {
+            Inst *br = opt ? compare_branch(i, uses) : NULL;
+            if (br)
+                i = br;
+            else
+                instruction(i);
+        }
+        rewind_arena(&scratch);
     }
     if (!darwin)
         line(".section .note.GNU-stack,\"\",@progbits");

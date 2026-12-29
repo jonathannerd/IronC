@@ -15,6 +15,11 @@ char *realpath(const char *, char *);
 int mkstemp(char *);
 long strtol(const char *, char **, int);
 unsigned long strtoul(const char *, char **, int);
+long long strtoll(const char *, char **, int);
+unsigned long long strtoull(const char *, char **, int);
+long atol(const char *);
+long long atoll(const char *);
+double atof(const char *);
 double strtod(const char *, char **);
 float strtof(const char *, char **);
 long double strtold(const char *, char **);
@@ -30,5 +35,18 @@ void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
 int abs(int);
 long labs(long);
+long long llabs(long long);
+typedef struct {
+    int quot, rem;
+} div_t;
+typedef struct {
+    long quot, rem;
+} ldiv_t;
+typedef struct {
+    long long quot, rem;
+} lldiv_t;
+div_t div(int, int);
+ldiv_t ldiv(long, long);
+lldiv_t lldiv(long long, long long);
 int system(const char *);
 #endif

@@ -1,4 +1,5 @@
-#include <stdint.h>
+#include <inttypes.h>
+#include <wchar.h>
 #include <locale.h>
 #include <string.h>
 #include <stdlib.h>
@@ -51,61 +52,152 @@ int ispunct(int c) {
     return isgraph(c) && !isalnum(c);
 }
 
-static unsigned long parse_number(const char *text, char **end, int base, int uns) {
-    const char *p = text;
-    if (end)
-        *end = (char *)text;
+// The target has 64-bit long, long long and intmax_t. Keep the input
+// width separate from the accumulator, and stop at the first non-ASCII
+// code unit without trying to interpret it as a narrow character.
+static int code_unit(const void *text, size_t pos, int wide) {
+    if (!wide)
+        return ((const unsigned char *)text)[pos];
+    int c = ((const wchar_t *)text)[pos];
+    return (unsigned)c < 128 ? c : 0;
+}
+static unsigned long parse_number(const void *text, size_t *read, int base, int uns, int wide) {
+    size_t pos = 0;
+    *read = 0;
     if (base < 0 || base == 1 || base > 36) {
         errno = EINVAL;
         return 0;
     }
-    while (isspace((unsigned char)*p))
-        p++;
-    int neg = *p == '-';
-    if (neg || *p == '+')
-        p++;
-    if ((!base || base == 16) && *p == '0' && tolower(p[1]) == 'x' && isxdigit(p[2])) {
-        p += 2;
+    while (isspace(code_unit(text, pos, wide)))
+        ++pos;
+    int sign = code_unit(text, pos, wide);
+    int neg = sign == '-';
+    if (neg || sign == '+')
+        ++pos;
+    int zero = code_unit(text, pos, wide) == '0';
+    if ((!base || base == 16) && zero && tolower(code_unit(text, pos + 1, wide)) == 'x' &&
+        isxdigit(code_unit(text, pos + 2, wide))) {
+        pos += 2;
         base = 16;
     }
     if (!base)
-        base = *p == '0' ? 8 : 10;
-    const char *digits = p;
+        base = zero ? 8 : 10;
+    size_t digits = pos;
     unsigned long x = 0;
     unsigned long max = uns ? ULONG_MAX : (unsigned long)LONG_MAX + neg;
+    unsigned long cutoff = max / base;
+    int last = max % base;
     int overflow = 0;
-    while (isalnum((unsigned char)*p)) {
-        int d = isdigit(*p) ? *p - '0' : tolower(*p) - 'a' + 10;
+    for (;;) {
+        int c = code_unit(text, pos, wide);
+        if (!isalnum(c))
+            break;
+        int d = isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
         if (d >= base)
             break;
-        if (x > (max - d) / base)
+        if (x > cutoff || (x == cutoff && d > last))
             overflow = 1;
-        x = x * base + d;
-        p++;
+        if (!overflow)
+            x = x * base + d;
+        ++pos;
     }
-    if (end && p != digits)
-        *end = (char *)p;
+    if (pos != digits)
+        *read = pos;
     if (overflow) {
         errno = ERANGE;
         return uns ? ULONG_MAX : neg ? (unsigned long)LONG_MIN : (unsigned long)LONG_MAX;
     }
     return neg ? 0UL - x : x;
 }
+static unsigned long parse_string(const char *s, char **end, int base, int uns) {
+    size_t n;
+    unsigned long v = parse_number(s, &n, base, uns, 0);
+    if (end)
+        *end = (char *)s + n;
+    return v;
+}
+static unsigned long parse_wide(const wchar_t *s, wchar_t **end, int base, int uns) {
+    size_t n;
+    unsigned long v = parse_number(s, &n, base, uns, 1);
+    if (end)
+        *end = (wchar_t *)s + n;
+    return v;
+}
 unsigned long strtoul(const char *s, char **end, int base) {
-    return parse_number(s, end, base, 1);
+    return parse_string(s, end, base, 1);
 }
 long strtol(const char *s, char **end, int base) {
-    return parse_number(s, end, base, 0);
+    return parse_string(s, end, base, 0);
+}
+long long strtoll(const char *s, char **end, int base) {
+    return strtol(s, end, base);
+}
+unsigned long long strtoull(const char *s, char **end, int base) {
+    return strtoul(s, end, base);
+}
+intmax_t strtoimax(const char *s, char **end, int base) {
+    return strtol(s, end, base);
+}
+uintmax_t strtoumax(const char *s, char **end, int base) {
+    return strtoul(s, end, base);
+}
+unsigned long wcstoul(const wchar_t *s, wchar_t **end, int base) {
+    return parse_wide(s, end, base, 1);
+}
+long wcstol(const wchar_t *s, wchar_t **end, int base) {
+    return parse_wide(s, end, base, 0);
+}
+long long wcstoll(const wchar_t *s, wchar_t **end, int base) {
+    return wcstol(s, end, base);
+}
+unsigned long long wcstoull(const wchar_t *s, wchar_t **end, int base) {
+    return wcstoul(s, end, base);
+}
+intmax_t wcstoimax(const wchar_t *s, wchar_t **end, int base) {
+    return wcstol(s, end, base);
+}
+uintmax_t wcstoumax(const wchar_t *s, wchar_t **end, int base) {
+    return wcstoul(s, end, base);
 }
 int atoi(const char *s) {
     return strtol(s, NULL, 10);
 }
-
+long atol(const char *s) {
+    return strtol(s, NULL, 10);
+}
+long long atoll(const char *s) {
+    return strtoll(s, NULL, 10);
+}
+double atof(const char *s) {
+    return strtod(s, NULL);
+}
 int abs(int n) {
     return n < 0 ? -n : n;
 }
 long labs(long n) {
     return n < 0 ? -n : n;
+}
+long long llabs(long long n) {
+    return n < 0 ? -n : n;
+}
+intmax_t imaxabs(intmax_t n) {
+    return n < 0 ? -n : n;
+}
+div_t div(int x, int y) {
+    div_t r = {x / y, x % y};
+    return r;
+}
+ldiv_t ldiv(long x, long y) {
+    ldiv_t r = {x / y, x % y};
+    return r;
+}
+lldiv_t lldiv(long long x, long long y) {
+    lldiv_t r = {x / y, x % y};
+    return r;
+}
+imaxdiv_t imaxdiv(intmax_t x, intmax_t y) {
+    imaxdiv_t r = {x / y, x % y};
+    return r;
 }
 int strcoll(const char *a, const char *b) {
     return strcmp(a, b);

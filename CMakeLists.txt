@@ -50,3 +50,5 @@ add_test(NAME x86_conditions COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 add_test(NAME calendar COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/calendar.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(calendar PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
 add_test(NAME predefined_macros COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/predefined.py $<TARGET_FILE:ironc>)
+add_test(NAME integer_conversion COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/integer_conversion.py ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(integer_conversion PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)

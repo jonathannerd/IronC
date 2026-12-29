@@ -1,6 +1,16 @@
 #ifndef _IRON_INTTYPES
 #define _IRON_INTTYPES
 #include <stdint.h>
+#include <stddef.h>
+typedef struct {
+    intmax_t quot, rem;
+} imaxdiv_t;
+intmax_t imaxabs(intmax_t);
+imaxdiv_t imaxdiv(intmax_t, intmax_t);
+intmax_t strtoimax(const char *, char **, int);
+uintmax_t strtoumax(const char *, char **, int);
+intmax_t wcstoimax(const wchar_t *, wchar_t **, int);
+uintmax_t wcstoumax(const wchar_t *, wchar_t **, int);
 #define PRId8 "d"
 #define PRIi8 "i"
 #define PRIo8 "o"

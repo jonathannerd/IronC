@@ -151,8 +151,8 @@ compression_output = b"LZ4 8192 bytes ok\nzlib 8192 bytes ok, bad checksum rejec
 
 lua_parts = ("lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes "
              "lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib "
-             "lcorolib ltablib lutf8lib lstrlib").split()
-lua_output = b"Lua 5.4\t1 0 0 2 10 4 40 92\nitem-042\t22\t42\tok\n"
+             "lcorolib ltablib lutf8lib lstrlib lmathlib").split()
+lua_output = b"Lua 5.4\t1 0 0 2 10 4 40 92\npi=3.141592653590\t1.4142135623731\nitem-042\t22\t42\tok\n"
 
 def elf_workloads(base, in_guest):
     selected = set(args.project or (["zlib","lua"] if in_guest else projects))

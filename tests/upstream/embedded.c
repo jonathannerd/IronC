@@ -1,4 +1,4 @@
-// A small Lua host using only the core, auxiliary library and five modules.
+// A small Lua host using only the core, auxiliary library and six modules.
 // The optional argument is a trusted Lua chunk, with no input file required.
 #include <lua.h>
 #include <lauxlib.h>
@@ -32,6 +32,12 @@ static const char demo[] =
     "local a,b=coroutine.resume(c,21)\n"
     "local d,e=coroutine.resume(c)\n"
     "assert(a and b==22 and d and e==42)\n"
+    "assert(math.sqrt(1764)==42 and math.floor(math.pi*1000)==3141)\n"
+    "assert(math.abs(math.sin(math.pi/6)-0.5)<1e-15)\n"
+    "assert(math.abs(math.atan(1,1)-math.pi/4)<1e-15)\n"
+    "assert(math.log(1024,2)==10 and math.max(4,8,2)==8)\n"
+    "assert(string.format('%.3f',math.sqrt(2))=='1.414' and tostring(0.125)=='0.125')\n"
+    "print(string.format('pi=%.12f',math.pi),math.sqrt(2))\n"
     "collectgarbage()\n"
     "print(t[e],b,e,'ok')\n";
 
@@ -44,6 +50,7 @@ int main(int argc, char **argv) {
     luaL_requiref(state, LUA_STRLIBNAME, luaopen_string, 1);
     luaL_requiref(state, LUA_COLIBNAME, luaopen_coroutine, 1);
     luaL_requiref(state, LUA_UTF8LIBNAME, luaopen_utf8, 1);
+    luaL_requiref(state, LUA_MATHLIBNAME, luaopen_math, 1);
     lua_settop(state, 0);
     int status = luaL_loadstring(state, argc > 1 ? argv[1] : demo);
     if (!status)

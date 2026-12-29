@@ -33,14 +33,17 @@ cases = [(0.0, -3.0), (-0.0, 3.0), (1.0, 0.0), (-7.5, 2.5), (-1.5, -3.0),
          (2.0, -1074.0), (0.5, 1024.0), (5e-324, 2.0), (2.0**-1022, 0.5),
          (2.0**53, 0.5), (1.7976931348623157e308, 1.5), (0.1, -0.3),
          (math.nextafter(1, 2), 1e12), (math.nextafter(1, 0), 1e16)]
+cases += [(math.pi / 2, 1.0), (math.nextafter(math.pi, 4), 2.0),
+          (math.nextafter(1.0, 0), 0.5), (-1.0, -0.0), (-0.0, -0.0), (-1e280, -1.5)]
 cases += [(math.ldexp(rng.uniform(-1, 1), rng.randint(-1050, 1023)),
            rng.uniform(-10, 10)) for _ in range(50)]
 cases += [(rng.uniform(0.1, 8), rng.uniform(-30, 30)) for _ in range(64)]
 items = ",\n".join("{"+a.hex()+","+b.hex()+"}" for a,b in cases)
 ops = ["fabs(x)", "copysign(x,y)", "floor(x)", "ceil(x)", "round(x)", "trunc(x)",
        "modf(x,&whole)", "whole", "frexp(x,&e)", "(double)e", "ldexp(m,e)",
-       "ldexp(x,j-65)", "fmod(x,y)", "log(fabs(x))", "log2(fabs(x))", "log10(fabs(x))",
-       "exp(y)", "pow(x,y)"]
+       "ldexp(x,j-65)", "fmod(x,y)", "sqrt(fabs(x))", "log(fabs(x))", "log2(fabs(x))", "log10(fabs(x))",
+       "exp(y)", "pow(x,y)", "sin(x)", "cos(x)", "tan(x)", "atan(x)", "atan2(y,x)",
+       "asin(x)", "acos(x)"]
 source = """#include <math.h>
 #include <stdio.h>
 static double inputs[][2] = {""" + items + """};
@@ -73,7 +76,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             if math.isnan(a) and math.isnan(b):
                 continue
             error = abs(a-b)/math.ulp(b) if math.isfinite(a) and math.isfinite(b) else 0
-            if index >= 13 and b and math.isfinite(b) and math.isfinite(a) and error <= 3:
+            if index >= ops.index("log(fabs(x))") and b and math.isfinite(b) and math.isfinite(a) and error <= 3:
                 worst = max(worst, error)
                 continue
             assert actual[offset:offset+8]==expected[offset:offset+8], (level, cases[j], ops[index], a,b)

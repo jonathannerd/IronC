@@ -202,3 +202,173 @@ double pow(double x, double y) {
         answer = exponential(y * logarithm(a));
     return negative ? -answer : answer;
 }
+
+double sqrt(double x) {
+    if (x < 0)
+        return domain();
+    if (!x || (bits(x) & EXP) == EXP)
+        return x;
+    int e;
+    uint64_t m = (bits(frexp(x, &e)) & FRAC) | (1UL << 52);
+    e--;
+    if (e % 2) {
+        m <<= 1;
+        e--;
+    }
+    // Digit-by-digit square root of m << 52. A trial bit changes the
+    // square from (2r)^2 to (2r+1)^2, a difference of 4r + 1.
+    uint64_t root = 0, rem = 0;
+    for (int i = 52; i >= 0; i--) {
+        rem <<= 2;
+        if (i >= 26)
+            rem |= (m >> (2 * (i - 26))) & 3;
+        uint64_t trial = (root << 2) | 1;
+        root <<= 1;
+        if (rem >= trial) {
+            rem -= trial;
+            root++;
+        }
+    }
+    if (rem > root)
+        root++;
+    return ldexp((double)root, e / 2 - 52);
+}
+
+static const long double pi = 3.141592653589793238462643383279502884L;
+// Reduce to |x| <= tan(pi/8) before the alternating expansion.
+static long double acute(long double x) {
+    long double offset = 0;
+    if (x > 0.4142135623730950488L) {
+        offset = pi / 4;
+        x = (x - 1) / (x + 1);
+    }
+    long double s = 0;
+    for (int i = 55; i > 0; i -= 2)
+        s = 1.0L / i - x * x * s;
+    return offset + x * s;
+}
+double atan2(double y, double x) {
+    if (x != x || y != y)
+        return x + y;
+    int negative = (bits(x) & SIGN) != 0;
+    if (!y)
+        return copysign(negative ? (double)pi : 0, y);
+    if (!x)
+        return copysign(pi / 2, y);
+    double a = fabs(x), b = fabs(y);
+    long double t;
+    if (a == b)
+        t = pi / 4;
+    else if (b < a)
+        t = acute((long double)b / a);
+    else
+        t = pi / 2 - acute((long double)a / b);
+    return copysign(negative ? pi - t : t, y);
+}
+double atan(double x) {
+    return atan2(x, 1);
+}
+static double complement(double x) {
+    return sqrt((double)((1.0L - x) * (1.0L + x)));
+}
+double asin(double x) {
+    if (fabs(x) > 1)
+        return domain();
+    return atan2(x, complement(x));
+}
+double acos(double x) {
+    if (fabs(x) > 1)
+        return domain();
+    return atan2(complement(x), x);
+}
+
+// Payne-Hanek reduction. The limbs are floor(2^1280 * 2/pi) in
+// little-endian order, computed with Machin's arctangent identity.
+static const unsigned two_over_pi[40] = {
+    0x9af4361du, 0xf0cfbc20u, 0xfc7b6babu, 0x56033046u, 0x1f8d5d08u, 0x6bfb5fb1u, 0x8a5292eau,
+    0x3d0739f7u, 0xebe5f17bu, 0x7527bac7u, 0x9e5fea2du, 0x4f463f66u, 0x27cb09b7u, 0x6d367ecfu,
+    0x5a0a6d1fu, 0xef2f118bu, 0xde05980fu, 0x1ff897ffu, 0xbdf9283bu, 0x9c845f8bu, 0x835339f4u,
+    0x3991d639u, 0xb45f7e41u, 0xe99c7026u, 0x2ebb4484u, 0xe88235f5u, 0xb129a73eu, 0xfe1deb1cu,
+    0x09d1921cu, 0x06492eeau, 0x424dd2e0u, 0xb7246e3au, 0xdebbc561u, 0xfe5163abu, 0x3c439041u,
+    0xdb629599u, 0xf534ddc0u, 0xfc2757d1u, 0x4e441529u, 0xa2f9836eu};
+static int product_bit(unsigned *product, int index) {
+    return (product[index / 32] >> (index % 32)) & 1;
+}
+static long double reduce_angle(double x, int *quadrant) {
+    if (x <= pi / 4) {
+        *quadrant = 0;
+        return x;
+    }
+    int exp;
+    uint64_t sig = (bits(frexp(x, &exp)) & FRAC) | (1UL << 52);
+    unsigned product[42] = {0};
+    for (int part = 0; part < 2; part++) {
+        uint64_t m = (unsigned)sig, carry = 0;
+        for (int i = 0; i < 40; i++) {
+            carry += m * two_over_pi[i] + product[i + part];
+            product[i + part] = carry;
+            carry >>= 32;
+        }
+        product[40 + part] = carry;
+        sig >>= 32;
+    }
+    int split = 1280 + 53 - exp;
+    int up = product_bit(product, split - 1);
+    int q = product_bit(product, split) + 2 * product_bit(product, split + 1);
+    *quadrant = (q + up) & 3;
+    // When rounding up, complement the fractional bits before conversion.
+    // This preserves precision for arguments very close to multiples of pi/2.
+    if (up) {
+        uint64_t carry = 1;
+        for (int j = 0; j < 42; j++) {
+            carry += ~product[j];
+            product[j] = carry;
+            carry >>= 32;
+        }
+    }
+    long double frac = 0;
+    for (int j = split - 160; j < split; j++)
+        frac = (frac + product_bit(product, j)) * 0.5L;
+    return (up ? -frac : frac) * (pi / 2);
+}
+static double trig(double x, int which) {
+    if (x != x)
+        return x;
+    if ((bits(x) & EXP) == EXP)
+        return domain();
+    if (!x)
+        return which == 1 ? 1 : x;
+    int q;
+    long double r = reduce_angle(fabs(x), &q);
+    long double z = -r * r, s = 1, c = 1;
+    for (int j = 22; j >= 2; j -= 2) {
+        s = 1 + z * s / (j * (j + 1));
+        c = 1 + z * c / (j * (j - 1));
+    }
+    s *= r;
+    if (q & 1) {
+        long double t = c;
+        c = -s;
+        s = t;
+    }
+    if (q & 2) {
+        s = -s;
+        c = -c;
+    }
+    if (x < 0)
+        s = -s;
+    if (which == 0)
+        return s;
+    if (which == 1)
+        return c;
+    return s / c;
+}
+double sin(double x) {
+    return trig(x, 0);
+}
+double cos(double x) {
+    return trig(x, 1);
+}
+double tan(double x) {
+    return trig(x, 2);
+}

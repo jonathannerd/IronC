@@ -2,12 +2,15 @@
 #define _IRON_STDLIB
 #include <stddef.h>
 _Noreturn void exit(int);
+_Noreturn void quick_exit(int);
+_Noreturn void _Exit(int);
 _Noreturn void abort(void);
 void *calloc(size_t, size_t);
 void *malloc(size_t);
 void *realloc(void *, size_t);
 void free(void *);
 int atexit(void (*fn)(void));
+int at_quick_exit(void (*fn)(void));
 char *realpath(const char *, char *);
 int mkstemp(char *);
 long strtol(const char *, char **, int);

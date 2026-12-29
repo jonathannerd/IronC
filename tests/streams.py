@@ -75,9 +75,11 @@ int main(void) {
             else:
                 cases=[(args,rc,b"first\nmiddle\nlast\n",b"start-first-middle-last")
                        for args,rc in (([],42),(["exit"],43))]
+                cases.extend([(["quick"],44,b"two\none\n",b""),(["immediate"],45,b"",b""),
+                              (["full"],46,b"x"*32,b"start-")])
             for args,rc,output,expected in cases:
                 fs=Sink("normal")
                 status=emulate(exe,["normal",*args],fs=fs)
                 assert (status,fs.stdout,fs.stderr)==(rc,output,b""),(args,status,fs.stdout,fs.stderr)
-                assert fs.files["/work/log"]==expected and fs.writes==1,(args,fs.files,fs.writes)
-        print(level,"return from main, exit and flush without handlers passed")
+                assert fs.files["/work/log"]==expected and fs.writes==int(bool(expected)),(args,fs.files,fs.writes)
+        print(level,"normal, quick and immediate termination, capacity and flush-only checks passed")

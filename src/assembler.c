@@ -503,7 +503,10 @@ static void directive(char *op) {
         section_data = &obj->sections[obj->section];
     } else if (eq(op, ".globl"))
         intern(word())->global = 1;
-    else if (eq(op, ".balign")) {
+    else if (eq(op, ".weak")) {
+        Name *n = intern(word());
+        n->global = n->weak = 1;
+    } else if (eq(op, ".balign")) {
         long a = integer();
         if (a <= 0 || a > 64 || (a & (a - 1)))
             bad("bad section alignment");
@@ -691,6 +694,10 @@ void assemble_object(char *input, char *output, int mac) {
     relax_branches();
     if (obj->uses_tls && mac)
         fail("TLS assembly requires ELF output");
+    if (mac)
+        for (Name *n = obj->names; n; n = n->next)
+            if (n->weak)
+                fail("weak symbols require ELF output");
     if (mac)
         write_macho(obj, output);
     else

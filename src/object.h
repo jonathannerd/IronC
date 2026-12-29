@@ -12,7 +12,7 @@ struct Buffer {
 };
 struct Name {
     char *s;
-    int section, offset, global, index, stroff, tls;
+    int section, offset, global, index, stroff, tls, weak;
     Name *next, *hash_next;
 };
 struct Fix {

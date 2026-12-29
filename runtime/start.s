@@ -83,7 +83,22 @@ Lmain:
   leaq 8(%rsp),%rsi
   andq $-16,%rsp
   call main
-  movl %eax,%edi
+  movl %eax,%r12d
+# Weak references resolve to zero when the application needs no runtime.
+# Handlers may write to a buffered stream, so run them before flushing.
+  .weak __iron_run_handlers
+  leaq __iron_run_handlers(%rip),%rax
+  testq %rax,%rax
+  je Lflush
+  call *%rax
+Lflush:
+  .weak __iron_flush_streams
+  leaq __iron_flush_streams(%rip),%rax
+  testq %rax,%rax
+  je Lexit
+  call *%rax
+Lexit:
+  movl %r12d,%edi
   movl $60,%eax
   syscall
   ud2

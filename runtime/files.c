@@ -47,6 +47,9 @@ int fflush(FILE *f) {
     }
     return 0;
 }
+void __iron_flush_streams(void) {
+    fflush(NULL);
+}
 static void unregister_file(FILE *f) {
     if (!f->output)
         return;

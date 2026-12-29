@@ -57,6 +57,23 @@ with tempfile.TemporaryDirectory() as tmp:
             expected_start=(wd/'start.o').read_bytes()
         else:
             assert image==expected and expected_start==(wd/'start.o').read_bytes()
+        # A weak reference alone does not extract an archive member. A
+        # definition in another object overrides a weak one in either order.
+        for name,body in [('probe','.globl _start\n_start:\n ret\n.weak hook\n.data\n.quad hook'),
+                          ('weak','.weak hook\nhook:\n ret'),
+                          ('strong','.globl hook\nhook:\n ud2')]:
+            (wd/(name+'.s')).write_text('.text\n'+body+'\n')
+            run(assembler,name+'.s','-o',name+'.o')
+        run(linker,'--archive','strong.o','-o','hooks.a')
+        for parts,opcode in [(('hooks.a',),None),(('weak.o',),b'\xc3'),
+                             (('weak.o','strong.o'),b'\x0f\x0b'),(('strong.o','weak.o'),b'\x0f\x0b')]:
+            run(linker,'probe.o',*parts,'-o','probe')
+            data=(wd/'probe').read_bytes()
+            address=struct.unpack_from('<Q',data,8192)[0]
+            if opcode is None:
+                assert address==0
+            else:
+                assert address>0x401000 and data.startswith(opcode,address-0x400000)
         # Reversed dependency and an unused member with an unresolved external.
         for name,body in [('main2','int foo(void); int main(void){return foo();}'),
                           ('foo','int bar(void); int foo(void){return bar()+2;}'),

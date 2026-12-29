@@ -36,10 +36,12 @@ class Sink(VirtualFiles):
 with tempfile.TemporaryDirectory(dir=build) as tmp:
     for level in ("-O0","-O1"):
         exe=Path(tmp)/level
-        cmd=[candidate,"--linux-static","--ld="+str(build/"iron-ld"),"-fintegrated-as",
-             "--verify-each",level,root/"tests/streams.c",build/"libiron.a","-o",exe]
-        r=subprocess.run(cmd,capture_output=True,timeout=30)
-        assert not r.returncode and not r.stdout and not r.stderr,(cmd,r.stderr[:800])
+        def compile_one(source):
+            cmd=[candidate,"--linux-static","--ld="+str(build/"iron-ld"),"-fintegrated-as",
+                 "--verify-each",level,source,build/"libiron.a","-o",exe]
+            r=subprocess.run(cmd,capture_output=True,timeout=30)
+            assert not r.returncode and not r.stdout and not r.stderr,(cmd,r.stderr[:800])
+        compile_one(root/"tests/streams.c")
         for mode in ("normal","short","retry","close"):
             fs=Sink(mode)
             args=["streams"] + ([mode] if mode in ("retry","close") else [])
@@ -55,3 +57,27 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 assert not fs.fd
                 assert fs.files["/work/a"]==(b"" if mode=="close" else b"ABCDEFGH")
             print(level,mode,fs.writes,"write calls, output verified")
+
+        # Returning from main must flush files even if no other code refers
+        # to exit or atexit. A weak startup reference must not pull in libc.
+        plain=Path(tmp)/"flush.c"
+        plain.write_text("""#include <stdio.h>
+int main(void) {
+    FILE *f=fopen("log","w");
+    if (!f || setvbuf(f, NULL, _IOFBF, 64) || fputs("buffered",f)<0) return 1;
+    return 113;
+}
+""")
+        for source in (plain,root/"tests/termination.c"):
+            compile_one(source)
+            if source==plain:
+                cases=[([],113,b"",b"buffered")]
+            else:
+                cases=[(args,rc,b"first\nmiddle\nlast\n",b"start-first-middle-last")
+                       for args,rc in (([],42),(["exit"],43))]
+            for args,rc,output,expected in cases:
+                fs=Sink("normal")
+                status=emulate(exe,["normal",*args],fs=fs)
+                assert (status,fs.stdout,fs.stderr)==(rc,output,b""),(args,status,fs.stdout,fs.stderr)
+                assert fs.files["/work/log"]==expected and fs.writes==1,(args,fs.files,fs.writes)
+        print(level,"return from main, exit and flush without handlers passed")

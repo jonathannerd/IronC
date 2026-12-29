@@ -71,6 +71,8 @@ def compare(task):
             for obj in (our,other):
                 rel=run(dump,'-r',obj)
                 assert re.findall(rb'R_X86_64_PLT32\s+(\S+)',rel)==[b'main-0x4'],rel
+                assert re.findall(rb'R_X86_64_PC32\s+(\S+)',rel)==[
+                    b'__iron_run_handlers-0x4',b'__iron_flush_streams-0x4'],rel
         if source.stem=='dispatch':
             rel=run(dump,'-r',our)
             assert rel.count(b'R_X86_64_64')==2 and b'square' in rel and b'step' in rel

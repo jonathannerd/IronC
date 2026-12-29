@@ -53,7 +53,8 @@ static void symbol_entry(Buffer *b, Name *sym, int global) {
     write_le(b, sym->stroff, 4);
     if (sym->tls && sym->section && sym->section != TDATA)
         fail("TLS reference to ordinary symbol %s", sym->s);
-    write_le(b, (global ? 16 : 0) | (sym->tls ? 6 : 0), 1);
+    int binding = sym->weak ? 2 : global;
+    write_le(b, (binding << 4) | (sym->tls ? 6 : 0), 1);
     write_le(b, 0, 1);
     write_le(b, sym->section == TDATA ? TLS_SECTION : sym->section, 2);
     write_le(b, sym->offset, 8);

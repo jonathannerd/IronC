@@ -39,3 +39,4 @@ add_test(NAME extended_precision COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_S
 add_test(NAME numeric_runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/numeric_runtime.py ${CMAKE_CURRENT_BINARY_DIR} ${REF})
 set_tests_properties(numeric_runtime PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
 add_test(NAME complex_arithmetic COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/complex.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME tls_objects COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls_bad.py $<TARGET_FILE:ironc>)

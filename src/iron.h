@@ -108,7 +108,7 @@ struct Symbol {
     char *bytes;
     Reloc *relocs;
     Symbol *next, *param, *outer_vla;
-    int saved_stack, promotion, external_definition;
+    int saved_stack, promotion, external_definition, tls;
     Token *inline_declaration;
     Symbol *owner;
 };

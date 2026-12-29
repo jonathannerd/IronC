@@ -2,7 +2,7 @@
 
 // AT&T syntax for the forms emitted by x86.c. Parse an operand once,
 // then share the REX, ModR/M, SIB and displacement encoders.
-enum { NONE, REG, MEM, IMM, DIRECT, RIP };
+enum { NONE, REG, MEM, IMM, DIRECT, RIP, FS_SLOT };
 typedef struct Operand Operand;
 struct Operand {
     int kind, r, width, xmm, indirect, got;
@@ -118,6 +118,14 @@ static Operand *operand(void) {
         return o;
     }
     if (eat('%')) {
+        if (!strncmp(cursor, "fs:", 3)) {
+            cursor += 3;
+            if (integer() != 0)
+                bad("expected thread pointer at FS offset zero");
+            o->kind = FS_SLOT;
+            obj->uses_tls = 1;
+            return o;
+        }
         o->kind = REG;
         reg_name(o);
         return o;
@@ -125,7 +133,19 @@ static Operand *operand(void) {
     if (*cursor == '"' || isalpha((unsigned char)*cursor) || *cursor == '_' || *cursor == '.') {
         o->sym = intern(word());
         if (eat('@')) {
-            if (!eq(word(), "GOTPCREL"))
+            char *modifier = word();
+            if (eq(modifier, "TPOFF")) {
+                if (!eat('(') || !eat('%'))
+                    bad("expected TLS base register");
+                reg_name(o);
+                if (o->xmm || o->width != 8 || !eat(')'))
+                    bad("invalid TLS base register");
+                o->kind = MEM;
+                o->width = 0;
+                o->sym->tls = obj->uses_tls = 1;
+                return o;
+            }
+            if (!eq(modifier, "GOTPCREL"))
                 bad("unsupported relocation");
             o->got = 1;
         }
@@ -176,11 +196,13 @@ static void encode(int prefix, int wide, int opcode, int r, Operand *rm) {
     long d = rm->val;
     if (d < -2147483648L || d > 2147483647L)
         bad("displacement out of range");
-    int mode = !d && base != 5 ? 0 : d >= -128 && d < 128 ? 1 : 2;
+    int mode = rm->sym ? 2 : !d && base != 5 ? 0 : d >= -128 && d < 128 ? 1 : 2;
     put((mode << 6) | field | base);
     if (base == 4)
         put(36);
-    if (mode)
+    if (rm->sym)
+        fix(rm->sym, TPOFF32, 0);
+    else if (mode)
         write_le(section_data, d, mode == 1 ? 1 : 4);
 }
 static int cond(char *s) {
@@ -194,7 +216,16 @@ static int cond(char *s) {
 }
 static void move(char *op, Operand *a, Operand *b) {
     int width = eq(op, "mov") ? (a->width ? a->width : b->width) : eq(op, "movl") ? 4 : 8;
-    if (a->xmm || b->xmm) {
+    if (a->kind == FS_SLOT) {
+        if (width != 8 || b->kind != REG || b->xmm || b->width != 8)
+            bad("thread pointer requires 64-bit destination");
+        put(0x64);
+        rex(1, b->r, 0);
+        put(0x8b);
+        put(4 | ((b->r & 7) << 3));
+        put(0x25);
+        write_le(section_data, 0, 4);
+    } else if (a->xmm || b->xmm) {
         if (a->xmm)
             encode(102, 1, 0x0f7e, a->r, b);
         else
@@ -496,6 +527,15 @@ static void directive(char *op) {
         }
     } else if (eq(op, ".section")) {
         spaces();
+        char *tls = ".tdata,\"awT\",@progbits";
+        if (!strncmp(cursor, tls, strlen(tls))) {
+            obj->section = TDATA;
+            obj->uses_tls = 1;
+            section_data = &obj->sections[TDATA];
+            cursor += strlen(tls);
+            return;
+        }
+        spaces();
         if (strncmp(cursor, ".note.GNU-stack,\"\",@progbits",
                     strlen(".note.GNU-stack,\"\",@progbits")))
             bad("unsupported section");
@@ -513,6 +553,8 @@ static void parse_line(void) {
         if (n->section)
             bad("duplicate symbol");
         n->section = obj->section;
+        if (n->section == TDATA)
+            n->tls = 1;
         n->offset = section_data->len;
     } else if (*op == '.')
         directive(op);
@@ -530,7 +572,7 @@ void assemble_object(char *input, char *output, int mac) {
         fail("cannot read assembly %s", input);
     obj = alloc(sizeof(Object));
     obj->section = TEXT;
-    obj->align[TEXT] = obj->align[DATA] = 1;
+    obj->align[TEXT] = obj->align[DATA] = obj->align[TDATA] = 1;
     section_data = &obj->sections[TEXT];
     char line[8192];
     while (fgets(line, sizeof(line), f)) {
@@ -542,6 +584,8 @@ void assemble_object(char *input, char *output, int mac) {
     }
     if (ferror(f) || fclose(f))
         fail("cannot read assembly");
+    if (obj->uses_tls && mac)
+        fail("TLS assembly requires ELF output");
     if (mac)
         write_macho(obj, output);
     else

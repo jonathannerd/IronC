@@ -12,7 +12,7 @@ struct Buffer {
 };
 struct Name {
     char *s;
-    int section, offset, global, index, stroff;
+    int section, offset, global, index, stroff, tls;
     Name *next, *hash_next;
 };
 struct Fix {
@@ -22,12 +22,12 @@ struct Fix {
     Fix *next;
 };
 struct Object {
-    Buffer sections[3];
-    int section, align[3];
+    Buffer sections[4];
+    int section, align[4], uses_tls;
     Name *names, *bucket[1024];
     Fix *fixups;
 };
-enum { TEXT = 1, DATA = 2, ABS64 = 1, PC32 = 2, PLT32 = 4, GOTPCREL = 9 };
+enum { TEXT = 1, DATA = 2, TDATA = 3, ABS64 = 1, PC32 = 2, PLT32 = 4, GOTPCREL = 9, TPOFF32 = 23 };
 void write_le(Buffer *b, unsigned long val, int width);
 void pad(Buffer *b, int alignment);
 void append_data(Buffer *b, void *data, int n);

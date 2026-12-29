@@ -38,15 +38,27 @@ static int string_at(Buffer *strings, char *s) {
     append_data(strings, s, strlen(s) + 1);
     return offset;
 }
+// Keep section indexes stable in ordinary objects. When present, the TLS
+// template and its relocations follow the seven regular ELF sections.
+enum {
+    REL_TEXT = 3,
+    REL_DATA = 4,
+    SYMTAB = 5,
+    STRTAB = 6,
+    STACK = 7,
+    TLS_SECTION = 8,
+    REL_TLS = 9
+};
 static void symbol_entry(Buffer *b, Name *sym, int global) {
     write_le(b, sym->stroff, 4);
-    write_le(b, global ? 16 : 0, 1);
+    if (sym->tls && sym->section && sym->section != TDATA)
+        fail("TLS reference to ordinary symbol %s", sym->s);
+    write_le(b, (global ? 16 : 0) | (sym->tls ? 6 : 0), 1);
     write_le(b, 0, 1);
-    write_le(b, sym->section, 2);
+    write_le(b, sym->section == TDATA ? TLS_SECTION : sym->section, 2);
     write_le(b, sym->offset, 8);
     write_le(b, 0, 8);
 }
-enum { REL_TEXT = 3, REL_DATA = 4, SYMTAB = 5, STRTAB = 6, STACK = 7, NSEC = 8 };
 static void section(Buffer *b, int name, int type, int flags, int off, int size, int link, int info,
                     int align, int entsize) {
     write_le(b, name, 4);
@@ -60,7 +72,7 @@ static void section(Buffer *b, int name, int type, int flags, int off, int size,
     write_le(b, align, 8);
     write_le(b, entsize, 8);
 }
-static void header(Buffer *b, long shoff) {
+static void header(Buffer *b, long shoff, int tls) {
     append_data(b, "\177ELF\2\1\1", 7);
     while (b->len < 16)
         write_le(b, 0, 1);
@@ -75,16 +87,22 @@ static void header(Buffer *b, long shoff) {
     write_le(b, 0, 2);
     write_le(b, 0, 2);
     write_le(b, 64, 2);
-    write_le(b, NSEC, 2);
+    write_le(b, tls ? REL_TLS + 1 : STACK + 1, 2);
     write_le(b, STRTAB, 2);
 }
 void write_object(Object *o, char *dest) {
     Buffer strings = {0}, symbols = {0}, textrel = {0}, datarel = {0}, body = {0}, head = {0};
+    Buffer tlsrel = {0}, *tls = &o->sections[TDATA];
     string_at(&strings, "");
     int textname = string_at(&strings, ".text"), dataname = string_at(&strings, ".data");
     int rtn = string_at(&strings, ".rela.text"), rdn = string_at(&strings, ".rela.data");
     int symname = string_at(&strings, ".symtab"), strname = string_at(&strings, ".strtab");
     int stackname = string_at(&strings, ".note.GNU-stack");
+    int tn = 0, trn = 0;
+    if (tls->len) {
+        tn = string_at(&strings, ".tdata");
+        trn = string_at(&strings, ".rela.tdata");
+    }
     write_le(&symbols, 0, 24);
     int index = 1, locals = 0;
     for (int global = 0; global <= 1; global++) {
@@ -115,7 +133,9 @@ void write_object(Object *o, char *dest) {
                 o->sections[r->section].data[r->offset + j] = (unsigned long)distance >> (8 * j);
             continue;
         }
-        Buffer *b = r->section == TEXT ? &textrel : &datarel;
+        if ((r->kind == TPOFF32) != s->tls)
+            fail("incompatible TLS relocation for %s", s->s);
+        Buffer *b = r->section == TEXT ? &textrel : r->section == TDATA ? &tlsrel : &datarel;
         write_le(b, r->offset, 8);
         write_le(b, r->kind, 4);
         write_le(b, s->index, 4);
@@ -137,7 +157,16 @@ void write_object(Object *o, char *dest) {
     int stroff = 64 + body.len;
     append_data(&body, strings.data, strings.len);
     pad(&body, 8);
-    header(&head, 64 + body.len);
+    int toff = 0, troff = 0;
+    if (tls->len) {
+        pad(&body, o->align[TDATA]);
+        toff = 64 + body.len;
+        append_data(&body, tls->data, tls->len);
+        pad(&body, 8);
+        troff = 64 + body.len;
+        append_data(&body, tlsrel.data, tlsrel.len);
+    }
+    header(&head, 64 + body.len, tls->len);
     write_le(&body, 0, 64);
     section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
     section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
@@ -146,6 +175,10 @@ void write_object(Object *o, char *dest) {
     section(&body, symname, 2, 0, symoff, symbols.len, STRTAB, locals, 8, 24);
     section(&body, strname, 3, 0, stroff, strings.len, 0, 0, 1, 0);
     section(&body, stackname, 1, 0, stroff, 0, 0, 0, 1, 0);
+    if (tls->len) {
+        section(&body, tn, 1, 0x403, toff, tls->len, 0, 0, o->align[TDATA], 0);
+        section(&body, trn, 4, 64, troff, tlsrel.len, SYMTAB, TLS_SECTION, 8, 24);
+    }
     FILE *f = fopen(dest, "wb");
     if (!f || fwrite(head.data, 1, head.len, f) != (size_t)head.len ||
         fwrite(body.data, 1, body.len, f) != (size_t)body.len || fclose(f))

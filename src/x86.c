@@ -564,7 +564,10 @@ static void instruction(Inst *i) {
         Symbol *s = i->sym;
         if (s->local)
             line("  leaq -%d(%%rbp), %%rax", s->offset);
-        else if (s->internal || s->defined)
+        else if (s->tls) {
+            line("  movq %%fs:0, %%rax");
+            line("  leaq %s@TPOFF(%%rax), %%rax", mangle(s));
+        } else if (s->internal || s->defined)
             line("  leaq %s(%%rip), %%rax", mangle(s));
         else
             line("  movq %s@GOTPCREL(%%rip), %%rax", mangle(s));
@@ -668,10 +671,15 @@ static void instruction(Inst *i) {
     line("  movq %%rax, %s", home(i->dst));
 }
 void assembly(Function *f) {
+    int tls = 0;
     line(".data");
     for (Symbol *s = globals; s; s = s->next) {
         if (!s->defined || s->type->kind == FUNC)
             continue;
+        if (tls != s->tls) {
+            tls = s->tls;
+            line(tls ? ".section .tdata,\"awT\",@progbits" : ".data");
+        }
         if (!s->internal)
             line(".globl %s", mangle(s));
         line(".balign %d", s->type->align);

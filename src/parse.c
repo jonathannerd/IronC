@@ -192,7 +192,7 @@ static Type *complex_type(Type *base) {
     return base->size == 4 ? tcfloat : tcdouble;
 }
 typedef struct {
-    int internal, ext, alias, automatic, reg, inlined, align, tag;
+    int internal, ext, alias, automatic, reg, inlined, align, tag, tls;
 } Specifiers;
 static int alignment(void);
 static Type *spec(void);
@@ -202,6 +202,8 @@ static Type *declaration_type(Specifiers *d) {
     for (;;) {
         if (d && take("inline"))
             d->inlined = 1;
+        else if (d && take("_Thread_local"))
+            d->tls++;
         else if (d && take("extern"))
             d->ext++;
         else if (d && take("typedef"))
@@ -273,6 +275,10 @@ static Type *declaration_type(Specifiers *d) {
     if (d) {
         if (d->internal + d->ext + d->alias + d->automatic + d->reg > 1)
             error(tok, "conflicting storage classes");
+        if (d->tls && (d->tls > 1 || d->alias || d->reg || d->automatic))
+            error(tok, "invalid thread storage class");
+        if (d->tls && darwin)
+            error(tok, "thread storage requires the Linux x86-64 target");
         if (d->align && (d->alias || d->reg))
             error(tok, "invalid alignment on typedef or register");
     }
@@ -422,7 +428,7 @@ static Type *suffix(Type *base) {
         Specifiers modifiers = {0};
         Type *param_base = declaration_type(&modifiers);
         if (modifiers.alias || modifiers.ext || modifiers.internal || modifiers.automatic ||
-            modifiers.inlined || modifiers.align)
+            modifiers.inlined || modifiers.align || modifiers.tls)
             error(tok, "invalid parameter specifier");
         local_bound = PARAM_BOUND;
         p->declared = declarator(param_base, &p->name);
@@ -1629,7 +1635,7 @@ static long address_expr(Node *n, Symbol **sym) {
     if (n->op == ADDR) {
         if (n->a->op == DEREF)
             return address_expr(n->a->a, sym);
-        if (n->a->op != VAR || n->a->sym->local)
+        if (n->a->op != VAR || n->a->sym->local || n->a->sym->tls)
             error(n->at, "invalid static address");
         *sym = n->a->sym;
         return 0;
@@ -1715,7 +1721,7 @@ static void alias_type(Token *name, Type *t) {
 }
 // Lexical visibility ends at the closing brace. Objects and functions with
 // linkage must still resolve to the same symbol on a later declaration.
-static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext) {
+static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext, int tls) {
     unsigned k = name_bucket(name->s);
     Binding *entry = linked[k];
     while (entry && strcmp(entry->name, name->s))
@@ -1725,11 +1731,12 @@ static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext) {
         entry->name = name->s;
         entry->sym = global(name->s, t);
         entry->sym->internal = internal;
+        entry->sym->tls = tls;
         entry->chain = linked[k];
         linked[k] = entry;
     }
     Symbol *s = entry->sym;
-    if (!same_declaration(s->type, t))
+    if (s->tls != tls || !same_declaration(s->type, t))
         error(name, "conflicting declaration of %s", name->s);
     if ((internal && !s->internal) || (s->internal && !internal && !ext && t->kind != FUNC))
         error(name, "conflicting linkage of %s", name->s);
@@ -1770,7 +1777,7 @@ static Node **extents(Node **tail, Type *t) {
 static void function_specifiers(Specifiers *d, Type *t, Token *name) {
     if (d->inlined && (t->kind != FUNC || d->alias || !strcmp(name->s, "main")))
         error(name, "invalid inline declaration");
-    if (t->kind == FUNC && (d->reg || d->automatic))
+    if (t->kind == FUNC && (d->reg || d->automatic || d->tls))
         error(name, "invalid function storage class");
 }
 static Node *declaration(void) {
@@ -1778,7 +1785,9 @@ static Node *declaration(void) {
     Type *base = declaration_type(&d);
     int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
     Node *x = node(BLOCK, tvoid, NULL, NULL);
-    if (d.tag && !d.inlined && take(";"))
+    if (d.tls && !internal && !ext)
+        error(tok, "block thread storage requires static or extern");
+    if (d.tag && !d.inlined && !d.tls && take(";"))
         return x;
     Node **tail = &x->a;
     do {
@@ -1817,7 +1826,7 @@ static Node *declaration(void) {
         } else if (ext || t->kind == FUNC) {
             if (internal || is("="))
                 error(name, "invalid block linkage declaration");
-            Symbol *s = linked_symbol(name, t, 0, 1);
+            Symbol *s = linked_symbol(name, t, 0, 1, d.tls);
             if (d.inlined)
                 s->inline_declaration = name;
         } else if (internal) {
@@ -1827,6 +1836,7 @@ static Node *declaration(void) {
             if (!element->ro)
                 fn->inline_violation = name;
             Symbol *s = global(fmt("Lstatic%d", label()), t);
+            s->tls = d.tls;
             s->internal = s->defined = 1;
             bind(name)->sym = s;
             if (take("="))
@@ -2057,7 +2067,7 @@ static Node *statement(void) {
         return x;
     }
     if (typename_start() || is("extern") || is("_Alignas") || is("typedef") || is("static") ||
-        is("register") || is("auto") || is("inline"))
+        is("register") || is("auto") || is("inline") || is("_Thread_local"))
         return declaration();
     if (take(";"))
         return node(BLOCK, tvoid, NULL, NULL);
@@ -2120,7 +2130,7 @@ Function *parse(Token *tokens) {
         int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
         if (d.reg || d.automatic)
             error(tok, "invalid storage class at file scope");
-        if (!d.inlined && take(";"))
+        if (!d.inlined && !d.tls && take(";"))
             continue;
         int definition = 0;
         do {
@@ -2135,7 +2145,7 @@ Function *parse(Token *tokens) {
             }
             if (t->kind == VOID)
                 error(name, "object has void type");
-            Symbol *s = linked_symbol(name, t, internal, ext);
+            Symbol *s = linked_symbol(name, t, internal, ext, d.tls);
             if (t->kind != FUNC) {
                 if (!ext)
                     s->defined = 1;

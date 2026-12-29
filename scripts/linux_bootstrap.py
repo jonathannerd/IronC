@@ -53,14 +53,18 @@ def verify(stage):
            ('tests/identifiers.c',0,b''), ('tests/spelling.c',0,b''), ('tests/tls_local.c',0,b''),
            ('tests/byteops.c',0,b''), ('tests/widths.c',0,b''), ('tests/context.c',0,b''), ('tests/atomic_widths.c',0,b''),
            ('tests/atomic_records.c',0,b''), ('tests/atomic_real.c',0,b''), ('tests/noreturn.c',42,b''),
-           ('tests/termination.c',42,b'first\nmiddle\nlast\n')]
+           ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b'')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()
         for opt in ('-O0','-O1'):
             cmd=[opt,'--verify-each','-c',path,'-o','test.o']
+            inputs={**headers,path:src.read_bytes()}
+            if path=='tests/atomic_pair.c':
+                inputs['tests/pair.h']=(root/'tests/pair.h').read_bytes()
+                cmd.insert(0,'-mcx16')
             print(stage.name,'ironc',shlex.join(cmd),file=log,flush=True)
-            obj=guest(stage/'ironc',cmd,{**headers,path:src.read_bytes()},'test.o')
+            obj=guest(stage/'ironc',cmd,inputs,'test.o')
             files={n:(stage/n).read_bytes() for n in ('start.o','libiron.a')}
             files['test.o']=obj
             cmd=['start.o','test.o','libiron.a','-o','test']

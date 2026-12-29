@@ -302,8 +302,11 @@ static Type *declaration_type(Specifiers *d) {
     if (imaginary)
         t = complex_type(t);
     if (atomic) {
-        int record = t->kind == RECORD && !t->is_complex && !t->flexible &&
-                     (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8);
+        int record =
+            t->kind == RECORD && !t->is_complex && !t->flexible &&
+            (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8 || t->size == 16);
+        if (record && t->size == 16 && !cx16)
+            error(tok, "16-byte atomic records require -mcx16");
         int real = t->kind == REAL && !extended(t);
         if (t->atomic || (!record && !real && t->kind != INT && t->kind != PTR))
             error(tok, "unsupported atomic type or width");

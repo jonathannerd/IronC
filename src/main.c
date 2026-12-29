@@ -6,7 +6,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 
-int darwin, verbose, void_return, long_double64;
+int darwin, verbose, void_return, long_double64, cx16;
 FILE *out;
 static char *temps[1024];
 static int ntemp, integrated;
@@ -137,6 +137,10 @@ int main(int argc, char **argv) {
             libm = 1;
         else if (!strcmp(a, "-mlong-double-64"))
             long_double64 = 1;
+        else if (!strcmp(a, "-mcx16"))
+            cx16 = 1;
+        else if (!strcmp(a, "-mno-cx16"))
+            cx16 = 0;
         else if (!strcmp(a, "-fvoid-return"))
             void_return = 1;
         else if (!strcmp(a, "-O0"))

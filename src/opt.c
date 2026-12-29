@@ -152,6 +152,14 @@ static void verify(Function *f) {
         }
         if (i->op == STORE && !i->y)
             fail("IR: store without value");
+        if (wide_atomic(i)) {
+            int snapshot = i->op == LOAD || i->op == EXCHANGE;
+            Type *t = i->from ? i->from : i->type;
+            if (!cx16 || t->align != 16 || !i->x || (i->op != LOAD && !i->y) ||
+                (i->op == COMPARE && i->argc != 1) ||
+                (snapshot && (!i->dst || i->result < 16 || i->result % 16 || i->result > f->slots)))
+                fail("IR: invalid 16-byte atomic operation in %s", f->name);
+        }
         if (i->op == TRAP && (i->type != tvoid || i->dst || i->x || i->y))
             fail("IR: invalid trap");
         if (i->op == RET && i->type != f->sym->type->base)

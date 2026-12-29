@@ -81,6 +81,9 @@ def compare(task):
             assert b'R_X86_64_GOTPCREL' in rel and b'puts' in rel
         return len(a)
 cases=[(root/'tests/tls_context.s',[]),(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'runtime/start.s',[])]
+for level in ('-O0','-O1'):
+    for unit in ('atomic_pair','pair_caller','pair_callee'):
+        cases.append((root/'tests'/(unit+'.c'),[level,'-mcx16']))
 for row in json.loads((build/'compile_commands.json').read_text()):
     if 'CMakeFiles/ironc.dir/' in row['command']:
         flags=[a for a in shlex.split(row['command']) if a.startswith(('-D','-I'))]

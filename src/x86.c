@@ -523,6 +523,51 @@ static void atomic_instruction(char *op, int size, int use_d, char *address) {
     char *d = size == 1 ? "%dl" : size == 2 ? "%dx" : size == 4 ? "%edx" : "%rdx";
     line("  %s%c %s, (%s)", op, suffix, use_d ? d : c, address);
 }
+// CMPXCHG16B compares RDX:RAX and replaces it with RCX:RBX on success.
+// On failure the observation is already in RDX:RAX for the next attempt.
+static void atomic_pair(Inst *i) {
+    int op = i->op, retry = label();
+    line("  pushq %%rbx");
+    line("  movq %%rax, %%rdi");
+    if (op == LOAD) {
+        // Match zero and write back zero, or read the nonzero pair on failure.
+        line("  xorl %%ebx, %%ebx");
+        line("  xorl %%ecx, %%ecx");
+    } else {
+        line("  movq (%%rcx), %%rbx");
+        line("  movq 8(%%rcx), %%rcx");
+    }
+    if (op == COMPARE) {
+        line("  movq %s, %%rsi", home(i->args[0]));
+        line("  movq (%%rsi), %%rax");
+        line("  movq 8(%%rsi), %%rdx");
+    } else {
+        line("  xorl %%eax, %%eax");
+        line("  xorl %%edx, %%edx");
+    }
+    if (op == EXCHANGE || op == STORE)
+        line("L%d:", retry);
+    line("  lock cmpxchg16b (%%rdi)");
+    if (op == EXCHANGE || op == STORE)
+        line("  jne L%d", retry);
+    line("  popq %%rbx");
+    if (op == STORE)
+        return;
+    if (op == COMPARE) {
+        // POP and MOV preserve the success flag.
+        line("  je L%d", retry);
+        line("  movq %%rax, (%%rsi)");
+        line("  movq %%rdx, 8(%%rsi)");
+        line("L%d:", retry);
+        line("  sete %%al");
+        line("  movzbq %%al, %%rax");
+    } else {
+        line("  movq %%rax, -%d(%%rbp)", i->result);
+        line("  movq %%rdx, -%d(%%rbp)", i->result - 8);
+        line("  leaq -%d(%%rbp), %%rax", i->result);
+    }
+    line("  movq %%rax, %s", home(i->dst));
+}
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
@@ -541,6 +586,10 @@ static void instruction(Inst *i) {
         line("  movq %s, %%rax", home(i->x));
     if (i->y)
         line("  movq %s, %%rcx", home(i->y));
+    if (wide_atomic(i)) {
+        atomic_pair(i);
+        return;
+    }
     if (op == BR) {
         if (extended(i->type))
             extended_truth();

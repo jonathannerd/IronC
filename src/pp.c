@@ -432,6 +432,8 @@ static void builtin(char *s) {
 Token *preprocess(char *file) {
     memset(macros, 0, sizeof macros);
     builtin("__IRONC__ 1");
+    if (cx16)
+        builtin("__IRON_CX16__ 1");
     builtin("__x86_64__ 1");
     builtin("__STDC__ 1");
     builtin("__LP64__ 1");

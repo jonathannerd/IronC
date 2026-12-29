@@ -379,6 +379,14 @@ static void instruction(char *op) {
             bad("invalid lock prefix");
     }
     Operand *a = operand();
+    if (eq(op, "cmpxchg16b")) {
+        if (a->indirect || (a->kind != MEM && a->kind != RIP))
+            bad("cmpxchg16b requires memory destination");
+        if (locked)
+            put(0xf0);
+        encode(0, 1, 0x0fc7, 1, a);
+        return;
+    }
     if (*op == 'j') {
         if (a->kind != DIRECT)
             bad("expected branch label");
@@ -405,11 +413,11 @@ static void instruction(char *op) {
             bad("invalid call");
         return;
     }
-    if (eq(op, "pushq")) {
-        if (a->kind != REG)
-            bad("expected register");
+    if (eq(op, "pushq") || eq(op, "popq")) {
+        if (a->kind != REG || a->width != 8 || a->indirect)
+            bad("expected 64-bit register");
         rex(0, 0, a->r);
-        put(80 + (a->r & 7));
+        put((eq(op, "pushq") ? 80 : 88) + (a->r & 7));
         return;
     }
     if (!strncmp(op, "set", 3)) {

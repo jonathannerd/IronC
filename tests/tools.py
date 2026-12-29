@@ -31,6 +31,8 @@ with tempfile.TemporaryDirectory() as tmp:
     (wd/'duplicate.s').write_text('.text\nname:\nname:\n')
     (wd/'wrongwidth.s').write_text('.text\nlock cmpxchgb %ecx, (%rax)\n')
     (wd/'register.s').write_text('.text\nlock xaddw %cx, %ax\n')
+    (wd/'cmp16.s').write_text('.text\nlock cmpxchg16b %rax\n')
+    (wd/'pop.s').write_text('.text\npopq %ebx\n')
     (wd/'quote.s').write_text('.text\n"unterminated:\n')
     (wd/'empty.s').write_text('.data\n.globl ""\n')
     (wd/'broken.o').write_bytes(b'bad file')
@@ -43,6 +45,8 @@ with tempfile.TemporaryDirectory() as tmp:
         run(assembler,'duplicate.s','-o','keep',error=b'duplicate')
         run(assembler,'wrongwidth.s','-o','keep',error=b'width mismatch')
         run(assembler,'register.s','-o','keep',error=b'memory destination')
+        run(assembler,'cmp16.s','-o','keep',error=b'memory destination')
+        run(assembler,'pop.s','-o','keep',error=b'64-bit register')
         run(assembler,'quote.s','-o','keep',error=b'quoted symbol')
         run(assembler,'empty.s','-o','keep',error=b'quoted symbol')
         run(linker,'broken.o','-o','keep',error=b'invalid object')
@@ -90,4 +94,4 @@ with tempfile.TemporaryDirectory() as tmp:
             archive=(wd/'lib.a').read_bytes()
         else:
             assert archive==(wd/'lib.a').read_bytes()
-    print('Host and IronC-built tools: 22 clean rejections, identical archives, startup objects and Linux executables')
+    print('Host and IronC-built tools: 26 clean rejections, identical archives, startup objects and Linux executables')

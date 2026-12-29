@@ -18,6 +18,9 @@ def suite(job):
     log=dest/f'stage{index}-{name}.log'
     r=subprocess.run(cmd,cwd=root,timeout=240,capture_output=True,text=True)
     log.write_text(shlex.join(map(str,cmd))+'\n'+r.stdout+r.stderr)
+    if name=='cx16' and r.returncode==77:
+        print(f'stage{index} cx16: skipped (needs CX16 and Clang)',flush=True)
+        return True
     summary=r.stdout.strip().splitlines()[-1] if r.stdout.strip() else r.stderr[:200]
     print(f'stage{index} {name}: {summary}',flush=True)
     return r.returncode==0
@@ -25,6 +28,7 @@ def suite(job):
 jobs=[]
 for index,stage in enumerate(stages):
     candidate=stage/'ironc'
+    jobs.append((index,'cx16',[sys.executable,root/'tests/cx16.py',candidate]))
     jobs.append((index,'tls-objects',[sys.executable,root/'tests/tls_bad.py',candidate]))
     jobs.append((index,'complex',[sys.executable,root/'tests/complex.py',candidate,ref]))
     for opt in (0,1):

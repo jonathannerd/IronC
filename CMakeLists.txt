@@ -43,3 +43,5 @@ add_test(NAME tls_objects COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_D
 add_test(NAME tls_execution COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/tls.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(tls_execution PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME branch_layout COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/branches.py $<TARGET_FILE:iron-as>)
+add_test(NAME atomic_pairs COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/cx16.py $<TARGET_FILE:ironc>)
+set_tests_properties(atomic_pairs PROPERTIES SKIP_RETURN_CODE 77)

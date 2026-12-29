@@ -1,6 +1,13 @@
 #include "iron.h"
 
 static Function *fun;
+int wide_atomic(Inst *i) {
+    int op = i->op;
+    if (op != LOAD && op != STORE && op != COMPARE && op != EXCHANGE)
+        return 0;
+    Type *t = op == COMPARE || op == EXCHANGE ? i->from : i->type;
+    return t && t->atomic && t->kind == RECORD && t->size == 16;
+}
 static Inst *emit(int op, Type *t, int x, int y) {
     Inst *i = alloc(sizeof(Inst));
     i->op = op;
@@ -274,6 +281,11 @@ static int lower_node(Node *n) {
     if (op == VAR || op == DEREF || op == LITERAL) {
         int a = addr(n);
         if (t->atomic && t->kind == RECORD) {
+            if (t->size == 16) {
+                Inst *i = value(LOAD, t, a, 0);
+                i->result = object_home(fun, t);
+                return i->dst;
+            }
             int bits = value(LOAD, record_word(t, 1), a, 0)->dst;
             return materialize_record(t, bits);
         }
@@ -374,7 +386,7 @@ static int lower_node(Node *n) {
                         : n->val == '^' ? FETCH_XOR
                                         : FETCH;
         Type *object = n->a->type;
-        int record = object->kind == RECORD;
+        int record = object->kind == RECORD && object->size <= 8;
         if (record)
             b = value(LOAD, record_word(object, 0), b, 0)->dst;
         Type *access = record ? record_word(object, 1) : object;
@@ -382,6 +394,8 @@ static int lower_node(Node *n) {
         i->from = access;
         if (record && op == EXCHANGE)
             return materialize_record(object, i->dst);
+        if (op == EXCHANGE && object->kind == RECORD)
+            i->result = object_home(fun, object);
         if (op == COMPARE)
             comparison_pointer(i, expected, n->c->type);
         if (op == UPDATE && !n->post)
@@ -398,7 +412,7 @@ static int lower_node(Node *n) {
         int b = lower_node(n->b);
         if (op == UPDATE)
             b = updated_value(n, old, b);
-        if (t->atomic && t->kind == RECORD) {
+        if (t->atomic && t->kind == RECORD && t->size <= 8) {
             int bits = value(LOAD, record_word(t, 0), b, 0)->dst;
             emit(STORE, record_word(t, 1), a, bits);
         } else if (t->bits)

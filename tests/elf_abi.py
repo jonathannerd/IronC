@@ -33,12 +33,17 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     ours=[candidate,target,"-fintegrated-as","--verify-each"]
     theirs=["clang",target,"-ffreestanding","-std=c17"]
     count=0
-    for source,prefix_name in [(root/"acceptance/03_memory",""), (root/"tests","abi_")]:
+    for source,prefix_name in [(root/"acceptance/03_memory",""), (root/"tests","abi_"),
+                               (root/"tests","pair_")]:
+        features=["-mcx16"] if prefix_name=="pair_" else []
+        if features and not prefix and "cx16" not in Path("/proc/cpuinfo").read_text().split():
+            print("Skipping CX16 executions on native CPU without CX16")
+            continue
         for level in ("-O0","-O1"):
             for role in ("caller","callee"):
                 path=source/(prefix_name+role+".c")
                 for name,tool in [("IronC",ours),("Clang",theirs)]:
-                    run(*tool,level,"-c",path,"-o",f"unit{prefix_name}{level}{name}{role}.o")
+                    run(*tool,level,*features,"-c",path,"-o",f"unit{prefix_name}{level}{name}{role}.o")
             for caller,callee in (("Clang","IronC"),("IronC","Clang")):
                 a=f"unit{prefix_name}{level}{caller}caller.o"
                 b=f"unit{prefix_name}{level}{callee}callee.o"

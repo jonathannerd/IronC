@@ -27,6 +27,7 @@ char *mkdtemp(char *);
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
 int abs(int);
 long labs(long);
 int system(const char *);

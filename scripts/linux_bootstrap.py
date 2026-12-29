@@ -34,7 +34,7 @@ for tool in ('ironc','iron-as','iron-ld'):
         if tool=='ironc': options.append('-DIRON_COMPILE_ONLY')
         flags.setdefault(path,options)
     assert tools[tool]
-runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit')]
+runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit','sort')]
 for path in runtime:
     flags[path]=[]
 flags['runtime/string.c']=['-DIRON_ASM_STRING']
@@ -53,7 +53,8 @@ def verify(stage):
            ('tests/identifiers.c',0,b''), ('tests/spelling.c',0,b''), ('tests/tls_local.c',0,b''),
            ('tests/byteops.c',0,b''), ('tests/widths.c',0,b''), ('tests/context.c',0,b''), ('tests/atomic_widths.c',0,b''),
            ('tests/atomic_records.c',0,b''), ('tests/atomic_real.c',0,b''), ('tests/noreturn.c',42,b''),
-           ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b'')]
+           ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b''),
+           ('tests/sorting.c',0,b'')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()

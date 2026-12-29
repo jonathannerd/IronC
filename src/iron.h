@@ -108,7 +108,9 @@ struct Symbol {
     char *bytes;
     Reloc *relocs;
     Symbol *next, *param, *outer_vla;
-    int saved_stack, promotion;
+    int saved_stack, promotion, external_definition;
+    Token *inline_declaration;
+    Symbol *owner;
 };
 struct Node {
     int op;
@@ -124,6 +126,7 @@ struct Function {
     char *name;
     Symbol *sym, *params;
     Node *body;
+    Token *inline_violation;
     Inst *first, *last;
     int *reg, *homes;
     int frame;

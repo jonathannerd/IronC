@@ -85,5 +85,7 @@ int main(void) {
     int (*fonction)(int) = \u03c0;
     if (变量 != 37 || fonction(5) != 42)
         return 22;
+    if (get_increment() != shared_increment || shared_increment(41) != 42)
+        return 23;
     return 0;
 }

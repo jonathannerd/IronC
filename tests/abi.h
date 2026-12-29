@@ -65,3 +65,7 @@ typedef struct {
 WideComplex wrapped_complex(WideComplex x);
 extern int 变量;
 int \u03c0(int \u03bb);
+inline int shared_increment(int x) {
+    return x + 1;
+}
+int (*get_increment(void))(int);

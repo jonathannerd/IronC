@@ -134,3 +134,7 @@ int \u53d8\u91cf = 37;
 int π(int λ) {
     return 变量 + λ;
 }
+extern int shared_increment(int);
+int (*get_increment(void))(int) {
+    return shared_increment;
+}

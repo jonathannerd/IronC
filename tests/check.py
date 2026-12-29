@@ -234,6 +234,44 @@ with tempfile.TemporaryDirectory() as tmp:
         return a*10+b;
     }''',115)
 
+    # The shared header supplies an inline definition to two translation units.
+    # Only the later extern declaration makes the second unit emit its body.
+    (work/'shared.h').write_text('''inline int shared(int x) {
+        static const int n=2;
+        return x+n;
+    }''')
+    (work/'use.c').write_text('''#include "shared.h"
+    int (*fp)(int)=shared;
+    int user(int x){return shared(x);}''')
+    (work/'define.c').write_text('''#include "shared.h"
+    int extern shared(int);
+    int user(int);
+    extern int (*fp)(int);
+    int main(void){return fp==shared ? user(18)+shared(20) : 1;}''')
+    for part in ('use','define'):
+        run(cc,*flags,'-c',part+'.c','-o',part+'.o')
+    run(cc,*flags,'use.o','define.o','-o','two-inline')
+    run(work/'two-inline',status=42)
+    ir=run(cc,'--emit-ir','use.c',stdout=None).stdout
+    assert b'func shared' not in ir and b'func user' in ir,ir
+    cases+=1
+    check('''int f(int);
+    int inline f(int register i){return i+1;}
+    inline extern int g(int x){return f(x);}
+    int static inline local(void){return 41;}
+    int main(void){return g(local());}''',42)
+    check('''static int k;
+    inline int bump(void){static int a=1; k+=a++; return k;}
+    extern int bump(void);
+    int main(void){bump(); return bump();}''',3)
+    for bad in ['inline int x;', 'inline int main(void){return 0;}',
+                'inline int f(int);', 'int inline (*ptr)(int);',
+                'inline int f(void){static int i; return i;}',
+                'static int n; inline int f(void){return n;}',
+                'static int g(void); inline int f(void){return g();}',
+                'typedef inline int T(void);', 'static extern int n;',
+                'int f(int static x){return x;}', 'int register x;']:
+        reject(bad)
     check('''static inline int add(register int a){return a+__func__[0]-'a';}
     #line 40 "virtual.c"
     int main(void){return add(__LINE__)+(__FILE__[0]=='v');}''',41)

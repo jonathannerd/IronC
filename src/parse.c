@@ -119,6 +119,7 @@ static Symbol *global(char *name, Type *t) {
     Symbol *s = alloc(sizeof(Symbol));
     s->name = name;
     s->type = t;
+    s->owner = fn ? fn->sym : NULL;
     s->next = globals;
     globals = s;
     return s;
@@ -190,11 +191,32 @@ static Type *complex_type(Type *base) {
         return tcld;
     return base->size == 4 ? tcfloat : tcdouble;
 }
-static Type *spec(void) {
+typedef struct {
+    int internal, ext, alias, automatic, reg, inlined, align, tag;
+} Specifiers;
+static int alignment(void);
+static Type *spec(void);
+static Type *declaration_type(Specifiers *d) {
     Type *t = NULL;
     int imaginary = 0, ro = 0, vol = 0, atomic = 0, u = 0, sg = 0, n = 0, sh = 0, l = 0;
     for (;;) {
-        if (take("const"))
+        if (d && take("inline"))
+            d->inlined = 1;
+        else if (d && take("extern"))
+            d->ext++;
+        else if (d && take("typedef"))
+            d->alias++;
+        else if (d && take("static"))
+            d->internal++;
+        else if (d && take("auto"))
+            d->automatic++;
+        else if (d && take("register"))
+            d->reg++;
+        else if (d && is("_Alignas")) {
+            int a = alignment();
+            if (a > d->align)
+                d->align = a;
+        } else if (take("const"))
             ro = 1;
         else if (take("volatile"))
             vol = 1;
@@ -235,9 +257,11 @@ static Type *spec(void) {
             t = u ? tuchar : sg ? tschar : tchar;
         else if (take("void"))
             t = tvoid;
-        else if (is("struct") || is("union") || is("enum"))
+        else if (is("struct") || is("union") || is("enum")) {
+            if (d)
+                d->tag = 1;
             t = record();
-        else {
+        } else {
             Binding *b = lookup(tok->s);
             if (!n && !sh && !l && !u && !sg && b && b->alias) {
                 t = b->alias;
@@ -245,6 +269,12 @@ static Type *spec(void) {
             } else
                 break;
         }
+    }
+    if (d) {
+        if (d->internal + d->ext + d->alias + d->automatic + d->reg > 1)
+            error(tok, "conflicting storage classes");
+        if (d->align && (d->alias || d->reg))
+            error(tok, "invalid alignment on typedef or register");
     }
     if (t && t->kind == REAL) {
         if (u || sg || n || sh || l > 1 || (l && t != tdouble))
@@ -270,6 +300,9 @@ static Type *spec(void) {
         t->atomic = 1;
     }
     return qualify(t, ro, vol);
+}
+static Type *spec(void) {
+    return declaration_type(NULL);
 }
 static Type *decaytype(Type *t) {
     if (t->kind == ARRAY)
@@ -383,11 +416,14 @@ static Type *suffix(Type *base) {
             t->variadic = 1;
             break;
         }
-        take("register");
         Param *p = alloc(sizeof(Param));
         int allow = local_bound;
         local_bound = FIXED_BOUND;
-        Type *param_base = spec();
+        Specifiers modifiers = {0};
+        Type *param_base = declaration_type(&modifiers);
+        if (modifiers.alias || modifiers.ext || modifiers.internal || modifiers.automatic ||
+            modifiers.inlined || modifiers.align)
+            error(tok, "invalid parameter specifier");
         local_bound = PARAM_BOUND;
         p->declared = declarator(param_base, &p->name);
         local_bound = allow;
@@ -855,6 +891,8 @@ static Node *atom(void) {
         return num(b->value->val, tint);
     if (!b || !b->sym)
         error(name, "undeclared identifier '%s'", name->s);
+    if (fn && b->sym->internal && !b->sym->owner)
+        fn->inline_violation = name;
     return var(b->sym);
 }
 static Type *typename_paren(void);
@@ -1729,22 +1767,18 @@ static Node **extents(Node **tail, Type *t) {
     *tail = node('=', tulong, var(size), bytes);
     return &(*tail)->next;
 }
+static void function_specifiers(Specifiers *d, Type *t, Token *name) {
+    if (d->inlined && (t->kind != FUNC || d->alias || !strcmp(name->s, "main")))
+        error(name, "invalid inline declaration");
+    if (t->kind == FUNC && (d->reg || d->automatic))
+        error(name, "invalid function storage class");
+}
 static Node *declaration(void) {
-    int align = alignment();
-    int internal = take("static"), ext = take("extern");
-    if (!align)
-        align = alignment();
-    if (!internal) {
-        if (!take("register"))
-            take("auto");
-    }
-    int alias = take("typedef");
-    if (internal + ext + alias > 1)
-        error(tok, "conflicting storage classes");
-    int tag_only = is("enum") || is("struct") || is("union");
-    Type *base = spec();
+    Specifiers d = {0};
+    Type *base = declaration_type(&d);
+    int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
     Node *x = node(BLOCK, tvoid, NULL, NULL);
-    if (tag_only && take(";"))
+    if (d.tag && !d.inlined && take(";"))
         return x;
     Node **tail = &x->a;
     do {
@@ -1754,6 +1788,7 @@ static Node *declaration(void) {
         local_bound = 0;
         if (!name)
             error(tok, "expected name");
+        function_specifiers(&d, t, name);
         int dynamic = variable_type(t);
         if (dynamic) {
             if (internal || ext)
@@ -1782,8 +1817,15 @@ static Node *declaration(void) {
         } else if (ext || t->kind == FUNC) {
             if (internal || is("="))
                 error(name, "invalid block linkage declaration");
-            linked_symbol(name, t, 0, 1);
+            Symbol *s = linked_symbol(name, t, 0, 1);
+            if (d.inlined)
+                s->inline_declaration = name;
         } else if (internal) {
+            Type *element = t;
+            while (element->kind == ARRAY)
+                element = element->base;
+            if (!element->ro)
+                fn->inline_violation = name;
             Symbol *s = global(fmt("Lstatic%d", label()), t);
             s->internal = s->defined = 1;
             bind(name)->sym = s;
@@ -2015,7 +2057,7 @@ static Node *statement(void) {
         return x;
     }
     if (typename_start() || is("extern") || is("_Alignas") || is("typedef") || is("static") ||
-        is("register") || is("auto"))
+        is("register") || is("auto") || is("inline"))
         return declaration();
     if (take(";"))
         return node(BLOCK, tvoid, NULL, NULL);
@@ -2073,21 +2115,12 @@ Function *parse(Token *tokens) {
             assertion();
             continue;
         }
-        int align = alignment();
-        int internal = take("static"), ext = take("extern"), alias = take("typedef");
-        if (!align)
-            align = alignment();
-        if (internal + ext + alias > 1)
-            error(tok, "conflicting storage classes");
-        if (alias && align)
-            error(tok, "alignment on typedef");
-        if (take("inline") && !internal) {
-            if (!take("static"))
-                error(tok, "external inline semantics not supported");
-            internal = 1;
-        }
-        Type *base = spec();
-        if (take(";"))
+        Specifiers d = {0};
+        Type *base = declaration_type(&d);
+        int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
+        if (d.reg || d.automatic)
+            error(tok, "invalid storage class at file scope");
+        if (!d.inlined && take(";"))
             continue;
         int definition = 0;
         do {
@@ -2095,6 +2128,7 @@ Function *parse(Token *tokens) {
             Type *t = aligned_type(declarator(base, &name), align);
             if (!name)
                 error(tok, "expected identifier");
+            function_specifiers(&d, t, name);
             if (alias) {
                 alias_type(name, t);
                 continue;
@@ -2112,6 +2146,10 @@ Function *parse(Token *tokens) {
                 }
                 continue;
             }
+            if (d.inlined)
+                s->inline_declaration = name;
+            if (ext || !d.inlined)
+                s->external_definition = 1;
             if (!take("{"))
                 continue;
             if (s->defined)
@@ -2154,9 +2192,30 @@ Function *parse(Token *tokens) {
         if (!definition)
             need(";");
     }
+    // A later declaration can turn an inline definition into the TU's
+    // external definition. Delay the decision until all declarations are
+    // visible. IronC always calls the external copy when one is required.
+    for (Symbol *s = globals; s; s = s->next)
+        if (s->inline_declaration && !s->internal && !s->defined)
+            error(s->inline_declaration, "inline function missing its definition");
+    Function **link = &result;
+    while (*link) {
+        Function *f = *link;
+        Symbol *s = f->sym;
+        if (!s->internal && !s->external_definition) {
+            if (f->inline_violation)
+                error(f->inline_violation,
+                      "internal linkage or mutable static object in inline definition");
+            s->defined = 0;
+            *link = f->next;
+        } else
+            link = &f->next;
+    }
     // At end of translation unit a tentative incomplete array has one
     // zero-initialized element. Other incomplete definitions are invalid.
     for (Symbol *s = globals; s; s = s->next) {
+        if (s->internal && s->owner && !s->owner->defined)
+            s->defined = 0;
         if (!s->defined || s->type->kind == FUNC || s->type->size)
             continue;
         if (s->type->kind != ARRAY || s->internal || s->bytes)

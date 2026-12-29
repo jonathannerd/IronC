@@ -1,11 +1,12 @@
 #include "iron.h"
 
-// Convert a positive decimal or hexadecimal C literal directly to the target
-// precision. Keep the significand as an integer ratio. The longest binary64
-// rounding boundary has fewer than 1100 significant decimal digits, so a
-// discarded suffix can affect a tie but cannot cross another boundary.
+// Parse the source as an integer ratio with a separate binary exponent.
+// The smallest x87 midpoint is 2^-16446. Even including 64 significand bits
+// its finite decimal expansion needs fewer than 12000 significant digits.
+// Discarded nonzero digits can break a tie, but cannot cross a midpoint.
+enum { LIMBS = 1300 };
 typedef struct {
-    unsigned limb[224];
+    unsigned limb[LIMBS];
     int n;
 } Big;
 
@@ -17,7 +18,7 @@ static void multiply(Big *a, unsigned m, unsigned add) {
         carry >>= 32;
     }
     if (carry) {
-        if (a->n >= 224)
+        if (a->n >= LIMBS)
             fail("literal arithmetic limit");
         a->limb[a->n++] = carry;
     }
@@ -40,23 +41,18 @@ static void subtract(Big *a, Big *b) {
     while (a->n && !a->limb[a->n - 1])
         a->n--;
 }
-static unsigned long rounded(Big *a, Big *b, int binary, int sticky, int single, Token *t) {
-    int bias = single ? 127 : 1023;
-    int fraction = single ? 23 : 52;
+static unsigned long rounded(Big *a, Big *b, int binary, int sticky, int single, int *se,
+                             Token *t) {
+    int bias = se ? 16383 : single ? 127 : 1023;
+    int fraction = se ? 63 : single ? 23 : 52;
     // Restore 1 <= a/b < 2, adjusting the independent binary exponent.
-    if (compare(a, b) >= 0) {
-        Big larger = *b;
-        multiply(&larger, 2, 0);
-        while (compare(a, &larger) >= 0) {
-            *b = larger;
-            multiply(&larger, 2, 0);
-            binary++;
-        }
-    } else {
-        while (compare(a, b) < 0) {
-            multiply(a, 2, 0);
-            binary--;
-        }
+    while (compare(a, b) >= 0) {
+        multiply(b, 2, 0);
+        binary++;
+    }
+    while (compare(a, b) < 0) {
+        multiply(a, 2, 0);
+        binary--;
     }
     if (binary > bias)
         error(t, "floating literal out of range");
@@ -77,14 +73,31 @@ static unsigned long rounded(Big *a, Big *b, int binary, int sticky, int single,
         multiply(a, 2, 0);
     }
     int halfway = compare(a, b);
-    if (halfway > 0 || (halfway == 0 && (sticky || (value & 1))))
+    if (halfway > 0 || (halfway == 0 && (sticky || (value & 1)))) {
         value++;
+        if (se && !value) {
+            value = 1UL << 63;
+            exponent++;
+        }
+    }
+    if (se) {
+        // The x87 encoding stores the leading bit explicitly. Rounding
+        // the largest subnormal can set it, producing exponent one.
+        *se = exponent + (value >> 63);
+        if (*se >= 32767)
+            error(t, "floating literal out of range");
+        return value;
+    }
     value += (unsigned long)exponent << fraction;
     if ((value >> fraction) > (unsigned)(bias * 2))
         error(t, "floating literal out of range");
     return value;
 }
-long floating_literal(Token *t, int *single) {
+long floating_literal(Token *t, int *format, int *se) {
+    *se = 0;
+    char suffix = tolower((unsigned char)t->s[strlen(t->s) - 1]);
+    *format = suffix == 'l' ? 2 : suffix == 'f';
+    int ext = *format == 2 && !long_double64;
     char *p = t->s;
     int hex = p[0] == '0' && (p[1] == 'x' || p[1] == 'X');
     if (hex)
@@ -107,7 +120,7 @@ long floating_literal(Token *t, int *single) {
             power--;
         if (!digits && d == 0)
             continue;
-        if (digits < 1100) {
+        if (digits < (ext && !hex ? 12000 : 1100)) {
             multiply(&a, hex ? 16 : 10, d);
             digits++;
         } else {
@@ -136,22 +149,21 @@ long floating_literal(Token *t, int *single) {
         power += neg ? -exp : exp;
     } else if (hex)
         error(t, "hexadecimal floating literal requires exponent");
-    *single = *p == 'f' || *p == 'F';
-    if (*single || (long_double64 && (*p == 'l' || *p == 'L')))
+    if (*format && *p && tolower((unsigned char)*p) == suffix)
         p++;
     if (*p)
         error(t, "invalid floating suffix");
     if (!digits)
         return 0;
     if (!hex) {
-        if (digits + power > 309)
+        if (digits + power > (ext ? 4933 : 309))
             error(t, "floating literal out of range");
-        if (digits + power < -323)
+        if (digits + power < (ext ? -4950 : -323))
             return 0;
         for (int j = 0; j < power; j++)
             multiply(&a, 5, 0);
         for (int j = 0; j > power; j--)
             multiply(&b, 5, 0);
     }
-    return rounded(&a, &b, power, sticky, *single, t);
+    return rounded(&a, &b, power, sticky, *format == 1, ext ? se : NULL, t);
 }

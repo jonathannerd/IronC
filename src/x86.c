@@ -43,6 +43,17 @@ typedef struct Place Place;
 struct Place {
     int count, cls[2], index[2], memory, offset;
 };
+enum { NO_CLASS, INTEGER_CLASS, SSE_CLASS, X87_CLASS, X87_UP, MEMORY_CLASS };
+static int merge_class(int a, int b) {
+    if (!a || a == b)
+        return b;
+    if (a == MEMORY_CLASS || b == MEMORY_CLASS)
+        return MEMORY_CLASS;
+    if (a == INTEGER_CLASS || b == INTEGER_CLASS)
+        return INTEGER_CLASS;
+    // A union mixing floating register classes must reside in memory.
+    return MEMORY_CLASS;
+}
 static void classify(Type *t, int off, int *cls) {
     if (t->kind == RECORD) {
         for (Field *f = t->fields; f; f = f->next)
@@ -50,19 +61,48 @@ static void classify(Type *t, int off, int *cls) {
     } else if (t->kind == ARRAY) {
         for (int i = 0; i < t->len; i++)
             classify(t->base, off + i * t->base->size, cls);
-    } else if (t->kind != REAL || !cls[off / 8])
-        cls[off / 8] = t->kind == REAL ? 2 : 1;
+    } else if (extended(t)) {
+        cls[0] = merge_class(cls[0], X87_CLASS);
+        cls[1] = merge_class(cls[1], X87_UP);
+    } else {
+        int kind = t->kind == REAL ? SSE_CLASS : INTEGER_CLASS;
+        cls[off / 8] = merge_class(cls[off / 8], kind);
+    }
+}
+// The x87 pair travels on the stack for parameters and in ST(0) for
+// returns. Darwin assigns an orphaned X87UP eightbyte to an SSE register.
+static int abi_class(Type *t, int *cls) {
+    if (t->size > 16)
+        return MEMORY_CLASS;
+    classify(t, 0, cls);
+    if (cls[0] == MEMORY_CLASS || cls[1] == MEMORY_CLASS)
+        return MEMORY_CLASS;
+    if (cls[0] == X87_CLASS)
+        return X87_CLASS;
+    if (cls[1] == X87_UP) {
+        if (!darwin)
+            return MEMORY_CLASS;
+        cls[1] = SSE_CLASS;
+    }
+    return NO_CLASS;
+}
+static int return_class(Type *t) {
+    int cls[2] = {0};
+    return abi_class(t, cls);
+}
+int indirect_return(Type *t) {
+    return t->kind == RECORD && return_class(t) == MEMORY_CLASS;
 }
 static Place *place(Abi *a, Type *t) {
     Place *p = alloc(sizeof(Place));
     p->count = (t->size + 7) / 8;
     int g = a->gp, f = a->fp;
-    if (p->count <= 2) {
-        classify(t, 0, p->cls);
+    int memory = abi_class(t, p->cls);
+    if (!memory) {
         for (int i = 0; i < p->count; i++)
-            p->index[i] = p->cls[i] == 2 ? f++ : g++;
+            p->index[i] = p->cls[i] == SSE_CLASS ? f++ : g++;
     }
-    if (p->count > 2 || g > 6 || f > 8) {
+    if (memory || g > 6 || f > 8) {
         if (t->align > 8)
             a->stack = align_up(a->stack, 2);
         p->memory = 1;
@@ -76,7 +116,7 @@ static Place *place(Abi *a, Type *t) {
 }
 static char *bank(Place *p, int k, int result) {
     int j = p->index[k];
-    if (p->cls[k] == 2)
+    if (p->cls[k] == SSE_CLASS)
         return fmt("%%xmm%d", j);
     if (result)
         return j ? "%rdx" : "%rax";
@@ -95,7 +135,8 @@ static void arguments(Function *f) {
                 line("  movq %d(%%rbp), %%rax", 16 + 8 * (p->offset + k));
             else
                 line("  movq %s, %%rax", bank(p, k, 0));
-            line("  mov %s, -%d(%%rbp)", reg(s->type->kind == RECORD ? 8 : s->type->size),
+            line("  mov %s, -%d(%%rbp)",
+                 reg(s->type->kind == RECORD || extended(s->type) ? 8 : s->type->size),
                  s->offset - 8 * k);
         }
     }
@@ -104,9 +145,17 @@ static void arguments(Function *f) {
     f->nstack = a.stack;
 }
 static char *home(int v);
+// The IR value is a pointer to an immutable, aligned 80-bit snapshot.
+// Pop ST(0) immediately so nested calls always start with an empty stack.
+static void save_extended(Inst *i) {
+    if (!i->result)
+        fail("missing extended temporary");
+    line("  fstpt -%d(%%rbp)", i->result);
+    line("  leaq -%d(%%rbp), %%rax", i->result);
+}
 static void call(Inst *i) {
     Abi a = {0};
-    if (i->type->kind == RECORD && i->type->size > 16) {
+    if (indirect_return(i->type)) {
         line("  leaq -%d(%%rbp), %%rdi", i->result);
         a.gp = 1;
     }
@@ -118,7 +167,7 @@ static void call(Inst *i) {
         line("  subq $%d, %%rsp", bytes);
     for (int j = 0; j < i->argc; j++) {
         Place *p = places[j];
-        int rec = i->types[j]->kind == RECORD;
+        int rec = i->types[j]->kind == RECORD || extended(i->types[j]);
         if (rec)
             line("  movq %s, %%r10", home(i->args[j]));
         for (int k = 0; k < p->count; k++) {
@@ -134,6 +183,10 @@ static void call(Inst *i) {
     line("  call *%s", home(i->x));
     if (bytes)
         line("  addq $%d, %%rsp", bytes);
+    if (return_class(i->type) == X87_CLASS) {
+        save_extended(i);
+        return;
+    }
     if (i->type->kind == REAL)
         line("  movq %%xmm0, %%rax");
     if (i->type->kind == RECORD) {
@@ -147,9 +200,11 @@ static void call(Inst *i) {
     }
 }
 static void result_code(Inst *i, Function *f) {
-    if (i->type->kind == REAL)
+    if (return_class(i->type) == X87_CLASS && i->x)
+        line("  fldt (%%rax)");
+    else if (i->type->kind == REAL)
         line("  movq %%rax, %%xmm0");
-    if (i->type->kind == RECORD && i->x) {
+    else if (i->type->kind == RECORD && i->x) {
         Abi ret = {0};
         Place *p = place(&ret, i->type);
         if (p->memory) {
@@ -166,6 +221,119 @@ static void result_code(Inst *i, Function *f) {
     }
     line("  leave");
     line("  ret");
+}
+static void real_flags(int op) {
+    char *cc = op == EQ    ? "e"
+               : op == NE  ? "ne"
+               : op == '<' ? "b"
+               : op == '>' ? "a"
+               : op == LE  ? "be"
+                           : "ae";
+    line("  set%s %%al", cc);
+    line(op == NE ? "  setp %%cl" : "  setnp %%cl");
+    line(op == NE ? "  orb %%cl, %%al" : "  andb %%cl, %%al");
+    line("  movzbq %%al, %%rax");
+}
+static void extended_truth(void) {
+    line("  movzwq 8(%%rax), %%rcx");
+    line("  andl $32767, %%ecx");
+    line("  movq (%%rax), %%rax");
+    line("  orq %%rcx, %%rax");
+}
+static void extended_cast(Inst *i) {
+    if (extended(i->from) && extended(i->type))
+        return;
+    if (extended(i->type)) {
+        line("  subq $16, %%rsp");
+        line("  movq %%rax, (%%rsp)");
+        if (i->from->kind == REAL)
+            line(i->from->size == 4 ? "  flds (%%rsp)" : "  fldl (%%rsp)");
+        else {
+            line("  fildll (%%rsp)");
+            if (i->from->uns && i->from->size == 8) {
+                // Every uint64_t is exactly representable. For negative
+                // signed bit patterns add 2^64 after the signed conversion.
+                int done = label();
+                line("  testq %%rax, %%rax");
+                line("  jns L%d", done);
+                line("  movabsq $%ld, %%rax", 0x43f0000000000000L);
+                line("  movq %%rax, (%%rsp)");
+                line("  faddl (%%rsp)");
+                line("L%d:", done);
+            }
+        }
+        line("  addq $16, %%rsp");
+        save_extended(i);
+    } else if (i->type->kind == REAL) {
+        line("  subq $16, %%rsp");
+        line("  fldt (%%rax)");
+        line(i->type->size == 4 ? "  fstps (%%rsp)" : "  fstpl (%%rsp)");
+        line(i->type->size == 4 ? "  movl (%%rsp), %%eax" : "  movq (%%rsp), %%rax");
+        line("  addq $16, %%rsp");
+    } else if (i->type->boolean)
+        extended_truth();
+    else {
+        // Truncate the explicit significand directly. This handles the
+        // unsigned upper half without changing the x87 rounding control.
+        int zero = label(), done = label();
+        line("  movzwq 8(%%rax), %%rdx");
+        line("  movq (%%rax), %%rax");
+        line("  movl %%edx, %%edi");
+        line("  andl $32767, %%edi");
+        line("  cmpl $16383, %%edi");
+        line("  jb L%d", zero);
+        line("  movl $16446, %%ecx");
+        line("  subl %%edi, %%ecx");
+        line("  shrq %%cl, %%rax");
+        line("  cmpl $32768, %%edx");
+        line("  jb L%d", done);
+        line("  xorq %%rcx, %%rcx");
+        line("  subq %%rax, %%rcx");
+        line("  movq %%rcx, %%rax");
+        line("  jmp L%d", done);
+        line("L%d:", zero);
+        line("  xorl %%eax, %%eax");
+        line("L%d:", done);
+    }
+}
+static void extended_op(Inst *i) {
+    int op = i->op;
+    if (op == CAST) {
+        extended_cast(i);
+        return;
+    }
+    if (op == NUM) {
+        line("  movabsq $%ld, %%rax", i->val);
+        line("  movq %%rax, -%d(%%rbp)", i->result);
+        line("  movq $%d, -%d(%%rbp)", i->exponent, i->result - 8);
+        line("  leaq -%d(%%rbp), %%rax", i->result);
+        return;
+    }
+    if (op == LOAD || op == FNEG) {
+        line("  fldt (%%rax)");
+        if (op == FNEG)
+            line("  fchs");
+    } else {
+        // Load the right operand first. AT&T fsubp and fdivp then compute
+        // ST(0) op ST(1), and comparisons test left against right.
+        line("  fldt (%%rcx)");
+        line("  fldt (%%rax)");
+        if (op == '+')
+            line("  faddp");
+        else if (op == '-')
+            line("  fsubp");
+        else if (op == '*')
+            line("  fmulp");
+        else if (op == '/')
+            line("  fdivp");
+        else {
+            line("  fucomip %%st(1), %%st");
+            line("  fstp %%st(0)");
+            real_flags(op);
+            return;
+        }
+    }
+    save_extended(i);
 }
 static void floating(Inst *i) {
     char *s = i->from->size == 4 ? "ss" : "sd";
@@ -229,16 +397,7 @@ static void floating(Inst *i) {
             line("  div%s %%xmm1, %%xmm0", s);
         else {
             line("  ucomi%s %%xmm1, %%xmm0", s);
-            char *cc = op == EQ    ? "e"
-                       : op == NE  ? "ne"
-                       : op == '<' ? "b"
-                       : op == '>' ? "a"
-                       : op == LE  ? "be"
-                                   : "ae";
-            line("  set%s %%al", cc);
-            line(op == NE ? "  setp %%cl" : "  setnp %%cl");
-            line(op == NE ? "  orb %%cl, %%al" : "  andb %%cl, %%al");
-            line("  movzbq %%al, %%rax");
+            real_flags(op);
             return;
         }
     }
@@ -268,7 +427,7 @@ static void va_record(Inst *i) {
             line("  ja L%d", stack);
         }
         for (int k = 0; k < p->count; k++) {
-            int fp = p->cls[k] == 2;
+            int fp = p->cls[k] == SSE_CLASS;
             int offset = fp ? 4 : 0;
             line("  movl %d(%%rax), %%ecx", offset);
             line("  addq 16(%%rax), %%rcx");
@@ -330,7 +489,9 @@ static void instruction(Inst *i) {
     if (i->y)
         line("  movq %s, %%rcx", home(i->y));
     if (op == BR) {
-        if (i->type->kind == REAL)
+        if (extended(i->type))
+            extended_truth();
+        else if (i->type->kind == REAL)
             line(i->type->size == 4 ? "  shll $1, %%eax" : "  shlq $1, %%rax");
         line("  testq %%rax, %%rax");
         line("  jne L%d", i->yes);
@@ -361,10 +522,17 @@ static void instruction(Inst *i) {
         va_start_code();
         return;
     }
-    if (op == VAARG && i->type->kind == RECORD)
+    if (op == STORE && extended(i->type)) {
+        line("  fldt (%%rcx)");
+        line("  fstpt (%%rax)");
+        return;
+    }
+    if (op == VAARG && (i->type->kind == RECORD || extended(i->type)))
         va_record(i);
     else if (op == VAARG)
         va_arg_code(i->type);
+    else if (op != MOVE && op != CALL && op != ZERO && (extended(i->type) || extended(i->from)))
+        extended_op(i);
     else if (op == NUM)
         line("  movabsq $%ld, %%rax", i->val);
     else if (op == ADDR) {

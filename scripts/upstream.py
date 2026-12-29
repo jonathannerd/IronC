@@ -104,7 +104,6 @@ def build(name, base, mode):
         files = [src/"sqlite3.c"]
         flags += ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_OS_OTHER=1",
                   "-DSQLITE_OMIT_WAL", "-DSQLITE_WITHOUT_ZONEMALLOC"]
-        flags.append("-DLONGDOUBLE_TYPE=double" if mode == "ref" else "-mlong-double-64")
         driver = tests/"sql.c"
     assert len(files) == count
     if mode == "ref":
@@ -169,8 +168,7 @@ def freestanding():
         comp_sources = [z/(part+".c") for part in compression_parts] + [l/"lz4.c", tests/"compress.c"]
         comp_flags = ["-I",z,"-I",l,"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
         sql_flags = ["-I",db,"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
-                     "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME",
-                     "-mlong-double-64"]
+                     "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME"]
         workloads = [
             ("compress",comp_flags,comp_sources,
              compression_output),

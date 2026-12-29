@@ -17,6 +17,8 @@ static Inst *emit(int op, Type *t, int x, int y) {
 static Inst *value(int op, Type *t, int x, int y) {
     Inst *i = emit(op, t, x, y);
     i->dst = slot(fun, 8, 8);
+    if (extended(t))
+        i->result = object_home(fun, t);
     return i;
 }
 static int lower_node(Node *n);
@@ -111,7 +113,7 @@ static int store_bits(Type *t, int addr_id, int val) {
 }
 // Reserve the unoptimized layout as usual, but pack addressable record
 // storage together in the optimized layout before assigning spill homes.
-static int record_home(Type *t) {
+int object_home(Function *fun, Type *t) {
     int size = align_up(t->size, 8);
     int align = t->align > 8 ? t->align : 8;
     int offset = slot(fun, size, align);
@@ -127,7 +129,7 @@ static int snapshot(Type *t, int src) {
     s->type = t;
     s->name = "aggregate.tmp";
     s->local = 1;
-    s->offset = record_home(t);
+    s->offset = object_home(fun, t);
     Inst *p = value(ADDR, ptr(t), 0, 0);
     p->sym = s;
     emit(STORE, t, p->dst, src);
@@ -140,8 +142,11 @@ static int lower_node(Node *n) {
         mark(label());
     Type *t = n->type;
     int op = n->op;
-    if (op == NUM)
-        return constant(t, n->val);
+    if (op == NUM) {
+        int id = constant(t, n->val);
+        fun->last->exponent = n->exponent;
+        return id;
+    }
     if (op == ADDR)
         return addr(n->a);
     if (op == VAR || op == DEREF || op == LITERAL) {
@@ -284,7 +289,7 @@ static int lower_node(Node *n) {
     if (op == VAARG) {
         Inst *i = value(op, t, x, 0);
         if (t->kind == RECORD)
-            i->result = record_home(t);
+            i->result = object_home(fun, t);
         return i->dst;
     }
     if (op == RET && t->kind == RECORD && t->size % 8)
@@ -311,7 +316,7 @@ static int lower_node(Node *n) {
         }
         Inst *call = value(CALL, t, x, 0);
         if (t->kind == RECORD)
-            call->result = record_home(t);
+            call->result = object_home(fun, t);
         call->from = n->a->type->base;
         call->argc = count;
         call->args = args;
@@ -328,7 +333,7 @@ static int lower_node(Node *n) {
 void lower(Function *f) {
     for (; f; f = f->next) {
         fun = f;
-        if (f->sym->type->base->kind == RECORD && f->sym->type->base->size > 16)
+        if (indirect_return(f->sym->type->base))
             f->sret = slot(f, 8, 8);
         if (f->sym->type->variadic)
             f->save = slot(f, 176, 16);
@@ -401,8 +406,10 @@ void dump(Function *f) {
                     i->type->kind == REAL ? 'f'
                     : i->type->uns        ? 'u'
                                           : 'i',
-                    i->type->size * 8);
-            if (i->op == NUM)
+                    extended(i->type) ? 80 : i->type->size * 8);
+            if (i->op == NUM && extended(i->type))
+                fprintf(out, " %04x:%016lx", i->exponent, (unsigned long)i->val);
+            else if (i->op == NUM)
                 fprintf(out, " %ld", i->val);
             if (i->sym)
                 fprintf(out, " %s", i->sym->name);
@@ -443,7 +450,7 @@ static char *describe(Type *t) {
                t->kind == REAL ? 'f'
                : t->uns        ? 'u'
                                : 'i',
-               t->size * 8);
+               extended(t) ? 80 : t->size * 8);
 }
 static void dump_node(Node *node, int depth) {
     for (Node *x = node; x; x = x->next) {
@@ -452,7 +459,9 @@ static void dump_node(Node *node, int depth) {
         fprintf(out, "%s", x->op == LABEL ? "label" : opname(x->op));
         if (x->sym)
             fprintf(out, " %s", x->sym->name);
-        if (x->op == NUM)
+        if (x->op == NUM && extended(x->type))
+            fprintf(out, " %04x:%016lx", x->exponent, (unsigned long)x->val);
+        else if (x->op == NUM)
             fprintf(out, " %ld", x->val);
         if (x->op == UPDATE)
             fprintf(out, " %s%s", opname(x->val), x->post ? " post" : "");

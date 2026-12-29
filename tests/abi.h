@@ -39,3 +39,20 @@ typedef struct {
 } Entry;
 Entry change(Entry v);
 long grid_sum(int rows, int cols, int data[static restrict rows][cols]);
+typedef struct {
+    long double x;
+} Wrapped;
+typedef union {
+    long double x;
+    long n;
+} Overlay;
+typedef union {
+    long double x;
+    long words[2];
+} PairOverlay;
+long double wide(int a, int b, int c, int d, int e, int f, int g, long double x, int h,
+                 long double y);
+long double varied(int n, ...);
+Wrapped wrap(Wrapped v);
+Overlay overlay(Overlay v);
+PairOverlay pair_overlay(PairOverlay v);

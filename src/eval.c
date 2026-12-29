@@ -102,9 +102,6 @@ static long pack_real(Node *x, double d) {
         error(x->at, "integer constant out of range");
     return normalize(t, (long)d);
 }
-static int truth(Type *t, long bits) {
-    return t->kind == REAL ? unpack_real(t, bits) != 0.0 : bits != 0;
-}
 static long real_op(Node *x, long a, long b) {
     double l = unpack_real(x->a->type, a);
     if (x->op == CAST)
@@ -138,17 +135,21 @@ static long real_op(Node *x, long a, long b) {
     return 0;
 }
 long constant_expr(Node *x) {
+    if (extended(x->type))
+        error(x->at, "expected a scalar constant representable in one word");
     if (x->op == NUM)
         return normalize(x->type, x->val);
     if (!x->a)
         error(x->at, "constant expression required");
-    long a = constant_expr(x->a);
     if (x->op == COND)
-        return constant_expr(truth(x->a->type, a) ? x->b : x->c);
+        return constant_expr(constant_truth(x->a) ? x->b : x->c);
     if (x->op == LAND)
-        return truth(x->a->type, a) && truth(x->b->type, constant_expr(x->b));
+        return constant_truth(x->a) && constant_truth(x->b);
     if (x->op == LOR)
-        return truth(x->a->type, a) || truth(x->b->type, constant_expr(x->b));
+        return constant_truth(x->a) || constant_truth(x->b);
+    if (extended(x->a->type))
+        return extended_operand(x);
+    long a = constant_expr(x->a);
     long b = x->b ? constant_expr(x->b) : 0, r = 0;
     if (x->a->type->kind == REAL || x->type->kind == REAL)
         return real_op(x, a, b);

@@ -74,3 +74,32 @@ long grid_sum(int rows, int cols, int data[static restrict rows][cols]) {
     data[rows - 1][cols - 1] += 3;
     return result;
 }
+long double wide(int a, int b, int c, int d, int e, int f, int g, long double x, int h,
+                 long double y) {
+    return (x - y) * (a + b + c + d + e + f + g - h);
+}
+long double varied(int n, ...) {
+    va_list list;
+    va_start(list, n);
+    long double value = 0;
+    for (int i = 0; i < n; i++) {
+        int k = va_arg(list, int);
+        long double x = va_arg(list, long double);
+        double y = va_arg(list, double);
+        value += k * x + y;
+    }
+    va_end(list);
+    return value;
+}
+Wrapped wrap(Wrapped v) {
+    v.x += 0x1p-63L;
+    return v;
+}
+Overlay overlay(Overlay v) {
+    v.x *= -4.0L;
+    return v;
+}
+PairOverlay pair_overlay(PairOverlay v) {
+    v.words[0] -= v.words[1];
+    return v;
+}

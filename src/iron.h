@@ -108,7 +108,7 @@ struct Node {
     Node *a, *b, *c, *d, *next, *case_next;
     Symbol *sym;
     long val;
-    int label, end, post;
+    int label, end, post, exponent;
     Type *arithmetic;
 };
 struct Function {
@@ -127,7 +127,7 @@ struct Inst {
     long val;
     Inst *next;
     Symbol *sym;
-    int result, *args, *incoming, argc, yes, no;
+    int result, exponent, *args, *incoming, argc, yes, no;
     Type **types;
 };
 extern Symbol *globals;
@@ -164,7 +164,13 @@ Function *parse(Token *tokens);
 long normalize(Type *t, unsigned long x);
 int evaluate(int op, Type *from, long a, long b, long *result);
 long constant_expr(Node *x);
-long floating_literal(Token *t, int *single);
+void store_extended(Node *x, char *p);
+int constant_truth(Node *x);
+long extended_operand(Node *x);
+long floating_literal(Token *t, int *format, int *se);
+int extended(Type *t);
+int indirect_return(Type *t);
+int object_home(Function *f, Type *t);
 int pp_eval(Token *tokens);
 typedef struct Block Block;
 struct Block {

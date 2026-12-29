@@ -1,7 +1,7 @@
 #include "iron.h"
 #include <errno.h>
 Type *tint, *tlong, *tuint, *tulong, *tchar, *tvoid;
-static Type *tdouble, *tfloat, *tbool, *tschar, *tll, *tull;
+static Type *tdouble, *tld, *tfloat, *tbool, *tschar, *tll, *tull;
 static Type *tshort, *tuchar, *tushort;
 static Token *tok;
 static Function *fn;
@@ -163,6 +163,9 @@ static Type *qualify(Type *t, int ro, int vol) {
     return q;
 }
 static Type *record(void);
+int extended(Type *t) {
+    return t && t->kind == REAL && t->size == 16;
+}
 static Type *spec(void) {
     Type *t = NULL;
     int ro = 0, vol = 0, atomic = 0, u = 0, sg = 0, n = 0, sh = 0, l = 0;
@@ -179,7 +182,9 @@ static Type *spec(void) {
                 t = declarator(spec(), NULL);
                 need(")");
             }
-        } else if (t)
+        } else if (t == tdouble && take("long"))
+            l++;
+        else if (t)
             break;
         else if (take("unsigned"))
             u++;
@@ -191,11 +196,9 @@ static Type *spec(void) {
             sh++;
         else if (take("long"))
             l++;
-        else if (take("double")) {
-            if (l && (l != 1 || !long_double64))
-                error(tok, "long double requires -mlong-double-64 (nonstandard ABI)");
+        else if (take("double"))
             t = tdouble;
-        } else if (take("float"))
+        else if (take("float"))
             t = tfloat;
         else if (take("_Bool"))
             t = tbool;
@@ -213,6 +216,12 @@ static Type *spec(void) {
             } else
                 break;
         }
+    }
+    if (t && t->kind == REAL) {
+        if (u || sg || n || sh || l > 1 || (l && t != tdouble))
+            error(tok, "invalid floating type specifiers");
+        if (l)
+            t = tld;
     }
     if (u + sg > 1 || n > 1 || sh > 1 || l > 2 || (sh && l))
         error(tok, "invalid type combination");
@@ -423,6 +432,8 @@ static Node *var(Symbol *s) {
 static Node *cast(Node *x, Type *t) {
     if (x->type == t)
         return x;
+    if ((x->type->kind == REAL && t->kind == PTR) || (t->kind == REAL && x->type->kind == PTR))
+        error(tok, "invalid pointer and floating conversion");
     if (t->kind != VOID && (x->type->kind == RECORD || t->kind == RECORD) &&
         (x->type->kind != t->kind || x->type->origin != t->origin))
         error(tok, "incompatible aggregate conversion");
@@ -445,6 +456,8 @@ static Type *common(Type *a, Type *b) {
             return b;
         if (b->kind != REAL)
             return a;
+        if (a->flavor == 3 || b->flavor == 3)
+            return tld;
         return a->size > b->size ? a : b;
     }
     if (a->kind == PTR)
@@ -685,10 +698,12 @@ static Node *atom(void) {
         char *end;
         int hex = !strncmp(t->s, "0x", 2) || !strncmp(t->s, "0X", 2);
         if (strchr(t->s, '.') || strchr(t->s, hex ? 'p' : 'e') || strchr(t->s, hex ? 'P' : 'E')) {
-            int single;
-            long bits = floating_literal(t, &single);
+            int format, se;
+            long bits = floating_literal(t, &format, &se);
             tok = t->next;
-            return num(bits, single ? tfloat : tdouble);
+            Node *literal = num(bits, format == 2 ? tld : format ? tfloat : tdouble);
+            literal->exponent = se;
+            return literal;
         }
         errno = 0;
         unsigned long v = strtoul(t->s, &end, 0);
@@ -1004,9 +1019,10 @@ static Node *postfix(Node *x) {
                     Node *arg = decay(expr(2));
                     if (!p && !ft->variadic && !ft->unspecified)
                         error(tok, "too many arguments");
-                    *tail = convert(arg, p                         ? p->type
-                                         : arg->type->kind == REAL ? tdouble
-                                                                   : promote(arg->type));
+                    *tail = convert(arg, p ? p->type
+                                         : arg->type->kind == REAL && arg->type->size == 4
+                                             ? tdouble
+                                             : promote(arg->type));
                     tail = &(*tail)->next;
                     if (p)
                         p = p->next;
@@ -1161,8 +1177,12 @@ static Node *unary(void) {
             return node(FNEG, x->type, x, NULL);
         return binary('-', num(0, tint), x);
     }
-    if (take("+"))
-        return binary('+', num(0, tint), unary());
+    if (take("+")) {
+        Node *x = decay(unary());
+        if (x->type->kind != REAL && x->type->kind != INT)
+            error(tok, "expected arithmetic operand");
+        return node(CAST, promote(x->type), x, NULL);
+    }
     if (take("~"))
         return binary('^', num(-1, tint), unary());
     if (take("++"))
@@ -1468,10 +1488,16 @@ static void static_init(Symbol *s) {
     s->defined = 1;
     s->bytes = alloc(s->type->size);
     for (Init *i = head.next; i; i = i->next) {
+        if (i->offset < 0 || i->type->size > s->type->size - i->offset)
+            error(tok, "invalid static initializer");
+        if (extended(i->type)) {
+            store_extended(i->value, s->bytes + i->offset);
+            continue;
+        }
         Symbol *sym = NULL;
         unsigned long v =
             i->type->kind == PTR ? address_expr(i->value, &sym) : constant_expr(i->value);
-        if (i->type->size > 8 || i->offset + i->type->size > s->type->size)
+        if (i->type->size > 8)
             error(tok, "invalid static initializer");
         if (sym) {
             if (i->type->size != 8)
@@ -1890,6 +1916,8 @@ static void init_types(Token *tokens) {
     tull = type(INT, 8, 1);
     tll->flavor = tull->flavor = 2;
     tdouble = type(REAL, 8, 0);
+    tld = type(REAL, long_double64 ? 8 : 16, 0);
+    tld->flavor = 3;
     tfloat = type(REAL, 4, 0);
     tint = type(INT, 4, 0);
     tuint = type(INT, 4, 1);

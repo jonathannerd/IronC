@@ -35,5 +35,22 @@ int main(void) {
     int data[2][3] = {{1, 2, 3}, {4, 5, 6}};
     if (grid_sum(2, 3, data) != 48 || data[1][2] != 9)
         return 11;
+    if (wide(1, 2, 3, 4, 5, 6, 7, 1.0L + 0x1p-63L, 8, 1.0L) != 20 * 0x1p-63L)
+        return 12;
+    if (varied(7, 1, 1.5L, 0.5, 2, 2.5L, 0.5, 3, 3.5L, 0.5, 4, 4.5L, 0.5, 5, 5.5L, 0.5, 6, 6.5L,
+               0.5, 7, 7.5L, 0.5) != 157.5L)
+        return 13;
+    Wrapped w = {1.0L};
+    Wrapped w2 = wrap(w);
+    if (w2.x - 1.0L != 0x1p-63L || w.x != 1.0L)
+        return 14;
+    Overlay o = {.x = 10.5L};
+    Overlay o2 = overlay(o);
+    if (o2.x != -42.0L || o.x != 10.5L)
+        return 15;
+    PairOverlay pair = {.words = {43, 1}};
+    PairOverlay result_pair = pair_overlay(pair);
+    if (result_pair.words[0] != 42 || result_pair.words[1] != 1)
+        return 16;
     return 0;
 }

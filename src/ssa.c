@@ -167,13 +167,15 @@ static void promote_one(Graph *g, Variable *v) {
     // The initial version only reaches reads of an indeterminate local,
     // or unused inputs of an unpruned phi. Give it a concrete bit pattern.
     Inst *init = make(NUM, v->type, slot(g->fn, 8, 8), 0);
+    if (extended(v->type))
+        init->result = object_home(g->fn, v->type);
     init->next = g->fn->first->next;
     g->fn->first->next = init;
     rename_tree(g, 0, v, init->dst);
     promoted++;
 }
 static int candidate(Function *f, Symbol *s) {
-    if (!s->local || s->type->vol ||
+    if (!s->local || s->type->vol || extended(s->type) ||
         (s->type->kind != INT && s->type->kind != PTR && s->type->kind != REAL))
         return 0;
     for (Symbol *p = f->params; p; p = p->param)

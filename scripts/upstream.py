@@ -34,9 +34,9 @@ parser.add_argument("--vendor", type=Path, default=root/"build/vendor")
 parser.add_argument("--out", type=Path, default=root/"build/upstream")
 parser.add_argument("--fetch", action="store_true")
 parser.add_argument("--project", choices=projects, action="append")
-parser.add_argument("--linux", action="store_true", help="build freestanding LZ4 + zlib and SQLite")
+parser.add_argument("--linux", action="store_true", help="build freestanding compression, embedded Lua and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
-parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for guest compression builds")
+parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and embedded Lua builds")
 args = parser.parse_args()
 args.out = args.out.resolve()
 args.out.mkdir(exist_ok=True, parents=True)
@@ -126,6 +126,11 @@ def build(name, base, mode):
     path = work/name
     run(compiler, main, *objects.values(), "-lm", "-o", path)
     if name == "lua":
+        embedded = compile_unit(tests/"embedded.c")
+        run(compiler, embedded, *(objects[src/(part+".c")] for part in lua_parts),
+            "-lm", "-o", work/"embedded")
+        assert run(work/"embedded") == lua_output
+        assert run(work/"embedded", "print(6*7)") == b"42\n"
         script = tests/"queens.lua"
         output = run(path, "-E", script)
         run(work/"luac", "-o", "test.luac", script)
@@ -144,9 +149,35 @@ def build(name, base, mode):
 compression_parts = "adler32 compress crc32 deflate inffast inflate inftrees trees uncompr zutil".split()
 compression_output = b"LZ4 8192 bytes ok\nzlib 8192 bytes ok, bad checksum rejected\n"
 
+lua_parts = ("lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lopcodes "
+             "lparser lstate lstring ltable ltm lundump lvm lzio lauxlib lbaselib "
+             "lcorolib ltablib lutf8lib lstrlib").split()
+lua_output = b"Lua 5.4\t1 0 0 2 10 4 40 92\nitem-042\t22\t42\tok\n"
+
+def elf_workloads(base, in_guest):
+    selected = set(args.project or (["zlib","lua"] if in_guest else projects))
+    def directory(name):
+        return extract(name,base).relative_to(base)
+    if selected & {"zlib","lz4"}:
+        z, l = directory("zlib"), directory("lz4")
+        files = [z/(part+".c") for part in compression_parts] + [l/"lz4.c"]
+        flags = ["-I",str(z),"-I",str(l),"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
+        yield "compress", flags, files, "compress.c", compression_output
+    if "lua" in selected:
+        src = directory("lua")
+        files = [src/(part+".c") for part in lua_parts]
+        yield "lua", ["-I",str(src)], files, "embedded.c", lua_output
+    if "sqlite" in selected:
+        if in_guest:
+            parser.error("SQLite needs the hosted cross-compiler and --linux")
+        db = directory("sqlite")
+        flags = ["-I",str(db),"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
+                 "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME"]
+        output = (b"1000|500500|500.5|row-0001|row-1000\n0|199|99699\n1|200|99900\n"
+                  b"2|200|100100\n3|200|100300\n4|200|100500\nIronC|3.46.1\nok\n")
+        yield "sqlite", flags, [db/"sqlite3.c"], "sql.c", output
+
 def freestanding():
-    if args.project:
-        parser.error("--linux builds both test executables together")
     cc = args.compiler.resolve()
     tools = args.tools.resolve() if args.tools else cc.parent
     subprocess.run([sys.executable, root/"scripts/runtime.py", tools], timeout=120, check=True)
@@ -162,19 +193,6 @@ def freestanding():
         prefix = None
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         base = Path(tmp)
-        z = extract("zlib",base)
-        l = extract("lz4",base)
-        db = extract("sqlite",base)
-        comp_sources = [z/(part+".c") for part in compression_parts] + [l/"lz4.c", tests/"compress.c"]
-        comp_flags = ["-I",z,"-I",l,"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
-        sql_flags = ["-I",db,"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
-                     "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DSQLITE_OMIT_LOCALTIME"]
-        workloads = [
-            ("compress",comp_flags,comp_sources,
-             compression_output),
-            ("sqlite",sql_flags,[db/"sqlite3.c",tests/"sql.c"],
-             b"1000|500500|500.5|row-0001|row-1000\n0|199|99699\n1|200|99900\n"
-             b"2|200|100100\n3|200|100300\n4|200|100500\nIronC|3.46.1\nok\n")]
         def run(*cmd, output=b""):
             timeout = 210 if output else 180
             try:
@@ -191,7 +209,8 @@ def freestanding():
                     (saved/"failure.txt").write_text(repr(error))
                     print("Saved failing ELF in",saved,file=sys.stderr)
                 raise
-        for name, flags, files, expected in workloads:
+        for name, flags, files, driver, expected in elf_workloads(base,False):
+            files = [*files, tests/driver]
             for mode in ("-O0","-O1"):
                 exe = base/(name+mode)
                 opts = [mode,"--verify-each","-fintegrated-as","--target=x86_64-linux-gnu"]
@@ -209,63 +228,61 @@ def freestanding():
                     print(name,mode,"matched full output via",prefix or "native Linux",flush=True)
             os.replace(exe,args.out/(name+"-linux"))
 
-def guest_compression(stage):
-    """Compile the compression workload with the ELF tools and compare each object."""
-    from elf_runner import emulate
-    from virtual_files import VirtualFiles, guest
+def guest_workloads(stage):
+    """Compare ELF and hosted builds of each unit, then archive and link inside the guest."""
     stage = stage.resolve()
-    if args.linux or args.tools or args.project:
-        parser.error("--guest-stage selects the ELF compression test by itself")
+    if args.linux or args.tools:
+        parser.error("--guest-stage supplies its own ELF tools")
     with tempfile.TemporaryDirectory(dir=args.out) as tmp:
         base = Path(tmp)
-        z = extract("zlib",base).relative_to(base)
-        l = extract("lz4",base).relative_to(base)
-        headers = {p.relative_to(root).as_posix():p.read_bytes()
-                   for p in (root/"include").rglob("*.h")}
-        headers.update({p.relative_to(base).as_posix():p.read_bytes()
-                        for p in base.rglob("*.h")})
-        sources = [z/(part+".c") for part in compression_parts]
-        driver = Path("runner.c")
-        (base/driver).write_bytes((tests/"compress.c").read_bytes())
-        sources += [l/"lz4.c",driver]
-        flags = ["--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",
-                 "-I",str(z),"-I",str(l),"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
-        for mode in ("-O1","-O0"):
-            objects = {}
-            for source in sources:
-                key = source.stem + ".o"
-                assert key not in objects
-                cmd = [*flags,mode,"-c",str(source),"-o",key]
-                files = {**headers, str(source):(base/source).read_bytes()}
-                obj = guest(stage/"ironc",cmd,files,key)
-                result = subprocess.run([args.compiler.resolve(),*cmd],cwd=base,
-                                        capture_output=True,timeout=60)
-                if result.returncode or result.stdout or result.stderr:
-                    raise RuntimeError((cmd,result.returncode,result.stderr[:1000]))
-                peer = base/key
-                assert obj == peer.read_bytes(),(source,mode,"guest and hosted objects differ")
-                peer.unlink()
-                objects[key] = obj
-                print(mode,source,"ELF object matched",flush=True)
-            # Exercise the guest archive index, member selection and archive order.
-            main = objects.pop("runner.o")
-            lib = guest(stage/"iron-ld",["--archive",*objects,"-o","libcodecs.a"],
-                        objects,"libcodecs.a")
-            parts = {"start.o":(stage/"start.o").read_bytes(),"runner.o":main,
-                     "libcodecs.a":lib,"libiron.a":(stage/"libiron.a").read_bytes()}
-            output = guest(stage/"iron-ld",[*parts,"-o","compress"],parts,"compress")
-            exe = base/"compress"
-            exe.write_bytes(output)
-            fs = VirtualFiles({})
-            rc = emulate(exe,["compress"],budget=1_500_000_000,fs=fs)
-            assert (rc,fs.stdout,fs.stderr)==(0,compression_output,b""),(mode,rc,fs.stdout,fs.stderr)
-            exe.chmod(0o755)
-            os.replace(exe,args.out/("compress-guest"+mode))
-            print(mode,"guest archive, link and execution passed",flush=True)
-            print(fs.stdout.decode(),end="",flush=True)
+        for name, flags, sources, driver, expected in elf_workloads(base,True):
+            (base/"runner.c").write_bytes((tests/driver).read_bytes())
+            guest_project(base,stage,name,flags,[*sources,Path("runner.c")],expected)
+
+def guest_project(base,stage,name,options,sources,expected):
+    from elf_runner import emulate
+    from virtual_files import VirtualFiles, guest
+    headers = {p.relative_to(root).as_posix():p.read_bytes()
+               for p in (root/"include").rglob("*.h")}
+    headers.update({p.relative_to(base).as_posix():p.read_bytes()
+                    for p in base.rglob("*.h")})
+    flags = ["--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",*options]
+    for mode in ("-O1","-O0"):
+        objects = {}
+        for source in sources:
+            key = source.stem + ".o"
+            assert key not in objects
+            cmd = [*flags,mode,"-c",str(source),"-o",key]
+            files = {**headers, str(source):(base/source).read_bytes()}
+            obj = guest(stage/"ironc",cmd,files,key)
+            result = subprocess.run([args.compiler.resolve(),*cmd],cwd=base,
+                                    capture_output=True,timeout=60)
+            if result.returncode or result.stdout or result.stderr:
+                raise RuntimeError((cmd,result.returncode,result.stderr[:1000]))
+            peer = base/key
+            assert obj == peer.read_bytes(),(source,mode,"guest and hosted objects differ")
+            peer.unlink()
+            objects[key] = obj
+            print(mode,source,"ELF object matched",flush=True)
+        # Exercise the guest archive index, member selection and archive order.
+        main = objects.pop("runner.o")
+        lib = guest(stage/"iron-ld",["--archive",*objects,"-o","libwork.a"],
+                    objects,"libwork.a")
+        parts = {"start.o":(stage/"start.o").read_bytes(),"runner.o":main,
+                 "libwork.a":lib,"libiron.a":(stage/"libiron.a").read_bytes()}
+        output = guest(stage/"iron-ld",[*parts,"-o",name],parts,name)
+        exe = base/name
+        exe.write_bytes(output)
+        fs = VirtualFiles({})
+        rc = emulate(exe,[name],budget=1_500_000_000,fs=fs)
+        assert (rc,fs.stdout,fs.stderr)==(0,expected,b""),(mode,rc,fs.stdout,fs.stderr)
+        exe.chmod(0o755)
+        os.replace(exe,args.out/(name+"-guest"+mode))
+        print(mode,"guest archive, link and execution passed",flush=True)
+        print(fs.stdout.decode(),end="",flush=True)
 
 if args.guest_stage:
-    guest_compression(args.guest_stage)
+    guest_workloads(args.guest_stage)
     sys.exit(0)
 
 if args.linux:
@@ -280,6 +297,6 @@ for name in args.project or projects:
             actual = build(name, base, mode)
             assert actual == expected, (name, mode, actual, expected)
             print(f"{projects[name][0]} {mode}: {projects[name][1]} objects, output matched reference", flush=True)
-        for tool in ([name, "luac"] if name == "lua" else [name]):
+        for tool in ([name, "luac", "embedded"] if name == "lua" else [name]):
             os.replace(base/"-O1"/tool, args.out/tool)
         print(expected.decode().strip(), flush=True)

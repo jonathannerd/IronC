@@ -1256,6 +1256,8 @@ static Type *record(void) {
         do {
             Token *id = NULL;
             Type *ft = aligned_type(declarator(base, &id), field.align);
+            if (variable_type(ft))
+                error(id ? id : start, "variably modified record member");
             if (ft->kind == ARRAY && !ft->len) {
                 if (un || !t->fields || !id || !is(";"))
                     error(tok, "invalid flexible array member");
@@ -2150,7 +2152,7 @@ static Node *declaration(void) {
     Node **tail = &x->a;
     do {
         Token *name = NULL;
-        local_bound = internal || ext ? FIXED_BOUND : BLOCK_BOUND;
+        local_bound = ext ? FIXED_BOUND : BLOCK_BOUND;
         Type *t = aligned_type(declarator(base, &name), align);
         local_bound = 0;
         if (!name)
@@ -2158,8 +2160,10 @@ static Node *declaration(void) {
         function_specifiers(&d, t, name);
         int dynamic = variable_type(t);
         if (dynamic) {
-            if (internal || ext)
-                error(name, "variable bound requires automatic storage");
+            // A block static pointer can use a runtime stride. The pointer
+            // has a fixed size, and its declaration introduces no linkage.
+            if (ext || (internal && t->bound))
+                error(name, "invalid storage for variably modified declaration");
             tail = extents(tail, t);
             if (alias || !t->bound) {
                 // A typedef or pointer can introduce a runtime bound without

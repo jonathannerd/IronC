@@ -147,6 +147,13 @@ cases += ['enum Empty {};', 'enum X{N=1.0};', 'enum X{N=2147483648L};',
           '_Static_assert(1.0,"real");', '_Static_assert((void*)1,"pointer");',
           '#if 0 && 1.0\n#endif', '#if 0x1p3==8\n#endif']
 
+cases += ['void f(int n){typedef int Row[n]; struct S{Row *p;};}',
+          'void f(int n){typedef int Row[n]; struct S{int x; Row a;};}',
+          'void f(int n){typedef int Row[n]; union U{Row **p;};}',
+          'void f(int n){typedef int Row[n]; static Row data;}',
+          'void f(int n){typedef int Row[n]; extern Row *p;}',
+          'void f(int n){goto done; static int (*p)[n]; done: return;}']
+
 cases += ['int f(a);', 'int f(a,a) int a; {return a;}', 'int f(a,b) int a; {return a;}',
           'int f(a) int b; {return b;}', 'int f(a) int a; float a; {return a;}',
           'int f(a) int a=42; {return a;}', 'int f(a) static int a; {return a;}',

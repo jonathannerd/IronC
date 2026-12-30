@@ -70,6 +70,13 @@ with tempfile.TemporaryDirectory() as tmp:
     work=Path(tmp)
     (work/"matrix.c").write_text(source)
     try:
+        static = Path(__file__).resolve().with_name('static_vm.c')
+        for level in ("-O0","-O1"):
+            run(ref,"-std=c17","-pedantic-errors",level,static,"-o","partner")
+            assert run("./partner")==b''
+            run(cc,level,"--verify-each","-fintegrated-as",static,"-o","actual")
+            assert run("./actual")==b''
+        print("block static pointers with runtime bounds passed at both levels")
         run(ref,"-std=c17","-O0","matrix.c","-o","reference")
         expected=run("./reference").splitlines()
         assert len(expected)==count*16

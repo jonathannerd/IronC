@@ -6,7 +6,8 @@ import posixpath
 import random
 
 class VirtualFiles:
-    def __init__(self, sources):
+    def __init__(self, sources, *, large_build=False):
+        self.max_bytes = (96 if large_build else 32)*1024*1024
         self.files = {self.path(k):bytearray(v) for k,v in sources.items()}
         self.fd = {}
         self.dirs = set()
@@ -90,7 +91,7 @@ class VirtualFiles:
             offset=b if b<2**63 else b-2**64
             if c>2: return -22
             new=(0,pos,len(file))[c]+offset
-            if new<0 or new>32*1024*1024: return -22
+            if new<0 or new>self.max_bytes: return -22
             self.fd[a][1]=new
             return new
         if n==0:
@@ -101,20 +102,20 @@ class VirtualFiles:
             return len(data)
         if flags&1024:
             pos=len(file)
-        if not flags&3 or pos+c>32*1024*1024: return -9
+        if not flags&3 or pos+c>self.max_bytes: return -9
         if pos>len(file): file.extend(bytes(pos-len(file)))
         file[pos:pos+c]=cpu.mem_read(b,c)
         self.fd[a][1]=pos+c
         return c
 
-def guest(binary,args,files,out):
+def guest(binary,args,files,out,*,large_build=False,stats=None):
     from elf_runner import emulate
-    fs=VirtualFiles(files)
+    fs=VirtualFiles(files,large_build=large_build)
     # The watchdog bounds each execution. Disabling per-instruction tracing
     # makes the large translation units substantially faster in Unicorn.
-    rc=emulate(binary,[binary.name,*args],budget=0,fs=fs)
+    rc=emulate(binary,[binary.name,*args],budget=0,fs=fs,large_build=large_build,stats=stats)
     if rc or fs.stdout or fs.stderr or fs.fd or fs.dirs:
-        raise RuntimeError((binary,args,rc,fs.stdout[:400],fs.stderr[:800],fs.fd,fs.dirs))
+        raise RuntimeError((binary,args,rc,fs.stdout[:400],fs.stderr[:800],list(fs.fd),fs.dirs))
     key=fs.path(out)
     if set(fs.files)!={fs.path(p) for p in files}|{key}:
         raise RuntimeError(('guest temporary files survived',set(fs.files)-{fs.path(p) for p in files}))

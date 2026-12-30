@@ -14,6 +14,7 @@ import shutil
 import sys
 import tarfile
 import tempfile
+import time
 import urllib.request
 import zipfile
 
@@ -37,7 +38,7 @@ parser.add_argument("--fetch", action="store_true")
 parser.add_argument("--project", choices=projects, action="append")
 parser.add_argument("--linux", action="store_true", help="build freestanding compression, embedded Lua and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
-parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and embedded Lua builds")
+parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and Lua builds. Add --project sqlite for the large guest build")
 args = parser.parse_args()
 args.out = args.out.resolve()
 args.out.mkdir(exist_ok=True, parents=True)
@@ -187,8 +188,6 @@ def elf_workloads(base, in_guest):
         assert len(files) + 2 == projects["lua"][1]
         yield "lua", ["-I",str(src)], files, "embedded.c", lua_output
     if "sqlite" in selected:
-        if in_guest:
-            parser.error("SQLite needs the hosted cross-compiler and --linux")
         db = directory("sqlite")
         flags = ["-I",str(db),"-DSQLITE_THREADSAFE=0","-DSQLITE_OMIT_LOAD_EXTENSION",
                  "-DSQLITE_OS_OTHER=1","-DSQLITE_OMIT_WAL","-DHAVE_LOCALTIME_R=1","-DIRON_UTC"]
@@ -308,10 +307,12 @@ def guest_workloads(stage):
 def guest_project(base,stage,name,options,sources,expected):
     from elf_runner import LARGE_FILE_BUDGET, emulate
     from virtual_files import VirtualFiles, guest
-    headers = {p.relative_to(root).as_posix():p.read_bytes()
+    inputs = {p.relative_to(root).as_posix():p.read_bytes()
                for p in (root/"include").rglob("*.h")}
-    headers.update({p.relative_to(base).as_posix():p.read_bytes()
-                    for p in base.rglob("*.h")})
+    # Upstream includes can name implementation files too. In particular
+    # lz4hc.c includes lz4.c with only its common definitions enabled.
+    inputs.update({p.relative_to(base).as_posix():p.read_bytes()
+                    for p in base.rglob("*") if p.suffix in (".c",".h") and p.is_file()})
     flags = ["--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",*options]
     for mode in ("-O1","-O0"):
         objects = {}
@@ -319,8 +320,17 @@ def guest_project(base,stage,name,options,sources,expected):
             key = source.stem + ".o"
             assert key not in objects
             cmd = [*flags,mode,"-c",str(source),"-o",key]
-            files = {**headers, str(source):(base/source).read_bytes()}
-            obj = guest(stage/"ironc",cmd,files,key)
+            assert str(source) in inputs
+            # The SQLite amalgamation alone exceeds the normal 64 MiB heap.
+            large = name=="sqlite" and source.stem=="sqlite3"
+            start = time.monotonic()
+            if large:
+                print(mode,"building",source,"with 640 MiB guest heap and 600s cap",flush=True)
+            stats = {}
+            obj = guest(stage/"ironc",cmd,inputs,key,large_build=large,stats=stats)
+            if large:
+                print(mode,source,"guest mapping counts",stats,flush=True)
+            elapsed = time.monotonic()-start
             result = subprocess.run([args.compiler.resolve(),*cmd],cwd=base,
                                     capture_output=True,timeout=60)
             if result.returncode or result.stdout or result.stderr:
@@ -329,7 +339,7 @@ def guest_project(base,stage,name,options,sources,expected):
             assert obj == peer.read_bytes(),(source,mode,"guest and hosted objects differ")
             peer.unlink()
             objects[key] = obj
-            print(mode,source,"ELF object matched",flush=True)
+            print(mode,source,"ELF object matched",len(obj),"bytes",f"{elapsed:.2f}s",flush=True)
         # Exercise the guest archive index, member selection and archive order.
         main = objects.pop("runner.o")
         programs = {}
@@ -342,8 +352,8 @@ def guest_project(base,stage,name,options,sources,expected):
         if programs:
             paths = []
             for command,driver in programs.items():
-                inputs = {**parts,"runner.o":driver}
-                binary = guest(stage/"iron-ld",[*inputs,"-o",command],inputs,command)
+                link_inputs = {**parts,"runner.o":driver}
+                binary = guest(stage/"iron-ld",[*link_inputs,"-o",command],link_inputs,command)
                 path = base/command
                 path.write_bytes(binary)
                 path.chmod(0o755)

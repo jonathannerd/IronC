@@ -92,3 +92,26 @@ with tempfile.TemporaryDirectory() as tmp:
             run(candidate,*flags,'--target=x86_64-linux-gnu','-c','probe.c','-o',name+'.o')
         assert (work/'with.o').read_bytes()==(work/'without.o').read_bytes(),level
         print(level,'retention, reference caller, code and data cycles and byte-identical probe passed')
+    # Aa and BB collide under the current hash. The test also includes
+    # embedded zeroes, concatenations, typed wide literals, writable
+    # copies and a first use owned by a discarded inline definition.
+    fixture = Path(__file__).resolve().with_name("string_pool.c")
+    run(reference,'-std=c17','-pedantic-errors',fixture,'-o','reference')
+    run(work/'reference')
+    (work/'left.c').write_text('const char *left(void){return "same";}\n')
+    (work/'right.c').write_text('const char *left(void); int main(void){'
+        'const char *s="same"; return s[2]!=left()[2] || s[3]!=\'e\';}\n')
+    for level,count in [('-O0',22),('-O1',13)]:
+        flags=(level,'--verify-each','-fintegrated-as')
+        run(candidate,*flags,fixture,'-o','strings')
+        run(work/'strings')
+        run(candidate,*flags,'left.c','right.c','-o','many')
+        run(work/'many')
+        p=subprocess.run([candidate,*flags,'--target=x86_64-linux-gnu','--opt-report',
+                          '-S',fixture,'-o','strings.s'],cwd=work,capture_output=True,timeout=30)
+        assert not p.returncode and not p.stdout,p
+        assert (b'pooled 10 repeated string literals' in p.stderr)==(level=='-O1'),p.stderr
+        asm=(work/'strings.s').read_text()
+        labels=re.findall(r'^\.Lstr\d+:',asm,re.M)
+        assert len(labels)==count,(level,labels)
+        print(level,len(labels),'literal objects, two-unit isolation and encoded bytes passed')

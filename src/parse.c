@@ -972,6 +972,44 @@ static Node *offset_of(void) {
     need(")");
     return num(offset, tulong);
 }
+// A string's identity key includes every encoded byte, including bytes
+// after an embedded NUL. Distinguish wide strings by element type even
+// when wchar_t and char32_t have equal width on the target.
+typedef struct Literal Literal;
+struct Literal {
+    Symbol *symbol;
+    Literal *next;
+};
+static Literal *literals[1024];
+static int reused;
+static Symbol *string_object(Type *base, char *bytes, int size) {
+    unsigned hash = 0;
+    if (opt) {
+        for (int i = 0; i < size; i++)
+            hash = hash * 31 + (unsigned char)bytes[i];
+        hash %= 1024;
+        for (Literal *p = literals[hash]; p; p = p->next) {
+            Symbol *s = p->symbol;
+            if (s->type->base == base && s->type->size == size + base->size &&
+                !memcmp(s->bytes, bytes, size)) {
+                reused++;
+                return s;
+            }
+        }
+    }
+    Symbol *s = global(fmt(".Lstr%d", label()), array(base, size / base->size + 1));
+    s->bytes = bytes;
+    s->internal = s->defined = 1;
+    if (opt) {
+        // The first use can be in a discarded inline definition.
+        s->owner = NULL;
+        Literal *p = alloc(sizeof(Literal));
+        p->symbol = s;
+        p->next = literals[hash];
+        literals[hash] = p;
+    }
+    return s;
+}
 static Node *atom(void) {
     if (take("__builtin_offsetof"))
         return offset_of();
@@ -1079,10 +1117,7 @@ static Node *atom(void) {
                 v = (int)v;
             return num(normalize(base, v), base);
         }
-        Symbol *g = global(fmt(".Lstr%d", label()), array(base, n / width + 1));
-        g->bytes = s;
-        g->internal = g->defined = 1;
-        return var(g);
+        return var(string_object(base, s, n));
     }
     Token *name = ident();
     if (fn && !strcmp(name->s, "__func__")) {
@@ -2537,6 +2572,8 @@ static void parameter_declarations(Param *params) {
 }
 Function *parse(Token *tokens) {
     init_types(tokens);
+    memset(literals, 0, sizeof literals);
+    reused = 0;
     memset(linked, 0, sizeof linked);
     Function *result = NULL, **tail = &result;
     while (tok->kind) {
@@ -2682,5 +2719,7 @@ Function *parse(Token *tokens) {
             error(tok, "incomplete definition of %s", s->name);
         s->type = aligned_type(array(s->type->base, 1), s->alignment);
     }
+    if (report && reused)
+        fprintf(stderr, "pooled %d repeated string literals\n", reused);
     return result;
 }

@@ -82,7 +82,7 @@ The ELF writer emits relocatable x86-64 code with symbol and relocation tables. 
 
 ## Linux thread storage
 
-The ELF writer marks thread-local definitions and references STT_TLS. The code loads the thread pointer from %fs:0 and adds a signed R_X86_64_TPOFF32 displacement. The linker groups aligned TLS inputs, materializes zero-filled sections, and emits a PT_TLS template. This costs space for zeros and simplifies relocation. A 16-byte template with a variable at offset 4 requires displacement −12 from the thread pointer. Ordinary data symbols cannot satisfy a TLS relocation.
+The ELF writer marks thread-local definitions and references STT_TLS. The code loads the thread pointer from %fs:0 and adds a signed R_X86_64_TPOFF32 displacement. The linker places initialized .tdata inputs first. The aligned .tbss tail contributes to PT_TLS memory size only. Startup copies the file bytes into an anonymous mapping and leaves the tail zeroed. The file offset after .tdata can be reused by an ordinary GOT slot because the .tbss address is interpreted only relative to the thread pointer. A 16-byte template with a variable at offset 4 requires displacement −12 from the thread pointer. Ordinary data symbols cannot satisfy a TLS relocation.
 
 The process entry walks argv, envp and the auxiliary vector to find the program headers. For PT_TLS it maps zeroed memory, copies the initialized bytes and sets FS with arch_prctl. This takes linear time in the header count and template size. The test runner supplies the Linux auxiliary vector and emulates that syscall. It delegates address arithmetic, template copying and initialization to the actual x86-64 startup code. Context-switch tests alternate FS between two blocks while observing independent local counters and a common global. No thread scheduler or dynamic loader is provided.
 
@@ -203,3 +203,21 @@ Compiling the 16 compiler units from 6d5ad96 with the Release binaries at 3b5e23
 ## Buffered streams
 
 A stream uses its caller-supplied buffer or an internal page. On line-buffered writes, each iteration searches only the bytes that fit for the first newline, flushes through that byte or at capacity, and continues with the suffix. A large write can therefore complete several lines while leaving a partial one pending. Work is linear in the number of bytes on successful writes. A short write advances only the transmitted prefix. A failed flush retains the suffix and marks the stream for error inspection. Unbuffered input and line-buffered input that needs a refill flush pending line-buffered output, which costs one pass over the buffered output list. The file test records individual Linux calls and checks the boundaries after redirection as well as the final bytes.
+
+## Aggregate initializers
+
+Each recursive call keeps a position within its own array or record. Given `struct S { int a[3], b; }` and `{.a[1]=2,3,4}`, the first descent selects a[1]. The child consumes 3 for a[2]. The parent resumes at b for 4. A new designator always returns to the nearest explicit brace list. A bare string stays available for an array even when parsing an enclosing record without braces. A record-valued expression instead initializes the entire record.
+
+Repeated scalar designators replace only the addressed leaf. A replacement brace list clears omitted children. When switching members of a union, clear the whole old member before applying partial writes to the new one. Tracking active members by offset within each enclosing union distinguishes nested unions at the same address. In `{.one.a=4,.two.b=2}`, failing to clear storage left 4 in two.a. Another failure cleared siblings during brace elision. tests/initializers.py models 96 records independently and checks both storage durations.
+
+Static initialization inserts address relocations in order and removes any covered by a later store. A cursor makes ascending writes linear in the number of stores and relocations. Unordered overrides can still require quadratic work. Emission scans bytes once, coalescing runs of zeroes and stopping at each surviving address. For an 8,192-pointer array with three nonzero entries, -O1 ELF assembly shrank from 65,570 lines and 656,003 bytes at 69ecdc7 to 60 lines and 910 bytes at c9f4f27. This changes assembly volume. The pointer array still occupies 65,536 bytes.
+
+## Storage and symbol resolution
+
+The static linker reserves GOT slots before assigning ordinary BSS addresses. Otherwise adding a slot would move storage after assigning its address. Normal writable NOBITS sections without relocation writes consume memory only. A relocation that must write into NOBITS forces materialization. tests/bss.py checks a pure zero-fill segment, addresses in initialized data and a mixed Clang GOT reference.
+
+With -fcommon, external tentative definitions use ELF SHN_COMMON. The symbol value holds alignment and the size holds the storage requirement. An explicit initializer such as `int x=0;` remains a regular definition. At link time a regular definition wins over common storage, and common storage wins over a weak definition. The linker merges sizes and alignments independently before allocating the result after BSS. Combining 65,537 bytes aligned to 16 with eight bytes aligned to 256 therefore requires 65,537 bytes aligned to 256. Looking up each definition in the symbol hash table takes expected constant time. Two regular definitions remain an error in either order.
+
+## Identifier-list definitions
+
+In `int f(x) float x; {return sizeof x;}`, an unprototyped call passes a double through the ABI. The prologue converts the incoming value to float and the body sees a four-byte object. Incoming small integer parameters similarly use integer promotions. The compiler validates a visible prototype against the promoted types, then converts all parameters before evaluating variable array bounds. Reading a bound before its parameter conversion could use an uninitialized local. tests/legacy.c checks both call directions against Clang.

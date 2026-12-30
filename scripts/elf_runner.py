@@ -16,6 +16,9 @@ from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RD
                               UC_X86_REG_RSI, UC_X86_REG_RDX, UC_X86_REG_RSP, UC_X86_REG_R8,
                               UC_X86_REG_R9, UC_X86_REG_R10, UC_X86_REG_FS_BASE)
 
+# The full LZ4 high-compression test at -O0 exceeds the SQLite cap.
+LARGE_FILE_BUDGET = 4_000_000_000
+
 def emulate(file, arguments, budget=100_000_000, fs=None):
     image=file.read_bytes()
     if image[:7]!=b'\x7fELF\x02\x01\x01' or image[16:20]!=b'\x02\0>\0':
@@ -119,8 +122,19 @@ if __name__=='__main__':
     import argparse
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--large",action="store_true",help="larger bounded workload such as SQLite")
+    parser.add_argument("--files",action="store_true",help="enable isolated in-memory temporary files")
     parser.add_argument("binary",type=Path)
     parser.add_argument("args",nargs=argparse.REMAINDER)
     options=parser.parse_args()
     budget=1_500_000_000 if options.large else 100_000_000
-    sys.exit(emulate(options.binary,[str(options.binary),*options.args],budget))
+    fs=None
+    if options.files:
+        from virtual_files import VirtualFiles
+        fs=VirtualFiles({})
+        if options.large:
+            budget=LARGE_FILE_BUDGET
+    status=emulate(options.binary,[str(options.binary),*options.args],budget,fs=fs)
+    if fs is not None:
+        sys.stdout.buffer.write(fs.stdout)
+        sys.stderr.buffer.write(fs.stderr)
+    sys.exit(status)

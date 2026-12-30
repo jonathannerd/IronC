@@ -6,6 +6,7 @@ from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 from pathlib import Path
 import argparse
+import gzip
 import os
 import subprocess
 import platform
@@ -155,7 +156,7 @@ lua_parts = ("lapi lcode lctype ldebug ldo ldump lfunc lgc llex lmem lobject lop
 lua_output = b"Lua 5.4\t1 0 0 2 10 4 40 92\npi=3.141592653590\t1.4142135623731\nitem-042\t22\t42\tok\n"
 
 def elf_workloads(base, in_guest):
-    selected = set(args.project or (["zlib","lua"] if in_guest else projects))
+    selected = set(args.project or (["zlib","lz4","lua"] if in_guest else projects))
     def directory(name):
         return extract(name,base).relative_to(base)
     if selected & {"zlib","lz4"}:
@@ -163,6 +164,20 @@ def elf_workloads(base, in_guest):
         files = [z/(part+".c") for part in compression_parts] + [l/"lz4.c"]
         flags = ["-I",str(z),"-I",str(l),"-DLZ4_DISABLE_DEPRECATE_WARNINGS","-DZ_HAVE_UNISTD_H"]
         yield "compress", flags, files, "compress.c", compression_output
+        if "zlib" in selected:
+            files = sorted(p.relative_to(base) for p in (base/z).glob("*.c"))
+            assert len(files) == projects["zlib"][1]
+            output = (b"zlib version 1.3.1 = 0x1310, compile flags = 0xa9\n"
+                      b"uncompress(): hello, hello!\ngzread(): hello, hello!\n"
+                      b"gzgets() after gzseek:  hello!\ninflate(): hello, hello!\n"
+                      b"large_inflate(): OK\nafter inflateSync(): hello, hello!\n"
+                      b"inflate with dictionary: hello, hello!\n")
+            yield "zlib", ["-I",str(z),"-DZ_HAVE_UNISTD_H"], files, base/z/"test/example.c", output
+        if "lz4" in selected:
+            files = [l/(part+".c") for part in ("lz4","lz4hc","lz4frame","lz4file","xxhash")]
+            flags = ["-I",str(l),"-DLZ4_DISABLE_DEPRECATE_WARNINGS"]
+            output = b"LZ4 1.10.0: 36 blocks + frame, 131072 bytes, XXH32=29816daf\n"
+            yield "lz4", flags, files, "lz4.c", output
     if "lua" in selected:
         src = directory("lua")
         files = [src/(part+".c") for part in lua_parts]
@@ -225,8 +240,9 @@ def freestanding():
                 if prefix is None:
                     print(name,mode,"linked, execution blocked")
                 else:
-                    run(*prefix,exe,output=expected)
-                    print(name,mode,"matched full output via",prefix or "native Linux",flush=True)
+                    extra = ["--files"] if name in ("lz4","zlib") and "--large" in prefix else []
+                    run(*prefix,*extra,exe,output=expected)
+                    print(name,mode,"matched full output via",[*prefix,*extra] or "native Linux",flush=True)
             os.replace(exe,args.out/(name+"-linux"))
 
 def guest_workloads(stage):
@@ -241,7 +257,7 @@ def guest_workloads(stage):
             guest_project(base,stage,name,flags,[*sources,Path("runner.c")],expected)
 
 def guest_project(base,stage,name,options,sources,expected):
-    from elf_runner import emulate
+    from elf_runner import LARGE_FILE_BUDGET, emulate
     from virtual_files import VirtualFiles, guest
     headers = {p.relative_to(root).as_posix():p.read_bytes()
                for p in (root/"include").rglob("*.h")}
@@ -275,8 +291,12 @@ def guest_project(base,stage,name,options,sources,expected):
         exe = base/name
         exe.write_bytes(output)
         fs = VirtualFiles({})
-        rc = emulate(exe,[name],budget=1_500_000_000,fs=fs)
+        budget = LARGE_FILE_BUDGET if name in ("lz4","zlib") else 1_500_000_000
+        rc = emulate(exe,[name],budget=budget,fs=fs)
         assert (rc,fs.stdout,fs.stderr)==(0,expected,b""),(mode,rc,fs.stdout,fs.stderr)
+        if name == "zlib":
+            assert gzip.decompress(fs.files.pop("/work/foo.gz")) == b"hello, hello!\0"
+        assert not fs.files and not fs.fd and not fs.dirs,(mode,name,"leaked temporary files")
         exe.chmod(0o755)
         os.replace(exe,args.out/(name+"-guest"+mode))
         print(mode,"guest archive, link and execution passed",flush=True)

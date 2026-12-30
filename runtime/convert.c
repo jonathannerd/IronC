@@ -230,6 +230,8 @@ char *strerror(int n) {
         return "Cannot allocate memory";
     case EINVAL:
         return "Invalid argument";
+    case EILSEQ:
+        return "Invalid or incomplete multibyte or wide character";
     case EDOM:
         return "Numerical argument out of domain";
     case ERANGE:

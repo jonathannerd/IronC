@@ -35,7 +35,7 @@ def compare(actual):
 
 with tempfile.TemporaryDirectory(dir=build) as folder:
     work = Path(folder)
-    for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12)):
+    for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12), ('multibyte',0)):
         source=root/'tests'/(name+'.c')
         reporting = ['-DREPORT'] if name=='wide_class' else []
         run(ref,'-std=c17','-fno-builtin',*reporting,source,'-o','reference')
@@ -55,8 +55,8 @@ with tempfile.TemporaryDirectory(dir=build) as folder:
                 assert row==(mask,ord(c.upper()),ord(c.lower())),(i,row)
         for opt in ('-O0','-O1'):
             flags=[cc,'--verify-each','-fintegrated-as',opt,*reporting,source]
-            host=[] if name=='wide_class' else [root/'runtime/string.c']
-            target=['-DTARGET_ASCII'] if name=='wide_class' else []
+            host=[] if name in ('wide_class','multibyte') else [root/'runtime/string.c']
+            target={'wide_class':['-DTARGET_ASCII'], 'multibyte':['-DTEST_UCHAR']}.get(name,[])
             run(*flags,*host,'-o','host')
             compare(run(work/'host',output=True))
             run(*flags,*target,'--linux-static','--ld='+str(build/'iron-ld'),build/'libiron.a','-o','linux')

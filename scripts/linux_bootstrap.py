@@ -12,6 +12,7 @@ import sys
 import tempfile
 import time
 from elf_runner import emulate
+from runtime_sources import runtime_sources, runtime_flags
 from virtual_files import VirtualFiles, guest
 
 root=Path(__file__).resolve().parents[1]
@@ -34,14 +35,12 @@ for tool in ('ironc','iron-as','iron-ld'):
         if tool=='ironc': options.append('-DIRON_COMPILE_ONLY')
         flags.setdefault(path,options)
     assert tools[tool]
-runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit','sort','calendar','process','scan')]
-for path in runtime:
-    flags[path]=[]
-flags['runtime/string.c']=['-DIRON_ASM_STRING']
+for name in runtime_sources:
+    flags['runtime/'+name+'.c']=runtime_flags(name)
 headers={p.relative_to(root).as_posix():p.read_bytes()
          for directory in ('src','include','runtime') for p in (root/directory).rglob('*.h')}
 assembly={'start.o':'runtime/start.s','system.o':'runtime/linux.s','memory.o':'runtime/memory.s'}
-lib=['system.o','memory.o']+[Path(path).stem+'.o' for path in runtime]
+lib=['system.o','memory.o']+[name+'.o' for name in runtime_sources]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
@@ -55,7 +54,7 @@ def verify(stage):
            ('tests/atomic_records.c',0,b''), ('tests/atomic_real.c',0,b''), ('tests/noreturn.c',42,b''),
            ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b''),
            ('tests/sorting.c',0,b''), ('tests/qualifiers.c',0,b''), ('tests/calendar.c',0,b''),
-           ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''), ('tests/rescan.c',0,b''), ('tests/string_ops.c',0,b''), ('tests/wide_class.c',0,b''),
+           ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''), ('tests/rescan.c',0,b''), ('tests/string_ops.c',0,b''), ('tests/wide_class.c',0,b''), ('tests/multibyte.c',0,b''),
            ('tests/update_stream.c',0,b''), ('tests/alignment.c',0,b''),
            ('tests/common.c',42,b''), ('tests/string_pool.c',0,b''), ('tests/compound.c',0,b''), ('tests/designators.c',0,b''), ('tests/overrides.c',0,b''), ('tests/legacy.c',0,b''), ('tests/legacy_bool.c',0,b''), ('tests/zero_storage.c',42,b''), ('tests/private_names.c',42,b''), ('tests/scan.c',0,b''), ('tests/line_stream.c',0,b'one!2\ntail')]
     for path,want,output in cases:
@@ -64,6 +63,10 @@ def verify(stage):
         for opt in ('-O0','-O1'):
             cmd=[opt,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:src.read_bytes()}
+            if path=='tests/multibyte.c':
+                cmd.insert(0,'-DTEST_UCHAR')
+            if path=='tests/wide_class.c':
+                cmd.insert(0,'-DTARGET_ASCII')
             if path=='tests/common.c':
                 cmd.insert(0,'-fcommon')
             if path=='tests/once.c':
@@ -90,6 +93,10 @@ def verify(stage):
     assert not fs.fd and not fs.dirs and len(fs.files)==2 and not fs.stdout
     print(stage.name,2*len(cases),'guest compile/link/run checks and one rejection passed',flush=True)
 
+# Capture inputs once so later guest stages can never read a different
+# revision during a long-running bootstrap. The hosted stage uses the
+# original paths, checked against the snapshot before the first guest run.
+sources={p:(root/p).read_bytes() for p in [*flags,*assembly.values()]}
 prev=None
 for index in range(1,4):
     stage=dest/f'stage{index}'
@@ -112,11 +119,15 @@ for index in range(1,4):
         assert target.stat().st_size
     for path,extra in flags.items():
         start=time.monotonic()
-        inputs={**headers,path:(root/path).read_bytes()}
+        inputs={**headers,path:sources[path]}
         make('ironc',[*options,*extra,'-c',path],Path(path).stem+'.o',inputs)
         print(stage.name,path,'ok',f'{time.monotonic()-start:.2f}s',flush=True)
     for obj,path in assembly.items():
-        make('iron-as',[path],obj,{path:(root/path).read_bytes()})
+        make('iron-as',[path],obj,{path:sources[path]})
+    if prev is None:
+        for path,data in {**headers,**sources}.items():
+            if (root/path).read_bytes()!=data:
+                raise RuntimeError(f'input changed while building stage 1: {path}')
     make('iron-ld',['--archive',*lib],'libiron.a',{n:(stage/n).read_bytes() for n in lib})
     for tool,objs in tools.items():
         inputs=['start.o',*objs,'libiron.a']

@@ -56,7 +56,7 @@ def verify(stage):
            ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b''),
            ('tests/sorting.c',0,b''), ('tests/qualifiers.c',0,b''), ('tests/calendar.c',0,b''),
            ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''),
-           ('tests/update_stream.c',0,b'')]
+           ('tests/update_stream.c',0,b''), ('tests/alignment.c',0,b'')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()

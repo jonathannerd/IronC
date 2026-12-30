@@ -339,6 +339,10 @@ with tempfile.TemporaryDirectory() as tmp:
     reject('int main(void){int x=1;double *p=&x;}')
     reject('int main(void){return _Generic(1, int:1, signed:2);}')
     reject('int main(void){return _Generic(1, double:1);}')
+    reject('int f(int n){typedef int V[n]; return _Generic(1, V*:0,default:1);}')
+    reject('int f(int n){typedef int V[n]; return _Generic(1, V**:0,default:1);}')
+    reject('struct X { int b:3; }; int x=sizeof (struct X){1}.b;')
+    check(pathlib.Path(__file__).with_name('compound.c').read_text())
     qualifiers=pathlib.Path(__file__).resolve().with_name('qualifiers.c')
     check(qualifiers.read_text())
     ast=run(cc,'--emit-ast',qualifiers,stdout=None).stdout

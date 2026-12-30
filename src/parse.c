@@ -908,6 +908,7 @@ static Node *convert(Node *x, Type *t) {
         error(tok, "invalid implicit conversion from pointer");
     return cast(x, t);
 }
+static int variable_type(Type *t);
 static Node *generic_selection(void) {
     need("(");
     Type *control = decaytype(expr(2)->type);
@@ -922,6 +923,8 @@ static Node *generic_selection(void) {
             fallback = expr(2);
         } else {
             Type *choice = declarator(spec(), NULL);
+            if (variable_type(choice))
+                error(tok, "variably modified generic association");
             if (!choice->size)
                 error(tok, "incomplete generic association");
             for (Param *q = seen; q; q = q->next)
@@ -1517,6 +1520,12 @@ static Node *unary(void) {
             local_bound = fn != NULL;
             t = typename_paren();
             local_bound = allow;
+            // The parentheses can start a compound literal. Its initializer
+            // completes unknown bounds, and a suffix can change the type.
+            if (is("{")) {
+                operand = postfix(literal(t));
+                t = operand->type;
+            }
         } else {
             operand = unary();
             t = operand->type;
@@ -1748,12 +1757,15 @@ static Selection *select_field(InitList *list, Type *t, int off, Field *f) {
 static void initializer(InitList *list, Type *t, int off);
 // A leading literal can also be part of a scalar expression in braces,
 // such as int values[] = { "a"[0], "b"[0] }.
-static int string_initializer(Type *t, Token *p) {
-    if (t->kind != ARRAY || t->base->kind != INT || p->kind != STR)
+static int bare_string(Token *p) {
+    if (p->kind != STR)
         return 0;
     while (p->kind == STR)
         p = p->next;
     return !strcmp(p->s, ",") || !strcmp(p->s, "}") || !strcmp(p->s, ";");
+}
+static int string_initializer(Type *t, Token *p) {
+    return t->kind == ARRAY && t->base->kind == INT && bare_string(p);
 }
 static int aggregate(Type *t) {
     return t->kind == ARRAY || (t->kind == RECORD && !t->is_complex);
@@ -1771,7 +1783,9 @@ static void element(InitList *list, Type *t, int off, Node *pending) {
         return;
     }
     if (aggregate(t)) {
-        if (t->kind == RECORD) {
+        // A bare string cannot be a record copy. Keep its literal tokens
+        // available for a char array reached through brace elision.
+        if (t->kind == RECORD && (pending || !bare_string(tok))) {
             if (!pending)
                 pending = expr(2);
             if (compatible(t, pending->type)) {

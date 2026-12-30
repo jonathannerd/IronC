@@ -186,8 +186,11 @@ static void emit_dependencies(FILE *stream, Dependencies *d, Dependency *files, 
 static int same_path(char *a, char *b) {
     if (!strcmp(a, b))
         return 1;
-    char *x = realpath(a, NULL), *y = realpath(b, NULL);
-    int same = x && y && !strcmp(x, y);
+    char *x = realpath(a, NULL);
+    if (!x)
+        return 0;
+    char *y = realpath(b, NULL);
+    int same = y && !strcmp(x, y);
     free(x);
     free(y);
     return same;
@@ -253,7 +256,7 @@ int main(int argc, char **argv) {
     char *input[512], *dest = NULL;
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
-        if (dependency_option(&deps, a, &i, argc, argv))
+        if (dependency_option(&deps, a, &i, argc, argv) || pp_option(a, &i, argc, argv))
             continue;
         if (!strcmp(a, "-v"))
             verbose = 1;
@@ -282,11 +285,7 @@ int main(int argc, char **argv) {
             freestanding = 1;
         else if (!strcmp(a, "-E"))
             mode = 4;
-        else if (a[0] == '-' && (a[1] == 'I' || a[1] == 'D')) {
-            if (!a[2] && i + 1 == argc)
-                fail("missing option argument");
-            option(a, a[2] ? a + 2 : argv[++i]);
-        } else if (!strcmp(a, "--emit-ssa")) {
+        else if (!strcmp(a, "--emit-ssa")) {
             emit_ssa = 1;
             mode = 2;
         } else if (!strcmp(a, "--emit-cfg"))
@@ -428,7 +427,8 @@ int main(int argc, char **argv) {
         ArenaMark unit;
         mark_arena(&unit);
         Dependency *files = NULL;
-        Token *tokens = preprocess(file, deps.mode ? &files : NULL);
+        // Protect forced and nested headers even without a dependency rule.
+        Token *tokens = preprocess(file, (dest || deps.mode) ? &files : NULL);
         if (dest)
             for (Dependency *f = files; f; f = f->next)
                 if (same_path(dest, f->path) || (side && same_path(deps.file, f->path)))

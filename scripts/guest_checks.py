@@ -100,3 +100,23 @@ rc=emulate(compiler,['ironc','-c','-MD','src/a.c','-o','unit.o'],fs=fs)
 assert rc==1 and fs.stderr and not fs.stdout
 assert fs.files==before and not fs.fd and not fs.dirs
 print("ELF Make rules, fresh and replaced dependency pairs and failed compilation passed")
+
+# Use every search group in a freestanding compile, including an
+# explicitly supplied system header while bundled headers are disabled.
+option_inputs={
+    'src/main.c':b'#include "a.h"\n#include <b.h>\n#include <c.h>\nint main(void){return RESULT;}\n',
+    'conf.h':b'#if X != 10\n#error wrong\n#endif\n#define SUM (X+A+B+C)\nnot c syntax\n',
+    'force.h':b'#define RESULT SUM\n',
+    'q/a.h':b'#define A 10\n',
+    'inc/b.h':b'#define B 20\n',
+    'sys/c.h':b'#define C 2\n'}
+args=['-nostdinc','-include','force.h','-imacros','conf.h','-DX=9','-UX','-DX=10',
+      '-iquote','q','-isystem','sys','-Iinc','src/main.c']
+assert guest(compiler,['-MM',*args,'-o','rule.d'],option_inputs,'rule.d')==(
+    b'main.o: src/main.c conf.h force.h q/a.h inc/b.h\n')
+for level in ('-O0','-O1'):
+    flags=[level,'--verify-each','-c']
+    obj=guest(compiler,[*flags,*args,'-o','t.o'],option_inputs,'t.o')
+    direct={'src/main.c':b'int main(void){return (10+10+20+2);}\n'}
+    assert obj==guest(compiler,[*flags,'src/main.c','-o','t.o'],direct,'t.o')
+print('ELF forced includes, macro order and filtered dependencies passed at both levels')

@@ -23,8 +23,13 @@ struct Once {
 static Once *once[NAME_BUCKETS];
 static int have_once;
 static char *current_path;
-static char *dirs[128], *defs[128];
-static int ndirs, ndefs;
+enum { QUOTED, USER_DIR, SYSTEM_DIR, DEFAULT_DIR };
+typedef struct {
+    char *items[128];
+    int count;
+} Options;
+static Options dirs[DEFAULT_DIR], defs, forced, macro_files;
+static int no_stdinc, remove_def[128];
 static Token *expand(Token *list);
 static int same(Token *t, char *s) {
     return t && !strcmp(t->s, s);
@@ -438,6 +443,48 @@ static void dependency(char *path, int system) {
     last_path = &d->next;
 }
 static Token *process(Token *list, int depth, int system);
+static Token *load_header(Token *at, char *name, int quote, int depth, char *physical,
+                          int parent_system) {
+    if (!*name)
+        error(at, "empty include path");
+    if (depth >= 100)
+        error(at, "include nesting too deep");
+    // Direct and forced includes share search order, dependency recording
+    // and once guards. A forced name starts in the working directory.
+    int absolute = *name == '/';
+    int first = absolute || quote ? -1 : USER_DIR;
+    int last = absolute ? -1 : no_stdinc ? SYSTEM_DIR : DEFAULT_DIR;
+    for (int group = first; group <= last; group++) {
+        int count = group < 0 || group == DEFAULT_DIR ? 1 : dirs[group].count;
+        for (int i = 0; i < count; i++) {
+            char *path;
+            if (absolute)
+                path = name;
+            else {
+                char *dir;
+                if (group < 0) {
+                    char *end = strrchr(physical, '/');
+                    dir = end ? slice(physical, end - physical) : ".";
+                } else
+                    dir = group == DEFAULT_DIR ? IRON_HEADERS : dirs[group].items[i];
+                path = fmt("%s/%s", dir, name);
+            }
+            FILE *f = fopen(path, "r");
+            if (!f)
+                continue;
+            fclose(f);
+            int system = !absolute && (group >= SYSTEM_DIR || (group < 0 && parent_system));
+            dependency(path, system);
+            if (included_once(path, 0))
+                return NULL;
+            Token *input = lex(path);
+            for (Token *p = input; p; p = p->next)
+                p->origin = at;
+            return process(input, depth + 1, system);
+        }
+    }
+    error(at, "header not found: %s", name);
+}
 static Token *include_file(Token *at, Token *args, int depth, char *physical, int parent_system) {
     Token *a = args && args->kind == HEADER_NAME ? args : expand(args);
     char *name = NULL;
@@ -452,33 +499,7 @@ static Token *include_file(Token *at, Token *args, int depth, char *physical, in
             error(at, "invalid #include");
     } else
         error(at, "expected include path");
-    if (!*name)
-        error(at, "empty include path");
-    if (depth >= 100)
-        error(at, "include nesting too deep");
-    for (int i = quote ? -1 : 0; i <= ndirs; i++) {
-        char *dir;
-        if (i < 0) {
-            char *end = strrchr(physical, '/');
-            dir = end ? slice(physical, end - physical) : ".";
-        } else
-            dir = i == ndirs ? IRON_HEADERS : dirs[i];
-        char *path = name[0] == '/' ? name : fmt("%s/%s", dir, name);
-        FILE *f = fopen(path, "r");
-        if (!f)
-            continue;
-        fclose(f);
-        int system = name[0] != '/' && (i == ndirs || (i < 0 && parent_system));
-        dependency(path, system);
-        if (included_once(path, 0))
-            return NULL;
-        Token *input = lex(path);
-        for (Token *p = input; p; p = p->next)
-            p->origin = at;
-        return process(input, depth + 1, system);
-    }
-    error(at, "header not found: %s", name);
-    return NULL;
+    return load_header(at, name, quote, depth, physical, parent_system);
 }
 typedef struct IfState IfState;
 struct IfState {
@@ -603,13 +624,41 @@ static Token *process(Token *list, int depth, int system) {
     current_path = parent;
     return root.next;
 }
-void option(char *s, char *arg) {
-    if (ndirs >= 128 || ndefs >= 128)
+int pp_option(char *s, int *index, int argc, char **argv) {
+    Options *list;
+    int len = 2;
+    if (!strncmp(s, "-I", 2))
+        list = &dirs[USER_DIR];
+    else if (!strncmp(s, "-D", 2) || !strncmp(s, "-U", 2))
+        list = &defs;
+    else if (!strncmp(s, "-iquote", 7)) {
+        len = 7;
+        list = &dirs[QUOTED];
+    } else if (!strncmp(s, "-isystem", 8)) {
+        len = 8;
+        list = &dirs[SYSTEM_DIR];
+    } else if (!strcmp(s, "-include") || !strcmp(s, "-imacros")) {
+        len = 8;
+        list = s[2] == 'n' ? &forced : &macro_files;
+    } else if (!strcmp(s, "-nostdinc")) {
+        no_stdinc = 1;
+        return 1;
+    } else
+        return 0;
+    if (list->count == 128)
         fail("too many preprocessor options");
-    if (s[1] == 'I')
-        dirs[ndirs++] = arg;
-    else
-        defs[ndefs++] = arg;
+    char *arg = s + len;
+    if (!*arg) {
+        if (*index + 1 == argc)
+            fail("missing option argument for %s", s);
+        arg = argv[++*index];
+    }
+    if (!*arg || strchr(arg, '\n') || strchr(arg, '\r'))
+        fail("invalid preprocessor argument");
+    if (list == &defs)
+        remove_def[list->count] = s[1] == 'U';
+    list->items[list->count++] = arg;
+    return 1;
 }
 static void builtin(char *s) {
     Token *t = tokenize("<command-line>", s);
@@ -672,9 +721,37 @@ Token *preprocess(char *file, Dependency **files) {
         builtin("__LONG_DOUBLE_64__ 1");
     builtin("__STDC_VERSION__ 201710L");
     builtin(darwin ? "__APPLE__ 1" : "__linux__ 1");
-    for (int j = 0; j < ndefs; j++) {
-        char *s = defs[j], *p = strchr(s, '=');
-        builtin(p ? fmt("%s %s", slice(s, p - s), p + 1) : fmt("%s 1", s));
+    for (int j = 0; j < defs.count; j++) {
+        char *s = defs.items[j], *p = strchr(s, '=');
+        Token *name = tokenize("<command-line>", p ? slice(s, p - s) : s);
+        if (name->kind != IDENT || reserved_macro(name))
+            error(name, "invalid or reserved command-line macro name");
+        if (remove_def[j]) {
+            if (p || name->next->kind)
+                error(name, "expected one macro name for -U");
+            undefine(name->s);
+        } else {
+            if (name->next->kind) {
+                Token *end = name->next;
+                if (!same(end, "(") || end->space)
+                    error(name, "invalid macro name for -D");
+                while (end->kind && !same(end, ")"))
+                    end = end->next;
+                if (!end->kind || end->next->kind)
+                    error(name, "invalid parameter list for -D");
+            }
+            builtin(p ? fmt("%s %s", slice(s, p - s), p + 1) : fmt("%s 1", s));
+        }
     }
-    return process(lex(file), 0, 0);
+    Token root = {0};
+    Token *tail = &root;
+    if (macro_files.count || forced.count) {
+        Token *at = tokenize("<command-line>", "#");
+        for (int i = 0; i < macro_files.count; i++)
+            load_header(at, macro_files.items[i], 1, 0, "", 0);
+        for (int i = 0; i < forced.count; i++)
+            tail = append(tail, load_header(at, forced.items[i], 1, 0, "", 0));
+    }
+    tail->next = process(lex(file), 0, 0);
+    return root.next;
 }

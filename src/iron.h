@@ -188,7 +188,7 @@ struct Dependency {
     Dependency *next, *chain;
 };
 Token *preprocess(char *file, Dependency **files);
-void option(char *s, char *arg);
+int pp_option(char *s, int *index, int argc, char **argv);
 Function *parse(Token *tokens);
 unsigned long field_mask(Type *t);
 long normalize(Type *t, unsigned long x);

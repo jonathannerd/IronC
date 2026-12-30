@@ -48,11 +48,16 @@ int main(void) {
     return BASE + SPACE + CHOSEN + EXTRA + LOCAL + X + (F(0) - where - 2);
 }
 ''')
+    rescan = Path(__file__).resolve().with_name('rescan.c')
+    run(ref, '-std=c17', rescan, '-o', 'ref-rescan')
+    run(work/'ref-rescan')
     run(ref, '-std=c17', '-Iinc', 'test.c', '-o', 'reference')
     run(work/'reference', status=42)
     for opt in ('-O0','-O1'):
         run(cc, opt, '--verify-each', '-fintegrated-as', '-Iinc', 'test.c', '-o', 'test')
         run(work/'test', status=42)
+        run(cc, opt, '--verify-each', '-fintegrated-as', rescan, '-o', 'rescan')
+        run(work/'rescan')
     run(cc, '-MM', '-Iinc', 'test.c', '-MF', 'test.d')
     assert (work/'test.d').read_text() == (
         'test.o: test.c inc/project.h inc/two\\ \\ spaces.h inc/project\\ \\ dir/value.h '
@@ -71,6 +76,13 @@ int value;
            '#if 0\n#endif extra', '#define F(x,x) x', '#define F(x,) x',
            '#define F(x) #', '#define X ## x', '#define X x ##', '#define F(x) #y',
            '#define F(x) __VA_ARGS__']
+    bad += ['#define X 42\n#define X 41',
+            '#define X(a) a\n#define X(b) b',
+            '#define X(a) a\n#define X(a,...) a',
+            '#define X 42\n#define X() 42',
+            '#define X(x) x+x\n#define X(x) x +x',
+            '#define X(x) #x\n#define X(x) %:x',
+            '#define X\n#define X 1']
     (work/'keep').write_bytes(b'old')
     for line in bad:
         (work/'invalid.c').write_text(line+'\nint value;\n')
@@ -79,5 +91,5 @@ int value;
         assert p.returncode==1 and re.search(rb'invalid.c:\d+:\d+: error:',p.stderr), (line,p)
         assert not p.stdout and (work/'keep').read_bytes()==b'old'
         assert not list(work.glob('.ironc.*'))
-    print('Header names, multiline comments, physical lines and Make rules passed,',
+    print('Macro rescanning, headers, multiline comments, physical lines and Make rules passed,',
           len(bad), 'directive diagnostics preserved output')

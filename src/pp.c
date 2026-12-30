@@ -95,15 +95,20 @@ static void undefine(char *s) {
         *p = (*p)->next;
 }
 static int parameter(Macro *m, Token *t);
-static void define(Token *at, Token *t) {
+static int same_tokens(Token *a, Token *b, int spaces) {
+    for (int first = 1; a && b; a = a->next, b = b->next, first = 0) {
+        if (a->kind != b->kind || strcmp(spelling(a), spelling(b)))
+            return 0;
+        if (spaces && !first && a->space != b->space)
+            return 0;
+    }
+    return !a && !b;
+}
+static void define(Token *at, Token *t, int command) {
     if (!t || t->kind != IDENT)
         error(at, "missing macro name");
     Macro *m = alloc(sizeof(Macro));
     m->name = t->s;
-    undefine(t->s);
-    unsigned index = name_bucket(t->s);
-    m->next = macros[index];
-    macros[index] = m;
     t = t->next;
     if (same(t, "(") && !t->space) {
         m->function = 1;
@@ -141,6 +146,20 @@ static void define(Token *at, Token *t) {
         if (!m->variadic && same(t, "__VA_ARGS__"))
             error(t, "__VA_ARGS__ requires a variadic macro");
     }
+    Macro *old = find(m->name);
+    if (old && !command) {
+        // The whitespace between replacement tokens matters for a
+        // later stringification. Its amount and leading space do not.
+        if (old->function != m->function || old->variadic != m->variadic ||
+            !same_tokens(old->params, m->params, 0) || !same_tokens(old->body, m->body, 1))
+            error(at, "incompatible redefinition of macro %s", m->name);
+        return;
+    }
+    if (old)
+        undefine(m->name);
+    unsigned index = name_bucket(m->name);
+    m->next = macros[index];
+    macros[index] = m;
 }
 static int parameter(Macro *m, Token *t) {
     int i = 0;
@@ -172,7 +191,41 @@ static Token *stringify(Token *at, Token *arg) {
     r->s = buf;
     return r;
 }
+// Hide sets are immutable. All replacement tokens can share their
+// invocation's suppressed macros until a nested call or paste splits them.
+static int hidden(Hide *set, Macro *m) {
+    for (; set; set = set->next)
+        if (set->macro == m)
+            return 1;
+    return 0;
+}
+static Hide *suppress(Hide *set, Macro *m) {
+    Hide *h = alloc(sizeof(Hide));
+    h->macro = m;
+    h->next = set;
+    return h;
+}
+static Hide *common_hide(Hide *a, Hide *b) {
+    if (a == b)
+        return a;
+    if (!a || !b)
+        return NULL;
+    Hide *result = NULL;
+    for (; a; a = a->next)
+        if (hidden(b, a->macro))
+            result = suppress(result, a->macro);
+    return result;
+}
+static Hide *merge_hide(Hide *a, Hide *b) {
+    if (!a || a == b)
+        return b;
+    for (; b; b = b->next)
+        if (!hidden(a, b->macro))
+            a = suppress(a, b->macro);
+    return a;
+}
 static Token *substitute(Macro *m, Token *at, Token **after) {
+    Hide *inherited = at->hide;
     Token **args = alloc(m->count * sizeof(Token *));
     if (m->function) {
         Token *a = (*after)->next;
@@ -202,8 +255,12 @@ static Token *substitute(Macro *m, Token *at, Token **after) {
         }
         if (!same(a, ")") || j != m->count)
             error(at, "wrong argument count for %s", m->name);
+        // A following parenthesis can come from the surrounding input.
+        // Carry only suppressions active at both ends of this invocation.
+        inherited = common_hide(inherited, a->hide);
         *after = a->next;
     }
+    Hide *disabled = suppress(inherited, m);
     Token root = {0};
     Token *tail = &root;
     int paste = 0, empty = 0;
@@ -237,6 +294,7 @@ static Token *substitute(Macro *m, Token *at, Token **after) {
             tail->s = p->s;
             tail->alternative = p->alternative;
             tail->kind = p->kind;
+            tail->hide = common_hide(tail->hide, part->hide);
             part = part->next;
         }
         empty = !part && (!paste || empty);
@@ -250,16 +308,7 @@ static Token *substitute(Macro *m, Token *at, Token **after) {
         t->line = at->line;
         t->col = at->col;
         t->bol = 0;
-        for (Hide *h = at->hide; h; h = h->next) {
-            Hide *a = alloc(sizeof(Hide));
-            a->macro = h->macro;
-            a->next = t->hide;
-            t->hide = a;
-        }
-        Hide *h = alloc(sizeof(Hide));
-        h->macro = m;
-        h->next = t->hide;
-        t->hide = h;
+        t->hide = merge_hide(t->hide, disabled);
     }
     if (root.next) {
         root.next->bol = at->bol;
@@ -351,10 +400,7 @@ static Token *expand(Token *t) {
     while (t) {
         Token *next = t->next;
         Macro *m = t->kind == IDENT ? find(t->s) : NULL;
-        for (Hide *h = t->hide; h; h = h->next)
-            if (h->macro == m)
-                m = NULL;
-        if (m && (!m->function || same(next, "("))) {
+        if (m && !hidden(t->hide, m) && (!m->function || same(next, "("))) {
             t = substitute(m, t, &next);
             continue;
         }
@@ -602,7 +648,7 @@ static Token *process(Token *list, int depth, int system) {
                     logical = decode(arg->next, 1, &len);
                 }
             } else if (same(key, "define"))
-                define(at, arg);
+                define(at, arg, 0);
             else if (same(key, "undef")) {
                 if (!arg || arg->kind != IDENT || arg->next)
                     error(at, "expected one macro name");
@@ -665,7 +711,7 @@ static void builtin(char *s) {
     Token *end = t;
     while (end->kind)
         end = end->next;
-    define(t, range(t, end));
+    define(t, range(t, end), 1);
 }
 // Capture one UTC instant per driver invocation. Arena-backed macro
 // bodies are recreated when each translation unit starts.

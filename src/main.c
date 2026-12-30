@@ -100,17 +100,110 @@ static char *startup(void) {
     return obj;
 }
 
+typedef struct {
+    int mode, user_only, phony, count, quote[128];
+    char *file, *targets[128];
+} Dependencies;
+
+static int dependency_option(Dependencies *d, char *a, int *index, int argc, char **argv) {
+    if (!strcmp(a, "-M") || !strcmp(a, "-MM")) {
+        d->mode = 1;
+        d->user_only = a[2] == 'M';
+    } else if (!strcmp(a, "-MP"))
+        d->phony = 1;
+    else if (!strncmp(a, "-MF", 3) || !strncmp(a, "-MT", 3) || !strncmp(a, "-MQ", 3)) {
+        char *arg = a + 3;
+        if (!*arg) {
+            if (*index + 1 == argc)
+                fail("missing option argument for %s", a);
+            arg = argv[++*index];
+        }
+        if (!*arg || strchr(arg, '\n') || strchr(arg, '\r'))
+            fail("invalid dependency argument");
+        if (a[2] == 'F')
+            d->file = arg;
+        else {
+            if (d->count == 128)
+                fail("too many dependency targets");
+            d->quote[d->count] = a[2] == 'Q';
+            d->targets[d->count++] = arg;
+        }
+    } else
+        return 0;
+    return 1;
+}
+
+static void make_word(FILE *stream, char *word, int target) {
+    int slashes = 0;
+    for (char *p = word; *p; p++) {
+        if (*p == '\n' || *p == '\r')
+            fail("newline in dependency path");
+        if (*p == '$')
+            fputc('$', stream);
+        if (*p == ' ' || *p == '\t' || *p == '#' || *p == ':' || (target && *p == '%')) {
+            // Preserve any backslashes immediately before this escape.
+            for (int i = 0; i <= slashes; i++)
+                fputc('\\', stream);
+        }
+        fputc(*p, stream);
+        slashes = *p == '\\' ? slashes + 1 : 0;
+    }
+    while (slashes--)
+        fputc('\\', stream);
+}
+
+static void emit_dependencies(FILE *stream, Dependencies *d, Dependency *files, char *target) {
+    if (!d->count)
+        make_word(stream, target, 1);
+    for (int i = 0; i < d->count; i++) {
+        if (i)
+            fputc(' ', stream);
+        if (d->quote[i])
+            make_word(stream, d->targets[i], 1);
+        else
+            fputs(d->targets[i], stream);
+    }
+    fputc(':', stream);
+    for (Dependency *f = files; f; f = f->next) {
+        if (d->user_only && f->system)
+            continue;
+        fputc(' ', stream);
+        make_word(stream, f->path, 0);
+    }
+    fputc('\n', stream);
+    if (d->phony)
+        for (Dependency *f = files->next; f; f = f->next) {
+            if (d->user_only && f->system)
+                continue;
+            make_word(stream, f->path, 1);
+            fputs(":\n", stream);
+        }
+}
+
+static int same_path(char *a, char *b) {
+    if (!strcmp(a, b))
+        return 1;
+    char *x = realpath(a, NULL), *y = realpath(b, NULL);
+    int same = x && y && !strcmp(x, y);
+    free(x);
+    free(y);
+    return same;
+}
+
 int main(int argc, char **argv) {
     atexit(release_arena);
 #ifdef __APPLE__
     darwin = 1;
 #endif
     atexit(cleanup);
+    Dependencies deps = {0};
     int mode = 0, count = 0, standalone = 0, libm = 0;
     char *ld = NULL;
     char *input[512], *dest = NULL;
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
+        if (dependency_option(&deps, a, &i, argc, argv))
+            continue;
         if (!strcmp(a, "-v"))
             verbose = 1;
         else if (!strcmp(a, "--linux-static")) {
@@ -175,6 +268,16 @@ int main(int argc, char **argv) {
         else
             fail("too many inputs");
     }
+    if (deps.mode == 1) {
+        if ((mode && mode != 4) || (dest && deps.file))
+            fail("incompatible dependency output options");
+        mode = 7;
+        if (deps.file)
+            dest = deps.file;
+        if (dest && !strcmp(dest, "-"))
+            dest = NULL;
+    } else if (!deps.mode && (deps.file || deps.count || deps.phony))
+        fail("missing dependency generation option");
 #ifdef IRON_COMPILE_ONLY
     integrated = 1;
     freestanding = 1;
@@ -207,25 +310,20 @@ int main(int argc, char **argv) {
         link[n++] = startup();
     } else
         n = prefix(link);
-    if (!dest && (!mode || mode == 3 || mode == 1)) {
-        dest = "a.out";
-        if (mode) {
-            char *p = strrchr(input[0], '/');
-            p = p ? p + 1 : input[0];
-            if (strlen(p) < 3)
-                fail("invalid input");
-            dest = fmt("%s.%s", slice(p, strlen(p) - 2), mode == 1 ? "s" : "o");
-        }
+    char *target = NULL;
+    if (mode == 7 || (!dest && (mode == 1 || mode == 3))) {
+        char *p = strrchr(input[0], '/');
+        p = p ? p + 1 : input[0];
+        if (strlen(p) < 3)
+            fail("invalid input");
+        target = fmt("%s.%s", slice(p, strlen(p) - 2), mode == 1 ? "s" : "o");
     }
-    for (int i = 0; i < count; i++) {
-        if (dest) {
-            char *a = realpath(input[i], NULL), *b = realpath(dest, NULL);
-            if (!strcmp(input[i], dest) || (a && b && !strcmp(a, b)))
+    if (!dest && (!mode || mode == 1 || mode == 3))
+        dest = mode ? target : "a.out";
+    if (dest)
+        for (int i = 0; i < count; i++)
+            if (same_path(input[i], dest))
                 fail("output matches input");
-            free(a);
-            free(b);
-        }
-    }
     char *final = NULL;
     if (dest) {
         char *slash = strrchr(dest, '/');
@@ -250,7 +348,12 @@ int main(int argc, char **argv) {
         // Temporary names and linker arguments must outlive all units.
         ArenaMark unit;
         mark_arena(&unit);
-        Token *tokens = preprocess(file);
+        Dependency *files = NULL;
+        Token *tokens = preprocess(file, deps.mode ? &files : NULL);
+        if (dest)
+            for (Dependency *f = files; f; f = f->next)
+                if (same_path(dest, f->path))
+                    fail("output matches input %s", f->path);
         out = path ? fopen(path, "w") : stdout;
         if (!out)
             fail("cannot open output");
@@ -258,7 +361,9 @@ int main(int argc, char **argv) {
         if (path && setvbuf(out, NULL, _IOFBF, BUFSIZ))
             fail("cannot buffer compiler output");
 #endif
-        if (mode == 4) {
+        if (mode == 7)
+            emit_dependencies(out, &deps, files, target);
+        else if (mode == 4) {
             for (Token *t = tokens; t->kind; t = t->next)
                 fprintf(out, "%s%s", t == tokens ? "" : t->bol ? "\n" : " ", spelling(t));
             fprintf(out, "\n");

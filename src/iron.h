@@ -181,7 +181,13 @@ _Noreturn void error(Token *at, char *format, ...);
 char *spelling(Token *t);
 Token *lex(char *name);
 Token *tokenize(char *name, char *p);
-Token *preprocess(char *file);
+typedef struct Dependency Dependency;
+struct Dependency {
+    char *path;
+    int system;
+    Dependency *next, *chain;
+};
+Token *preprocess(char *file, Dependency **files);
 void option(char *s, char *arg);
 Function *parse(Token *tokens);
 unsigned long field_mask(Type *t);

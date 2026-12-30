@@ -399,8 +399,33 @@ static int test_line(Token *at, Token *t) {
     tail->next->s = "";
     return pp_eval(root.next);
 }
-static Token *process(Token *list, int depth);
-static Token *include_file(Token *at, Token *args, int depth, char *physical) {
+// Keep first-use order and the actual search path. A #line directive
+// changes diagnostics only. An alias that hits a once guard still matters
+// to a build system because the alias can be retargeted independently.
+static Dependency *paths[NAME_BUCKETS], **last_path;
+static void dependency(char *path, int system) {
+    if (!last_path)
+        return;
+    while (path[0] == '.' && path[1] == '/' && path[2] && path[2] != '/')
+        path += 2;
+    unsigned h = name_bucket(path);
+    for (Dependency *d = paths[h]; d; d = d->chain) {
+        if (!strcmp(d->path, path)) {
+            if (!system)
+                d->system = 0;
+            return;
+        }
+    }
+    Dependency *d = alloc(sizeof(Dependency));
+    d->path = path;
+    d->system = system;
+    d->chain = paths[h];
+    paths[h] = d;
+    *last_path = d;
+    last_path = &d->next;
+}
+static Token *process(Token *list, int depth, int system);
+static Token *include_file(Token *at, Token *args, int depth, char *physical, int parent_system) {
     Token *a = expand(args);
     char *name = NULL;
     int quote = a && a->kind == STR && a->s[0] == '"';
@@ -428,12 +453,14 @@ static Token *include_file(Token *at, Token *args, int depth, char *physical) {
         if (!f)
             continue;
         fclose(f);
+        int system = name[0] != '/' && (i == ndirs || (i < 0 && parent_system));
+        dependency(path, system);
         if (included_once(path, 0))
             return NULL;
         Token *input = lex(path);
         for (Token *p = input; p; p = p->next)
             p->origin = at;
-        return process(input, depth + 1);
+        return process(input, depth + 1, system);
     }
     error(at, "header not found: %s", name);
     return NULL;
@@ -450,7 +477,7 @@ static void remap(Token *t, int delta, char *logical) {
     if (logical)
         t->file = logical;
 }
-static Token *process(Token *list, int depth) {
+static Token *process(Token *list, int depth, int system) {
     char *parent = current_path;
     current_path = list->file;
     Token root = {0};
@@ -536,7 +563,7 @@ static Token *process(Token *list, int depth) {
             else if (same(key, "undef") && arg)
                 undefine(arg->s);
             else if (same(key, "include"))
-                tail = append(tail, include_file(at, arg, depth, physical));
+                tail = append(tail, include_file(at, arg, depth, physical, system));
             else if (same(key, "pragma"))
                 pragma(at, arg);
             else if (same(key, "error"))
@@ -597,7 +624,12 @@ static void date_macros(void) {
     builtin(fmt("__DATE__ \"%s %2d %04d\"", months[t->tm_mon], t->tm_mday, 1900 + t->tm_year));
     builtin(fmt("__TIME__ \"%02d:%02d:%02d\"", t->tm_hour, t->tm_min, t->tm_sec));
 }
-Token *preprocess(char *file) {
+Token *preprocess(char *file, Dependency **files) {
+    last_path = files;
+    if (files) {
+        memset(paths, 0, sizeof paths);
+        dependency(file, 0);
+    }
     memset(macros, 0, sizeof macros);
     memset(once, 0, sizeof once);
     have_once = 0;
@@ -620,5 +652,5 @@ Token *preprocess(char *file) {
         char *s = defs[j], *p = strchr(s, '=');
         builtin(p ? fmt("%s %s", slice(s, p - s), p + 1) : fmt("%s 1", s));
     }
-    return process(lex(file), 0);
+    return process(lex(file), 0, 0);
 }

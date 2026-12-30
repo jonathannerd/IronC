@@ -33,7 +33,7 @@ struct Entry {
 static Entry *defined[1024];
 static Buffer image;
 static int memory_end;
-static int tls_start, tls_size, tls_align;
+static int tls_start, tls_filesz, tls_size, tls_align;
 static char *pending;
 static void cleanup(void) {
     if (pending)
@@ -92,7 +92,7 @@ static void parse_object(Input *f) {
             fail("%s: section too large", path);
         if (s->kind != NOBITS)
             bounds(f, s->start, s->size);
-        else if ((s->flags & (1024 | 3)) == 3)
+        else if ((s->flags & 3) == 3)
             s->zero_fill = 1;
         if (s->kind == SYMS) {
             if (f->symtab || s->size % 24 || get(f, p + 56, 8) != 24)
@@ -126,22 +126,29 @@ static void parse_object(Input *f) {
         get(f, f->strings->start + f->strings->size - 1, 1))
         fail("%s: invalid string table", path);
 }
-static void layout(Input *inputs, int group) {
+enum { READ_ONLY, WRITABLE, TLS_INIT, ZERO_DATA, TLS_ZERO };
+static int layout_group(Section *s) {
+    if (s->flags & 1024)
+        return s->zero_fill ? TLS_ZERO : TLS_INIT;
+    if (s->zero_fill)
+        return ZERO_DATA;
+    return (s->flags & 1) ? WRITABLE : READ_ONLY;
+}
+static int layout(Input *inputs, int group, int end) {
     for (Input *f = inputs; f; f = f->next) {
         for (int j = 1; j < f->count; j++) {
             Section *s = &f->sections[j];
-            int kind = s->zero_fill ? 3 : (s->flags & 1024) ? 2 : (s->flags & 1);
-            if (!(s->flags & 2) || kind != group)
+            if (!(s->flags & 2) || layout_group(s) != group)
                 continue;
             if (!s->align)
                 s->align = 1;
             if (s->align < 1 || s->align > PAGE || (s->align & (s->align - 1)))
                 fail("%s: invalid alignment", f->path);
             if (s->zero_fill) {
-                s->offset = align_up(memory_end, s->align);
+                s->offset = align_up(end, s->align);
                 if (s->size > 120000000 - s->offset)
                     fail("%s: zero-filled image exceeds size limit", f->path);
-                memory_end = s->offset + s->size;
+                end = s->offset + s->size;
                 continue;
             }
             if (s->flags & 4) {
@@ -156,10 +163,10 @@ static void layout(Input *inputs, int group) {
                 append_data(&image, f->bytes + s->start, s->size);
         }
     }
+    return end;
 }
-// Lay out one contiguous initialization image. Zero-filled input sections
-// for thread-local storage remain materialized. Round the end to the alignment
-// used by the startup code so TPOFF is measured from the thread pointer.
+// Only initialized bytes belong to the file template. The per-thread
+// mapping extends it with zeroes. TPOFF is relative to its aligned end.
 static void layout_tls(Input *files) {
     for (Input *f = files; f; f = f->next)
         for (int j = 1; j < f->count; j++) {
@@ -177,9 +184,12 @@ static void layout_tls(Input *files) {
         return;
     pad(&image, tls_align);
     tls_start = image.len;
-    layout(files, 2);
-    pad(&image, tls_align);
-    tls_size = image.len - tls_start;
+    layout(files, TLS_INIT, 0);
+    tls_filesz = image.len - tls_start;
+    // These addresses are used only for TLS-relative displacements. The
+    // next ordinary section can start immediately after the file bytes.
+    int end = layout(files, TLS_ZERO, image.len);
+    tls_size = align_up(end - tls_start, tls_align);
 }
 static char *symbol_name(Input *f, long pos) {
     long n = get(f, pos, 4);
@@ -586,7 +596,7 @@ static void executable(long entry, int data, char *path) {
     segment(&h, 1, 5, 0, data, data);
     segment(&h, 1, 6, data, image.len - data, memory_end - data);
     if (tls_size)
-        segment(&h, 7, 4, tls_start, tls_size, tls_size);
+        segment(&h, 7, 4, tls_start, tls_filesz, tls_size);
     segment(&h, 0x6474e551, 6, 0, 0, 0);
     memcpy(image.data, h.data, h.len);
     save_buffer(path, &image, 1);
@@ -642,16 +652,15 @@ int main(int argc, char **argv) {
         return 0;
     }
     write_le(&image, 0, PAGE);
-    layout(files, 0);
+    layout(files, READ_ONLY, 0);
     pad(&image, PAGE);
     int data = image.len;
-    layout(files, 1);
+    layout(files, WRITABLE, 0);
     layout_tls(files);
     for (Input *f = files; f; f = f->next)
         collect(f);
     prepare_got(files);
-    memory_end = image.len;
-    layout(files, 3);
+    memory_end = layout(files, ZERO_DATA, image.len);
     bind_addresses();
     for (Input *f = files; f; f = f->next)
         relocate(f);

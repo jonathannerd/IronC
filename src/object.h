@@ -23,8 +23,8 @@ struct Fix {
     Fix *next;
 };
 struct Object {
-    Buffer sections[5];
-    int section, align[5], uses_tls, uses_bss;
+    Buffer sections[6];
+    int section, align[6], uses_tls, uses_bss, uses_tbss;
     Name *names, *bucket[1024];
     Fix *fixups;
 };
@@ -33,6 +33,7 @@ enum {
     DATA = 2,
     TDATA = 3,
     BSS = 4,
+    TBSS = 5,
     SHN_COMMON = 0xfff2,
     ABS64 = 1,
     PC32 = 2,

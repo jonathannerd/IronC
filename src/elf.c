@@ -40,7 +40,7 @@ static int string_at(Buffer *strings, char *s) {
 }
 // Keep section indexes stable in ordinary objects. When present, the TLS
 // template and its relocations follow the seven regular ELF sections.
-// Optional BSS comes last and adds no bytes to the section contents.
+// Optional BSS and TBSS come last and add no file-backed contents.
 enum {
     REL_TEXT = 3,
     REL_DATA = 4,
@@ -50,18 +50,19 @@ enum {
     TLS_SECTION = 8,
     REL_TLS = 9
 };
-static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index) {
+static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index, int tbss_index) {
     write_le(b, sym->stroff, 4);
-    if (sym->tls && sym->section && sym->section != TDATA)
+    if (sym->tls && sym->section && sym->section != TDATA && sym->section != TBSS)
         fail("TLS reference to ordinary symbol %s", sym->s);
     int binding = sym->weak ? 2 : global;
     int kind = sym->tls ? 6 : sym->section == SHN_COMMON ? 1 : 0;
     write_le(b, (binding << 4) | kind, 1);
     write_le(b, 0, 1);
     write_le(b,
-             sym->section == TDATA ? TLS_SECTION
-             : sym->section == BSS ? bss_index
-                                   : sym->section,
+             sym->section == TDATA  ? TLS_SECTION
+             : sym->section == BSS  ? bss_index
+             : sym->section == TBSS ? tbss_index
+                                    : sym->section,
              2);
     write_le(b, sym->offset, 8);
     write_le(b, sym->common_size, 8);
@@ -114,6 +115,8 @@ void write_object(Object *o, char *dest) {
     }
     int bss_index = o->uses_tls ? REL_TLS + 1 : STACK + 1;
     int bn = o->uses_bss ? string_at(&strings, ".bss") : 0;
+    int tbss_index = bss_index + o->uses_bss;
+    int tbn = o->uses_tbss ? string_at(&strings, ".tbss") : 0;
     write_le(&symbols, 0, 24);
     int index = 1, locals = 0;
     for (int global = 0; global <= 1; global++) {
@@ -122,7 +125,7 @@ void write_object(Object *o, char *dest) {
                 continue;
             s->index = index++;
             s->stroff = string_at(&strings, s->s);
-            symbol_entry(&symbols, s, global, bss_index);
+            symbol_entry(&symbols, s, global, bss_index, tbss_index);
         }
         if (!global)
             locals = index;
@@ -178,7 +181,7 @@ void write_object(Object *o, char *dest) {
         append_data(&body, tlsrel.data, tlsrel.len);
     }
     int end = 64 + body.len;
-    header(&head, end, bss_index + o->uses_bss);
+    header(&head, end, tbss_index + o->uses_tbss);
     write_le(&body, 0, 64);
     section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
     section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
@@ -194,6 +197,9 @@ void write_object(Object *o, char *dest) {
     if (o->uses_bss)
         section(&body, bn, 8, 3, align_up(end, o->align[BSS]), o->sections[BSS].len, 0, 0,
                 o->align[BSS], 0);
+    if (o->uses_tbss)
+        section(&body, tbn, 8, 0x403, align_up(end, o->align[TBSS]), o->sections[TBSS].len, 0, 0,
+                o->align[TBSS], 0);
     FILE *f = fopen(dest, "wb");
     if (!f || fwrite(head.data, 1, head.len, f) != (size_t)head.len ||
         fwrite(body.data, 1, body.len, f) != (size_t)body.len || fclose(f))

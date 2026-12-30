@@ -49,7 +49,12 @@ with tempfile.TemporaryDirectory() as tmp:
                 return data[start:data.index(b'\0',start)].decode()
             names = {string(strings,s[0]):i for i,s in enumerate(sections)}
             tls = names[".tdata"]
-            assert sections[tls][2]==0x403
+            assert sections[tls][1:3]==(1,0x403)
+            tbss = names.get(".tbss")
+            if src=="tls_data.c":
+                assert tbss and sections[tbss][1:3]==(8,0x403)
+                assert sections[tbss][5]>=5007 and sections[tbss][8]==16
+                assert sections[tls][5]<64 and len(data)<4096
             sym = sections[names[".symtab"]]
             entries = [struct.unpack_from("<IBBHQQ",data,i)
                        for i in range(sym[4],sym[4]+sym[5],24)]
@@ -59,10 +64,14 @@ with tempfile.TemporaryDirectory() as tmp:
                 _,kind,idx,addend = struct.unpack_from("<QIIq",data,i)
                 if kind == 23:
                     n,info,_,section,_,_ = entries[idx]
-                    assert info&15==6 and section in (0,tls) and addend==0
+                    assert info&15==6 and section in (0,tls,tbss) and addend==0
                     targets.add(string(sym[6],n))
             assert "counter" in targets and "private_value" in targets
             if src=="tls_data.c":
-                assert sections[tls][8]==16
+                assert sections[tls][8]>=8
+                locations={string(sym[6],n):section for n,info,_,section,_,_ in entries
+                           if info&15==6}
+                assert locations["large"]==tbss
+                assert locations["counter"]==locations["shared_address"]==tls
                 assert sections[names[".rela.tdata"]][5]==24
             print(src,opt,"TLS template, symbols and TPOFF32 relocations passed")

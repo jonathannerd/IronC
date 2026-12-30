@@ -35,7 +35,7 @@ def run(*args, error=None):
     else:
         assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(args,p)
 
-def execute(path,context=False):
+def execute(path,context=False,pure=False):
     elf=path.read_bytes()
     phoff=struct.unpack_from("<Q",elf,32)[0]
     size,count=struct.unpack_from("<HH",elf,54)
@@ -43,10 +43,12 @@ def execute(path,context=False):
     tls,=[s for s in segments if s[0]==7]
     kind,flags,off,addr,_,filesz,memsz,align=tls
     assert not flags&1 and filesz<=memsz and off+filesz<=len(elf) and addr%align==0,tls
-    if context:
-        assert 0<memsz<=128 and align<=16
+    if pure:
+        assert filesz==0 and memsz>=8388611 and align>=16 and len(elf)<65536,tls
+    elif context:
+        assert filesz==0 and 0<memsz<=128 and align<=16
     else:
-        assert memsz>5003 and align>=16
+        assert 0<filesz<128 and memsz-filesz>=5003 and align>=16,tls
     run(*prefix,path,"one","two")
 
 with tempfile.TemporaryDirectory(dir=build) as folder:
@@ -79,6 +81,33 @@ with tempfile.TemporaryDirectory(dir=build) as folder:
             execute(path,True)
             count+=1
         print(opt, len(pairs)*len(linkers),"TLS programs and",len(linkers),"context switches passed")
+    # Exercise all-zero PT_TLS with no initialized thread bytes at all.
+    (work/"tail.c").write_text("""
+_Thread_local _Alignas(16) volatile unsigned char space[8388611];
+int main(void) {
+    if ((unsigned long)space % 16 || space[0] || space[8388610]) return 1;
+    for (int i=0; i<8388611; i+=4096) if (space[i]) return 2;
+    space[8388610]=42;
+    return space[8388610]!=42;
+}
+""")
+    run(build/"iron-as",root/"runtime/start.s","-o","start.o")
+    pure=0
+    for opt in ("-O0","-O1"):
+        for mode,tools in modes.items():
+            run(*tools,opt,"-c","tail.c","-o","tail.o")
+            assert (work/"tail.o").stat().st_size<8192
+            for linker in linkers:
+                path=work/f"tail-{linker.name}-{mode}{opt}"
+                run(linker,"start.o","tail.o","-o",path)
+                execute(path,pure=True)
+                pure+=1
+    for op in (".byte 1",".quad trash","ret",".zero -1",".zero 100000000\n.zero 1"):
+        (work/"bad.s").write_text('.section .tbss,"awT",@nobits\ntrash:\n'+op+'\n')
+        (work/"keep").write_bytes(b"preserved")
+        run(build/"iron-as","bad.s","-o","keep",error=b"bad.s:")
+        assert (work/"keep").read_bytes()==b"preserved"
+    print(pure, "zero-file-size TLS runs and five rejected directives passed")
     # A TLS definition cannot satisfy an ordinary data reference or vice versa.
     for i,(declaration,definition) in enumerate([("extern int", "_Thread_local int"),
                                                ("extern _Thread_local int","int")]):

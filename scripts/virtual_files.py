@@ -63,7 +63,10 @@ class VirtualFiles:
                 if name in self.dirs: return -17
                 self.dirs.add(name)
             elif n==84:
+                if name not in self.dirs: return -2
                 self.dirs.remove(name)
+            elif n==87 and name in self.dirs:
+                return -21
             elif name not in self.files:
                 return -2
             elif n==82:
@@ -85,6 +88,7 @@ class VirtualFiles:
         name,pos,flags,file=self.fd[a]
         if n==8:
             offset=b if b<2**63 else b-2**64
+            if c>2: return -22
             new=(0,pos,len(file))[c]+offset
             if new<0 or new>32*1024*1024: return -22
             self.fd[a][1]=new

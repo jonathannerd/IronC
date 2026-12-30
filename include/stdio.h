@@ -21,6 +21,16 @@ int ferror(FILE *);
 long ftell(FILE *);
 int fseek(FILE *, long, int);
 void rewind(FILE *);
+#ifdef __APPLE__
+typedef long fpos_t;
+#else
+typedef struct {
+    long offset;
+    unsigned long state;
+} fpos_t;
+#endif
+int fgetpos(FILE *, fpos_t *);
+int fsetpos(FILE *, const fpos_t *);
 size_t fread(void *, size_t, size_t, FILE *);
 size_t fwrite(const void *, size_t, size_t, FILE *);
 int fprintf(FILE *, const char *, ...);
@@ -30,6 +40,7 @@ int vfprintf(FILE *, const char *, va_list);
 int vsnprintf(char *, size_t, const char *, va_list);
 int putchar(int);
 int fputc(int, FILE *);
+int putc(int, FILE *);
 int fputs(const char *, FILE *);
 int puts(const char *);
 int scanf(const char *, ...);

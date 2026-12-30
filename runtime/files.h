@@ -5,7 +5,7 @@ void __iron_flush_streams(void);
 struct _FILE {
     int fd;
     int failed, eof;
-    int start, end;
+    int start, end, pushed;
     int writable, append;
     char *output;
     size_t used, capacity;

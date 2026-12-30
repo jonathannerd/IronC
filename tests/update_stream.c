@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <stdio.h>
 #include <string.h>
+#include <stdlib.h>
 
 int main(void) {
     FILE *a = tmpfile(), *b = tmpfile();
@@ -40,5 +41,26 @@ int main(void) {
     if (fopen("record", "w++") || errno != EINVAL || fopen("record", "rx") ||
         fopen("record", "abb") || fopen("record", ""))
         return 10;
+    f = fopen("record", "r");
+    fpos_t pos;
+    if (!f || fgetc(f) != 'a' || ungetc(EOF, f) != EOF || ungetc(255, f) != 255 ||
+        ftell(f) || ungetc('q', f) != EOF || fgetpos(f, &pos))
+        return 11;
+    unsigned char bytes[4];
+    if (fread(bytes, 2, 2, f) != 2 || bytes[0] != 255 || memcmp(bytes + 1, "bZd", 3) ||
+        ftell(f) != 4 || ungetc(0, f) || fseek(f, 0, SEEK_CUR) || fgetc(f) != 'd')
+        return 12;
+    if (fseek(f, 0, SEEK_END) || fgetc(f) != EOF || !feof(f) ||
+        ungetc(0, f) || feof(f) || ftell(f) != 5 || getc(f) || getc(f) != EOF)
+        return 13;
+    if (ungetc('X', f) != 'X' || fsetpos(f, &pos) || getc(f) != 'a' || fclose(f))
+        return 14;
+    char dir[] = "folder.XXXXXX";
+    if (!mkdtemp(dir) || remove(dir) || !remove(dir) || errno != ENOENT)
+        return 15;
+    f = fopen("gone", "w+");
+    if (!f || putc('x', f) != 'x' || remove("gone") || fseek(f, 0, SEEK_SET) ||
+        getc(f) != 'x' || fclose(f))
+        return 16;
     return 0;
 }

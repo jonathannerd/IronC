@@ -166,6 +166,11 @@ size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
         return 0;
     size_t done = 0, left = size * n;
     char *dst = ptr;
+    if (f->pushed) {
+        dst[done++] = f->pushed - 1;
+        f->pushed = 0;
+        left--;
+    }
     while (left) {
         size_t pending = f->end - f->start;
         if (pending) {
@@ -195,8 +200,16 @@ size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
     }
     return done / size;
 }
+int ungetc(int c, FILE *f) {
+    if (c == EOF || f->pushed)
+        return EOF;
+    // Zero denotes an empty slot, leaving all 256 byte values usable.
+    f->pushed = 1 + (unsigned char)c;
+    f->eof = 0;
+    return (unsigned char)c;
+}
 int fgetc(FILE *f) {
-    if (f->start < f->end)
+    if (!f->pushed && f->start < f->end)
         return f->input[f->start++];
     unsigned char c;
     return fread(&c, 1, 1, f) == 1 ? c : EOF;
@@ -256,32 +269,58 @@ int fputc(int c, FILE *f) {
     unsigned char ch = c;
     return fwrite(&ch, 1, 1, f) == 1 ? ch : EOF;
 }
+int putc(int c, FILE *f) {
+    return fputc(c, f);
+}
 int fputs(const char *text, FILE *f) {
     size_t len = strlen(text);
     return fwrite(text, 1, len, f) == len ? 0 : EOF;
+}
+static long unread(FILE *f) {
+    return f->end - f->start + (f->pushed != 0);
 }
 long ftell(FILE *f) {
     long value = lseek(f->fd, 0, SEEK_CUR);
     if (value < 0 || value > LONG_MAX - (long)f->used)
         return -1;
-    return value + (long)f->used - (f->end - f->start);
+    return value + (long)f->used - unread(f);
 }
 int fseek(FILE *f, long offset, int whence) {
     if (fflush(f))
         return -1;
     if (whence == SEEK_CUR) {
-        if (offset < LONG_MIN + (f->end - f->start))
+        if (offset < LONG_MIN + unread(f))
             return -1;
-        offset -= f->end - f->start;
+        offset -= unread(f);
     }
     if (lseek(f->fd, offset, whence) < 0)
         return -1;
-    f->start = f->end = f->eof = 0;
+    f->start = f->end = f->pushed = f->eof = 0;
     return 0;
+}
+int fgetpos(FILE *f, fpos_t *pos) {
+    long offset = ftell(f);
+    if (offset < 0)
+        return -1;
+    pos->offset = offset;
+    pos->state = 0;
+    return 0;
+}
+int fsetpos(FILE *f, const fpos_t *pos) {
+    return fseek(f, pos->offset, SEEK_SET);
 }
 void rewind(FILE *f) {
     fseek(f, 0, SEEK_SET);
     clearerr(f);
+}
+
+int remove(const char *path) {
+    int rc = unlink(path);
+    if (rc == -21) // Linux EISDIR
+        rc = rmdir(path);
+    if (rc < 0)
+        errno = -rc;
+    return rc < 0 ? -1 : 0;
 }
 
 static int temporary(char *path, int dir) {

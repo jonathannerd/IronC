@@ -6,7 +6,7 @@
 #include <unistd.h>
 
 #include "files.h"
-static FILE standard[3] = {{0}, {1}, {2}};
+static FILE standard[3] = {{0}, {.fd = 1, .writable = 1}, {.fd = 2, .writable = 1}};
 FILE *stdin = &standard[0], *stdout = &standard[1], *stderr = &standard[2];
 
 typedef struct {

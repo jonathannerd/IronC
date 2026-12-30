@@ -14,10 +14,10 @@ long __iron_random(void *, size_t, unsigned);
 long __iron_mkdir(char *, int);
 long __iron_readlink(const char *, char *, size_t);
 
-// Regular output files can opt into full buffering. Unbuffered streams
-// keep diagnostics and the small syscall-only startup path immediate.
+// Only streams with pending output potential belong in this list.
+// Output is unbuffered by default, including the standard streams.
 static FILE *buffered;
-static size_t write_bytes(FILE *f, const char *src, size_t n) {
+static size_t write_bytes(FILE *f, const unsigned char *src, size_t n) {
     size_t done = 0;
     while (done < n) {
         long result = write(f->fd, src + done, n - done);
@@ -39,10 +39,10 @@ int fflush(FILE *f) {
     }
     if (!f->used)
         return 0;
-    size_t done = write_bytes(f, f->output, f->used);
+    size_t done = write_bytes(f, f->buffer, f->used);
     f->used -= done;
     if (f->used) {
-        memmove(f->output, f->output + done, f->used);
+        memmove(f->buffer, f->buffer + done, f->used);
         return EOF;
     }
     return 0;
@@ -51,28 +51,38 @@ void __iron_flush_streams(void) {
     fflush(NULL);
 }
 static void unregister_file(FILE *f) {
-    if (!f->output)
+    if (!f->buffer)
         return;
-    FILE **p = &buffered;
-    while (*p && *p != f)
-        p = &(*p)->next;
-    if (*p)
-        *p = f->next;
-    f->output = NULL;
-    f->capacity = 0;
+    if (f->writable) {
+        FILE **p = &buffered;
+        while (*p && *p != f)
+            p = &(*p)->next;
+        if (*p)
+            *p = f->next;
+    }
+    f->buffer = NULL;
+    f->capacity = f->used = 0;
+    f->next = NULL;
 }
 int setvbuf(FILE *f, char *buf, int mode, size_t n) {
-    if (!f->writable || (mode != _IOFBF && mode != _IONBF) ||
-        (mode == _IOFBF && (!n || n > LONG_MAX)) || fflush(f))
+    if ((mode != _IOFBF && mode != _IOLBF && mode != _IONBF) ||
+        (mode != _IONBF && (n > LONG_MAX || (buf && !n))) || f->start != f->end || f->pushed ||
+        fflush(f))
         return -1;
     unregister_file(f);
-    if (mode == _IOFBF) {
-        f->output = buf ? buf : (char *)f->input;
-        f->capacity = !buf && n > sizeof f->input ? sizeof f->input : n;
-        f->next = buffered;
-        buffered = f;
+    f->mode = mode;
+    if (mode != _IONBF) {
+        f->buffer = buf ? (unsigned char *)buf : f->input;
+        f->capacity = !buf && (!n || n > sizeof f->input) ? sizeof f->input : n;
+        if (f->writable) {
+            f->next = buffered;
+            buffered = f;
+        }
     }
     return 0;
+}
+void setbuf(FILE *f, char *buf) {
+    setvbuf(f, buf, buf ? _IOFBF : _IONBF, BUFSIZ);
 }
 
 static int open_flags(const char *mode) {
@@ -166,6 +176,8 @@ size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
         return 0;
     size_t done = 0, left = size * n;
     char *dst = ptr;
+    unsigned char *buffer = f->buffer ? f->buffer : f->input;
+    size_t capacity = f->mode == _IONBF ? 0 : f->buffer ? f->capacity : sizeof f->input;
     if (f->pushed) {
         dst[done++] = f->pushed - 1;
         f->pushed = 0;
@@ -175,14 +187,18 @@ size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
         size_t pending = f->end - f->start;
         if (pending) {
             size_t take = left < pending ? left : pending;
-            memcpy(dst + done, f->input + f->start, take);
+            memcpy(dst + done, buffer + f->start, take);
             f->start += take;
             left -= take;
             done += take;
             continue;
         }
-        int small = left < sizeof f->input;
-        long got = small ? read(f->fd, f->input, sizeof f->input) : read(f->fd, dst + done, left);
+        if (f->mode == _IONBF || f->mode == _IOLBF)
+            for (FILE *p = buffered; p; p = p->next)
+                if (p->mode == _IOLBF && p->used)
+                    fflush(p);
+        int small = left < capacity;
+        long got = small ? read(f->fd, buffer, capacity) : read(f->fd, dst + done, left);
         if (got <= 0) {
             if (got < 0)
                 f->failed = 1;
@@ -210,7 +226,7 @@ int ungetc(int c, FILE *f) {
 }
 int fgetc(FILE *f) {
     if (!f->pushed && f->start < f->end)
-        return f->input[f->start++];
+        return (f->buffer ? f->buffer : f->input)[f->start++];
     unsigned char c;
     return fread(&c, 1, 1, f) == 1 ? c : EOF;
 }
@@ -241,25 +257,34 @@ char *fgets(char *buf, int n, FILE *f) {
 size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
     if (!size || !n || n > SIZE_MAX / size)
         return 0;
-    const char *src = ptr;
+    if (!f->writable) {
+        f->failed = 1;
+        return 0;
+    }
+    const unsigned char *src = ptr;
     // The kernel enforces O_APPEND on actual writes. Account for a
     // pending buffered append in ftell even after an intervening seek.
-    if (f->append && f->output && !f->used)
+    if (f->append && f->buffer && !f->used)
         lseek(f->fd, 0, SEEK_END);
     size_t bytes = size * n, done = 0;
-    if (!f->output)
+    if (!f->buffer)
         return write_bytes(f, src, bytes) / size;
     while (done < bytes) {
         size_t remaining = bytes - done;
-        if (!f->used && remaining >= f->capacity) {
+        if (f->mode != _IOLBF && !f->used && remaining >= f->capacity) {
             done += write_bytes(f, src + done, remaining);
             break;
         }
         size_t space = f->capacity - f->used;
         size_t take = remaining < space ? remaining : space;
-        memcpy(f->output + f->used, src + done, take);
+        // Never write a partial line past the last newline just because
+        // the caller supplied a large block in one fwrite.
+        const unsigned char *newline = f->mode == _IOLBF ? memchr(src + done, '\n', take) : NULL;
+        if (newline)
+            take = newline - (src + done) + 1;
+        memcpy(f->buffer + f->used, src + done, take);
         f->used += take;
-        if (f->used == f->capacity && fflush(f))
+        if ((newline || f->used == f->capacity) && fflush(f))
             break;
         done += take;
     }

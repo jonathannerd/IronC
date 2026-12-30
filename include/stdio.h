@@ -61,6 +61,7 @@ int remove(const char *);
 #define _IOFBF 0
 #define _IOLBF 1
 #define _IONBF 2
+void setbuf(FILE *, char *);
 int setvbuf(FILE *, char *, int, size_t);
 int fileno(FILE *);
 int getc(FILE *);

@@ -33,6 +33,20 @@ class Sink(VirtualFiles):
                 c=min(c,37)
         return super().syscall(cpu,n,a,b,c)
 
+class Trace(VirtualFiles):
+    def __init__(self):
+        super().__init__({})
+        self.chunks = {}
+        self.read_sizes = []
+
+    def syscall(self,cpu,n,a,b,c):
+        if n == 1:
+            name = self.fd[a][0] if a >= 3 else a
+            self.chunks.setdefault(name, []).append(bytes(cpu.mem_read(b,c)))
+        if n == 0:
+            self.read_sizes.append(c)
+        return super().syscall(cpu,n,a,b,c)
+
 with tempfile.TemporaryDirectory(dir=build) as tmp:
     for level in ("-O0","-O1"):
         exe=Path(tmp)/level
@@ -57,6 +71,18 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 assert not fs.fd
                 assert fs.files["/work/a"]==(b"" if mode=="close" else b"ABCDEFGH")
             print(level,mode,fs.writes,"write calls, output verified")
+
+        compile_one(root/"tests/line_stream.c")
+        fs=Trace()
+        status=emulate(exe,["lines"],fs=fs)
+        assert (status,fs.stdout,fs.stderr)==(0,b"one!2\ntail",b"err\nmore"),(level,status,fs.chunks)
+        assert fs.chunks=={
+            1:[b"one!2\n", b"tail"], 2:[b"err\n",b"more"],
+            "/work/log":[b"a\n",b"b\n",b"1234567",b"8\xffx\n",b"pending",b"!"],
+            "/work/buffer":[b"AB",b"C",b"D"]
+        },fs.chunks
+        assert not fs.fd and fs.read_sizes==[1,1]+[3]*9,(fs.fd,fs.read_sizes)
+        print(level,"redirected standard streams, line buffering and input buffer sizes passed")
 
         compile_one(root/"tests/update_stream.c")
         fs=Sink("normal")

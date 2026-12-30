@@ -57,7 +57,7 @@ def verify(stage):
            ('tests/sorting.c',0,b''), ('tests/qualifiers.c',0,b''), ('tests/calendar.c',0,b''),
            ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''),
            ('tests/update_stream.c',0,b''), ('tests/alignment.c',0,b''),
-           ('tests/scan.c',0,b'')]
+           ('tests/scan.c',0,b''), ('tests/line_stream.c',0,b'one!2\ntail')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()
@@ -80,7 +80,8 @@ def verify(stage):
             path_out.write_bytes(data)
             fs=VirtualFiles({})
             rc=emulate(path_out,[path_out.name],fs=fs)
-            assert (rc,fs.stdout,fs.stderr)==(want,output,b''),(src,opt,rc,fs.stdout,fs.stderr)
+            expected_error = b"err\nmore" if path=="tests/line_stream.c" else b""
+            assert (rc,fs.stdout,fs.stderr)==(want,output,expected_error),(src,opt,rc,fs.stdout,fs.stderr)
     fs=VirtualFiles({'bad.c':b'int main(void){return 8}', 'unit.o':b'preserved'})
     rc=emulate(stage/'ironc',['ironc','-c','bad.c','-o','unit.o'],fs=fs)
     assert rc==1 and b'bad.c:1:' in fs.stderr and fs.files['/work/unit.o']==b'preserved'

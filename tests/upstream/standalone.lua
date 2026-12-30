@@ -19,7 +19,11 @@ assert(debug.traceback("demo"):match("stack traceback"))
 package.preload.answer = function() return { value = 42 } end
 assert(require("answer").value == 42)
 local w = assert(io.open("module.lua", "w"))
+assert(w:setvbuf("line", 64))
 assert(w:write("return function(x) return x * 2 end\n"))
+local reader = assert(io.open("module.lua", "r"))
+assert(reader:read("l") == "return function(x) return x * 2 end")
+assert(reader:close())
 assert(w:close())
 package.path = "./?.lua"
 local twice = require("module")

@@ -22,6 +22,19 @@ for j,(canonical,spelling) in enumerate(spellings):
     source.append(f'_Static_assert(_Generic((T{j} *)0, {canonical} *: 1, default: 0), "T{j}");')
 source.append('''
 #include <stddef.h>
+struct Later;
+static struct Later (*forward);
+struct Later {int value;};
+_Static_assert(sizeof(*forward)==4, "forward tag");
+typedef int Sequence[];
+static Sequence one = {3}, two = {4,5};
+static int (grid[3])[2] = {{0,1},{2,3},{4,5}};
+static int ((nested[2])[3])[4];
+_Static_assert(sizeof(one)==4 && sizeof(two)==8, "independent bounds");
+_Static_assert(sizeof(grid)==24 && sizeof(nested)==96, "array parentheses");
+static int invoke(int (int), int);
+static int invoke(int operation(int), int input) {return operation(input);}
+static int twice(int x) {return x*2;}
 struct Layout {
     char head;
     int _Alignas(8) first;
@@ -37,7 +50,11 @@ static int inspect(int n) {
     _Alignas(int[n++]) int x;
     _Static_assert(_Alignof(int[n++][2])==4, "unevaluated");
     struct Chain child = {1,0,42}, top = {2,&child,0};
-    return n!=3 || (unsigned long)&c%8 || (unsigned long)&x%4 ||
+    Sequence a={42}, b={6,7,8};
+    int (v[2])[n++];
+    v[1][2]=40;
+    return n!=4 || sizeof(v)!=24 || v[1][2]!=40 || sizeof(a)!=4 || sizeof(b)!=12 ||
+        b[1]!=7 || invoke(twice,grid[2][1])!=10 || two[1]!=5 || (unsigned long)&c%8 || (unsigned long)&x%4 ||
         sizeof(*top.next)!=sizeof(top) || top.next->tail!=42;
 }
 typedef void Nothing;
@@ -77,6 +94,9 @@ cases += ['_Alignas(void) int x;', '_Alignas(int[]) int x;', '_Alignas(int(void)
           '_Alignas(0.0) int x;', 'struct A {int a; _Alignas(struct A) int b;};',
           'struct A {int a; const struct A b;};', 'struct A {int static member;};',
           'struct A {int inline member;};', 'struct A {int _Thread_local member;};']
+
+cases += ['typedef int A[]; A x={1}; _Static_assert(sizeof(A)==4,"complete");',
+          'int (bad[3])(void);', 'struct F; struct F (invalid[2]);', 'void (invalid[2]);']
 
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)

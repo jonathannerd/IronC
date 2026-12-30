@@ -174,6 +174,7 @@ static Symbol *bind_local(Token *name, Type *t, Symbol *s) {
     return s;
 }
 static Node *expr(int min);
+static Node *num(long val, Type *t);
 static Node *statement(void);
 static Type *declarator(Type *base, Token **name);
 static int typename_start(void) {
@@ -418,6 +419,24 @@ static int fixed_bound(Node *x) {
         return fixed_bound(x->a) && fixed_bound(x->b);
     return 0;
 }
+static Type *array_suffix(Type *inner, Node *length, int n, int flags, int star) {
+    if ((!inner->size && !inner->bound && !inner->star) || inner->flexible)
+        error(tok, "invalid array element");
+    Type *t;
+    if ((!length || n) && !inner->bound && !inner->star && !star)
+        t = array(inner, n);
+    else {
+        if (!length && local_bound != PARAM_BOUND)
+            error(tok, "missing variable array bound");
+        t = type(ARRAY, 0, 0);
+        t->base = inner;
+        t->align = inner->align;
+        t->bound = length;
+        t->star = star;
+    }
+    t->param_flags = flags;
+    return t;
+}
 static Type *suffix(Type *base) {
     if (take("[")) {
         int n = 0, flags = 0, star = 0;
@@ -459,23 +478,7 @@ static Type *suffix(Type *base) {
             }
             need("]");
         }
-        Type *inner = suffix(base);
-        if ((!inner->size && !inner->bound && !inner->star) || inner->flexible)
-            error(tok, "invalid array element");
-        Type *t;
-        if ((!length || n) && !inner->bound && !inner->star && !star)
-            t = array(inner, n);
-        else {
-            if (!length && local_bound != PARAM_BOUND)
-                error(tok, "missing variable array bound");
-            t = type(ARRAY, 0, 0);
-            t->base = inner;
-            t->align = inner->align;
-            t->bound = length;
-            t->star = star;
-        }
-        t->param_flags = flags;
-        return t;
+        return array_suffix(suffix(base), length, n, flags, star);
     }
     if (!take("("))
         return base;
@@ -540,6 +543,23 @@ static Type *suffix(Type *base) {
     leave();
     return t;
 }
+// Parentheses let a later suffix change the element type of an already
+// parsed array. Rebuild those dimensions from the inside out, keeping
+// the actual tag object so a following definition can complete it.
+static Type *fill_declarator(Type *t, Type *hole, Type *base) {
+    if (t == hole)
+        return base;
+    Type *inner = fill_declarator(t->base, hole, base);
+    if (t->kind == ARRAY) {
+        Node *length = t->bound;
+        if (t->len && (inner->bound || inner->star))
+            length = num(t->len, tint);
+        return array_suffix(inner, length, t->len, t->param_flags, t->star);
+    }
+    t->base = inner;
+    return t;
+}
+static int paren_type(void);
 static Type *declarator_body(Type *base, Token **name) {
     while (take("*")) {
         base = ptr(base);
@@ -554,13 +574,15 @@ static Type *declarator_body(Type *base, Token **name) {
                 base->restricted = 1;
         }
     }
+    if (is("(") && (!name || local_bound == PARAM_BOUND) &&
+        (paren_type() || !strcmp(tok->next->s, ")")))
+        return suffix(base);
     if (take("(")) {
         Type *hole = alloc(sizeof(Type));
         hole->size = hole->align = 1;
         Type *inner = declarator_body(hole, name);
         need(")");
-        *hole = *suffix(base);
-        return inner;
+        return fill_declarator(inner, hole, suffix(base));
     }
     if (name && tok->kind == IDENT)
         *name = ident();
@@ -576,6 +598,12 @@ static Type *declarator(Type *base, Token **name) {
             error(tok, "restrict cannot qualify a function pointer");
         if (p->kind == FUNC && (p->base->kind == ARRAY || p->base->kind == FUNC))
             error(tok, "function cannot return an array or function");
+    }
+    // Completing an array with its initializer is specific to this
+    // declarator. A typedef of unknown bound must remain incomplete.
+    if (result == base && base->kind == ARRAY && !base->len && !base->bound && !base->star) {
+        result = alloc(sizeof(Type));
+        *result = *base;
     }
     return result;
 }
@@ -1005,7 +1033,6 @@ static Node *atom(void) {
     return var(b->sym);
 }
 static Type *typename_paren(void);
-static int paren_type(void);
 // Unlike sizeof, the alignment of a VLA never evaluates its bound.
 static int type_alignment(void) {
     int previous = local_bound;

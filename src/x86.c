@@ -877,7 +877,7 @@ static void data_bytes(char *bytes, int begin, int end) {
     }
 }
 void assembly(Function *f) {
-    enum { REGULAR, THREAD, THREAD_ZERO, ZERO_FILL };
+    enum { REGULAR, THREAD, THREAD_ZERO, ZERO_FILL, LITERAL };
     int section = REGULAR;
     line(".data");
     for (Symbol *s = globals; s; s = s->next) {
@@ -891,12 +891,15 @@ void assembly(Function *f) {
         }
         int zero = zero_data(s);
         int target = s->tls ? (zero ? THREAD_ZERO : THREAD) : zero && !darwin ? ZERO_FILL : REGULAR;
+        if (s->literal_storage)
+            target = LITERAL;
         if (section != target) {
             section = target;
             line(section == THREAD        ? ".section .tdata,\"awT\",@progbits"
                  : section == THREAD_ZERO ? ".section .tbss,\"awT\",@nobits"
                  : section == ZERO_FILL   ? ".bss"
-                                          : ".data");
+                 : section == LITERAL ? (darwin ? ".section __TEXT,__const" : ".section .rodata")
+                                      : ".data");
         }
         if (!s->internal)
             line(".globl %s", mangle(s));

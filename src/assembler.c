@@ -13,7 +13,7 @@ struct Operand {
 static Object *obj;
 static Buffer *section_data;
 static char *filename, *cursor;
-static int lineno;
+static int lineno, mac_target;
 static void bad(char *what) {
     fail("%s:%d:1: %s near '%.50s'", filename, lineno, what, cursor);
 }
@@ -586,7 +586,7 @@ static void directive(char *op) {
         n->global = n->weak = 1;
     } else if (eq(op, ".balign")) {
         long a = integer();
-        if (a <= 0 || a > 64 || (a & (a - 1)))
+        if (a <= 0 || a > (mac_target ? 64 : 4096) || (a & (a - 1)))
             bad("bad section alignment");
         if (zero_section())
             zero_extent(align_up(section_data->len, a) - section_data->len);
@@ -622,6 +622,17 @@ static void directive(char *op) {
         }
     } else if (eq(op, ".section")) {
         spaces();
+        char *ro = mac_target ? "__TEXT,__const" : ".rodata";
+        if (!strncmp(cursor, ro, strlen(ro))) {
+            cursor += strlen(ro);
+            char *flags = ",\"a\",@progbits";
+            if (!mac_target && !strncmp(cursor, flags, strlen(flags)))
+                cursor += strlen(flags);
+            obj->uses_rodata = 1;
+            obj->section = RODATA;
+            section_data = &obj->sections[RODATA];
+            return;
+        }
         char *bss = ".bss,\"aw\",@nobits";
         if (!strncmp(cursor, bss, strlen(bss))) {
             select_bss(BSS);
@@ -667,6 +678,8 @@ static void parse_line(void) {
         directive(op);
     else if (zero_section())
         bad("instruction in BSS");
+    else if (obj->section == RODATA)
+        bad("instruction in read-only data");
     else
         instruction(op);
     spaces();
@@ -797,8 +810,9 @@ void assemble_object(char *input, char *output, int mac) {
     if (!f)
         fail("cannot read assembly %s", input);
     obj = alloc(sizeof(Object));
+    mac_target = mac;
     obj->section = TEXT;
-    for (int i = TEXT; i <= TBSS; i++)
+    for (int i = TEXT; i <= RODATA; i++)
         obj->align[i] = 1;
     section_data = &obj->sections[TEXT];
     char line[8192];

@@ -1,6 +1,7 @@
 #include "object.h"
 
-// Mach-O 64 relocatable object, two sections in an unnamed segment.
+// Mach-O 64 relocatable object in an unnamed segment. Section ordinals
+// are 1 for text, 2 for data and 3 for the optional read-only constants.
 // The load command and relocation fields follow the platform's mach-o
 // loader.h, nlist.h and x86_64/reloc.h. No host SDK structs are required.
 static void u32(Buffer *b, unsigned x) {
@@ -14,10 +15,10 @@ static void fixed(Buffer *b, char *s) {
     append_data(b, s, n);
     write_le(b, 0, 16 - n);
 }
-static void section_header(Buffer *b, int istext, int addr, int size, int alignment, int off,
-                           int rel, int nr) {
-    fixed(b, istext ? "__text" : "__data");
-    fixed(b, istext ? "__TEXT" : "__DATA");
+static void section_header(Buffer *b, int kind, int addr, int size, int alignment, int off, int rel,
+                           int nr) {
+    fixed(b, kind == TEXT ? "__text" : kind == RODATA ? "__const" : "__data");
+    fixed(b, kind == DATA ? "__DATA" : "__TEXT");
     u64(b, addr);
     u64(b, size);
     u32(b, off);
@@ -27,7 +28,7 @@ static void section_header(Buffer *b, int istext, int addr, int size, int alignm
     u32(b, power);
     u32(b, nr ? rel : 0);
     u32(b, nr);
-    u32(b, istext ? 0x80000400u : 0);
+    u32(b, kind == TEXT ? 0x80000400u : 0);
     write_le(b, 0, 12);
 }
 static void patch(Buffer *b, int off, unsigned long bits, int width) {
@@ -36,7 +37,7 @@ static void patch(Buffer *b, int off, unsigned long bits, int width) {
         bits >>= 8;
     }
 }
-static void relocations(Object *o, Buffer *text, Buffer *data) {
+static void relocations(Object *o, Buffer *text, Buffer *data, Buffer *ro) {
     for (Fix *r = o->fixups; r; r = r->next) {
         Name *n = r->name;
         Buffer *target = &o->sections[r->section];
@@ -48,15 +49,17 @@ static void relocations(Object *o, Buffer *text, Buffer *data) {
         int pc = kind != 0;
         int width = pc ? 4 : 8;
         patch(target, r->offset, (unsigned long)r->addend + (pc ? 4 : 0), width);
-        Buffer *rel = r->section == TEXT ? text : data;
+        Buffer *rel = r->section == TEXT ? text : r->section == RODATA ? ro : data;
         u32(rel, r->offset);
         u32(rel, n->index | (pc << 24) | ((pc ? 2 : 3) << 25) | (1 << 27) | (kind << 28));
     }
 }
 void write_macho(Object *o, char *dest) {
     Buffer header = {0}, symbols = {0}, strings = {0}, textrel = {0}, datarel = {0};
+    Buffer rorel = {0}, *ro = &o->sections[RODATA];
     Buffer *text = &o->sections[TEXT], *data = &o->sections[DATA];
     int da = align_up(text->len, o->align[DATA]);
+    int ra = align_up(da + data->len, o->align[RODATA]);
     int nsym = 0, counts[3] = {0};
     write_le(&strings, 0, 1);
     for (int group = 0; group < 3; group++) {
@@ -69,25 +72,26 @@ void write_macho(Object *o, char *dest) {
             u32(&symbols, strings.len);
             append_data(&strings, s->s, strlen(s->s) + 1);
             write_le(&symbols, s->section ? 14 + s->global : 1, 1);
-            write_le(&symbols, s->section, 1);
+            write_le(&symbols, s->section == RODATA ? 3 : s->section, 1);
             write_le(&symbols, 0, 2);
-            u64(&symbols, s->offset + (s->section == DATA ? da : 0));
+            u64(&symbols, s->offset + (s->section == DATA ? da : s->section == RODATA ? ra : 0));
         }
     }
     pad(&strings, 8);
-    relocations(o, &textrel, &datarel);
-    int start = 392, sz = da + data->len;
+    relocations(o, &textrel, &datarel, &rorel);
+    int extra = o->uses_rodata ? 80 : 0;
+    int start = 392 + extra, sz = ra + ro->len;
     int rt = align_up(start + sz, 8), rd = rt + textrel.len;
-    int so = rd + datarel.len;
+    int rr = rd + datarel.len, so = rr + rorel.len;
     u32(&header, 0xfeedfacfu);
     u32(&header, 0x01000007);
     u32(&header, 3);
     u32(&header, 1);
     u32(&header, 4);
-    u32(&header, 360);
+    u32(&header, 360 + extra);
     u64(&header, 0);
     u32(&header, 25);
-    u32(&header, 232);
+    u32(&header, 232 + extra);
     fixed(&header, "");
     u64(&header, 0);
     u64(&header, sz);
@@ -95,10 +99,13 @@ void write_macho(Object *o, char *dest) {
     u64(&header, sz);
     u32(&header, 7);
     u32(&header, 7);
-    u32(&header, 2);
+    u32(&header, 2 + o->uses_rodata);
     u32(&header, 0);
-    section_header(&header, 1, 0, text->len, o->align[TEXT], start, rt, textrel.len / 8);
-    section_header(&header, 0, da, data->len, o->align[DATA], start + da, rd, datarel.len / 8);
+    section_header(&header, TEXT, 0, text->len, o->align[TEXT], start, rt, textrel.len / 8);
+    section_header(&header, DATA, da, data->len, o->align[DATA], start + da, rd, datarel.len / 8);
+    if (o->uses_rodata)
+        section_header(&header, RODATA, ra, ro->len, o->align[RODATA], start + ra, rr,
+                       rorel.len / 8);
     // LC_BUILD_VERSION, macOS 10.15
     u32(&header, 50);
     u32(&header, 24);
@@ -125,9 +132,12 @@ void write_macho(Object *o, char *dest) {
     append_data(&header, text->data, text->len);
     write_le(&header, 0, da - text->len);
     append_data(&header, data->data, data->len);
+    write_le(&header, 0, ra - da - data->len);
+    append_data(&header, ro->data, ro->len);
     pad(&header, 8);
     append_data(&header, textrel.data, textrel.len);
     append_data(&header, datarel.data, datarel.len);
+    append_data(&header, rorel.data, rorel.len);
     append_data(&header, symbols.data, symbols.len);
     append_data(&header, strings.data, strings.len);
     FILE *f = fopen(dest, "wb");

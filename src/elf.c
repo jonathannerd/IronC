@@ -40,7 +40,8 @@ static int string_at(Buffer *strings, char *s) {
 }
 // Keep section indexes stable in ordinary objects. When present, the TLS
 // template and its relocations follow the seven regular ELF sections.
-// Optional BSS and TBSS come last and add no file-backed contents.
+// Optional BSS and TBSS add no file-backed contents. Append read-only
+// data and its relocation table after any zero-fill section headers.
 enum {
     REL_TEXT = 3,
     REL_DATA = 4,
@@ -50,7 +51,8 @@ enum {
     TLS_SECTION = 8,
     REL_TLS = 9
 };
-static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index, int tbss_index) {
+static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index, int tbss_index,
+                         int ro_index) {
     write_le(b, sym->stroff, 4);
     if (sym->tls && sym->section && sym->section != TDATA && sym->section != TBSS)
         fail("TLS reference to ordinary symbol %s", sym->s);
@@ -59,10 +61,11 @@ static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index, int tb
     write_le(b, (binding << 4) | kind, 1);
     write_le(b, 0, 1);
     write_le(b,
-             sym->section == TDATA  ? TLS_SECTION
-             : sym->section == BSS  ? bss_index
-             : sym->section == TBSS ? tbss_index
-                                    : sym->section,
+             sym->section == TDATA    ? TLS_SECTION
+             : sym->section == BSS    ? bss_index
+             : sym->section == TBSS   ? tbss_index
+             : sym->section == RODATA ? ro_index
+                                      : sym->section,
              2);
     write_le(b, sym->offset, 8);
     write_le(b, sym->common_size, 8);
@@ -98,9 +101,17 @@ void elf_header(Buffer *b, long shoff, int sections, int strings) {
     write_le(b, sections, 2);
     write_le(b, strings, 2);
 }
+// Section alignment is relative to the file, including the ELF header.
+static int section_start(Buffer *body, int alignment) {
+    int offset = 64 + body->len;
+    int aligned = align_up(offset, alignment);
+    write_le(body, 0, aligned - offset);
+    return aligned;
+}
 void write_object(Object *o, char *dest) {
     Buffer strings = {0}, symbols = {0}, textrel = {0}, datarel = {0}, body = {0}, head = {0};
     Buffer tlsrel = {0}, *tls = &o->sections[TDATA];
+    Buffer rorel = {0}, *ro = &o->sections[RODATA];
     string_at(&strings, "");
     int textname = string_at(&strings, ".text"), dataname = string_at(&strings, ".data");
     int rtn = string_at(&strings, ".rela.text"), rdn = string_at(&strings, ".rela.data");
@@ -117,6 +128,8 @@ void write_object(Object *o, char *dest) {
     int bn = o->uses_bss ? string_at(&strings, ".bss") : 0;
     int tbss_index = bss_index + o->uses_bss;
     int tbn = o->uses_tbss ? string_at(&strings, ".tbss") : 0;
+    int ro_index = tbss_index + o->uses_tbss;
+    int ron = o->uses_rodata ? string_at(&strings, ".rodata") : 0;
     write_le(&symbols, 0, 24);
     int index = 1, locals = 0;
     for (int global = 0; global <= 1; global++) {
@@ -125,7 +138,7 @@ void write_object(Object *o, char *dest) {
                 continue;
             s->index = index++;
             s->stroff = string_at(&strings, s->s);
-            symbol_entry(&symbols, s, global, bss_index, tbss_index);
+            symbol_entry(&symbols, s, global, bss_index, tbss_index, ro_index);
         }
         if (!global)
             locals = index;
@@ -149,17 +162,19 @@ void write_object(Object *o, char *dest) {
         }
         if ((r->kind == TPOFF32) != s->tls)
             fail("incompatible TLS relocation for %s", s->s);
-        Buffer *b = r->section == TEXT ? &textrel : r->section == TDATA ? &tlsrel : &datarel;
+        Buffer *b = r->section == TEXT     ? &textrel
+                    : r->section == TDATA  ? &tlsrel
+                    : r->section == RODATA ? &rorel
+                                           : &datarel;
         write_le(b, r->offset, 8);
         write_le(b, r->kind, 4);
         write_le(b, s->index, 4);
         write_le(b, r->addend, 8);
     }
     Buffer *text = &o->sections[TEXT], *data = &o->sections[DATA];
-    int textoff = 64;
+    int textoff = section_start(&body, o->align[TEXT]);
     append_data(&body, text->data, text->len);
-    pad(&body, o->align[DATA]);
-    int dataoff = 64 + body.len;
+    int dataoff = section_start(&body, o->align[DATA]);
     append_data(&body, data->data, data->len);
     pad(&body, 8);
     int rtoff = 64 + body.len;
@@ -168,20 +183,28 @@ void write_object(Object *o, char *dest) {
     append_data(&body, datarel.data, datarel.len);
     int symoff = 64 + body.len;
     append_data(&body, symbols.data, symbols.len);
+    int rrn = rorel.len ? string_at(&strings, ".rela.rodata") : 0;
     int stroff = 64 + body.len;
     append_data(&body, strings.data, strings.len);
     pad(&body, 8);
     int toff = 0, troff = 0;
     if (o->uses_tls) {
-        pad(&body, o->align[TDATA]);
-        toff = 64 + body.len;
+        toff = section_start(&body, o->align[TDATA]);
         append_data(&body, tls->data, tls->len);
         pad(&body, 8);
         troff = 64 + body.len;
         append_data(&body, tlsrel.data, tlsrel.len);
     }
+    int roff = 0, rroff = 0;
+    if (o->uses_rodata) {
+        roff = section_start(&body, o->align[RODATA]);
+        append_data(&body, ro->data, ro->len);
+        pad(&body, 8);
+        rroff = 64 + body.len;
+        append_data(&body, rorel.data, rorel.len);
+    }
     int end = 64 + body.len;
-    elf_header(&head, end, tbss_index + o->uses_tbss, STRTAB);
+    elf_header(&head, end, ro_index + o->uses_rodata + (rorel.len != 0), STRTAB);
     write_le(&body, 0, 64);
     elf_section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
     elf_section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
@@ -200,6 +223,10 @@ void write_object(Object *o, char *dest) {
     if (o->uses_tbss)
         elf_section(&body, tbn, 8, 0x403, align_up(end, o->align[TBSS]), o->sections[TBSS].len, 0,
                     0, o->align[TBSS], 0);
+    if (o->uses_rodata)
+        elf_section(&body, ron, 1, 2, roff, ro->len, 0, 0, o->align[RODATA], 0);
+    if (rorel.len)
+        elf_section(&body, rrn, 4, 64, rroff, rorel.len, SYMTAB, ro_index, 8, 24);
     FILE *f = fopen(dest, "wb");
     if (!f || fwrite(head.data, 1, head.len, f) != (size_t)head.len ||
         fwrite(body.data, 1, body.len, f) != (size_t)body.len || fclose(f))

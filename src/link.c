@@ -129,12 +129,14 @@ static void parse_object(Input *f) {
         get(f, f->strings->start + f->strings->size - 1, 1))
         fail("%s: invalid string table", path);
 }
-enum { READ_ONLY, WRITABLE, TLS_INIT, ZERO_DATA, TLS_ZERO };
+enum { EXECUTABLE, READ_ONLY, WRITABLE, TLS_INIT, ZERO_DATA, TLS_ZERO };
 static int layout_group(Section *s) {
     if (s->flags & 1024)
         return s->zero_fill ? TLS_ZERO : TLS_INIT;
     if (s->zero_fill)
         return ZERO_DATA;
+    if (s->flags & 4)
+        return EXECUTABLE;
     return (s->flags & 1) ? WRITABLE : READ_ONLY;
 }
 static int layout(Input *inputs, int group, int end) {
@@ -842,6 +844,7 @@ int main(int argc, char **argv) {
         return 0;
     }
     write_le(&image, 0, PAGE);
+    layout(files, EXECUTABLE, 0);
     layout(files, READ_ONLY, 0);
     pad(&image, PAGE);
     int data = image.len;

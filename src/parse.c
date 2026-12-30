@@ -999,6 +999,7 @@ static Symbol *string_object(Type *base, char *bytes, int size) {
     }
     Symbol *s = global(fmt(".Lstr%d", label()), array(base, size / base->size + 1));
     s->bytes = bytes;
+    s->literal_storage = 1;
     s->internal = s->defined = 1;
     if (opt) {
         // The first use can be in a discarded inline definition.
@@ -1125,6 +1126,7 @@ static Node *atom(void) {
             func_name =
                 global(fmt(".Lfunc%d", label()), array(qualify(tchar, 1, 0), strlen(fn->name) + 1));
             func_name->bytes = fn->name;
+            func_name->literal_storage = 1;
             func_name->internal = func_name->defined = 1;
         }
         return var(func_name);

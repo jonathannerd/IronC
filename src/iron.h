@@ -114,7 +114,7 @@ struct Symbol {
     Token *inline_declaration;
     Symbol *owner;
     Function *definition;
-    int live;
+    int live, literal_storage;
 };
 struct Node {
     int op;

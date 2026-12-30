@@ -113,6 +113,8 @@ struct Symbol {
     int saved_stack, promotion, external_definition, tls, no_return, alignment;
     Token *inline_declaration;
     Symbol *owner;
+    Function *definition;
+    int live;
 };
 struct Node {
     int op;
@@ -223,6 +225,7 @@ void number_values(Graph *g);
 void ssa(Function *f);
 void dump_cfg(Function *f);
 void optimize(Function *f);
+Function *retain_definitions(Function *functions);
 void lower(Function *fn);
 void dump_ast(Function *f);
 void dump(Function *fn);

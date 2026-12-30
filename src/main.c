@@ -260,6 +260,8 @@ int main(int argc, char **argv) {
             Function *fn = parse(tokens);
             lower(fn);
             optimize(fn);
+            if (mode != 6)
+                fn = retain_definitions(fn);
             if (mode == 2)
                 dump(fn);
             else if (mode == 5)

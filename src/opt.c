@@ -379,6 +379,63 @@ void optimize(Function *f) {
                 opt, folded, simplified, reduced, branches, unreachable, dead, promoted, phi_count,
                 propagated, numbered, hoisted, assigned, spills, before, after);
 }
+// A reference may come from an instruction or a static initializer.
+// Enqueue each definition once, including mutually recursive functions
+// and tables containing pointers to themselves.
+static void retain(Symbol *s, Symbol **queue, int *count) {
+    if (s && !s->local && s->defined && !s->live) {
+        s->live = 1;
+        queue[(*count)++] = s;
+    }
+}
+Function *retain_definitions(Function *functions) {
+    ArenaMark mark;
+    mark_arena(&mark);
+    int total = 0, count = 0;
+    for (Symbol *s = globals; s; s = s->next)
+        total++;
+    Symbol **queue = alloc((total + 1) * sizeof(Symbol *));
+    for (Function *f = functions; f; f = f->next)
+        f->sym->definition = f;
+    for (Symbol *s = globals; s; s = s->next) {
+        // At -O0 preserve ordinary static definitions. Header inline
+        // functions and their private constants still need a live use.
+        Symbol *owner = s->owner ? s->owner : s;
+        if (!s->internal || (!opt && !owner->inline_declaration))
+            retain(s, queue, &count);
+    }
+    for (int j = 0; j < count; j++) {
+        Symbol *s = queue[j];
+        for (Reloc *r = s->relocs; r; r = r->next)
+            retain(r->sym, queue, &count);
+        if (s->definition)
+            for (Inst *i = s->definition->first; i; i = i->next)
+                retain(i->sym, queue, &count);
+    }
+    rewind_arena(&mark);
+    int code = 0, data = 0;
+    for (Function **p = &functions; *p;) {
+        Function *f = *p;
+        if (f->sym->live)
+            p = &f->next;
+        else {
+            *p = f->next;
+            code++;
+        }
+    }
+    for (Symbol **p = &globals; *p;) {
+        Symbol *s = *p;
+        if (s->defined && !s->live) {
+            *p = s->next;
+            if (!s->definition)
+                data++;
+        } else
+            p = &s->next;
+    }
+    if (report)
+        fprintf(stderr, "removed %d internal functions and %d data objects\n", code, data);
+    return functions;
+}
 void dump_cfg(Function *f) {
     fprintf(out, "digraph IronC {\n");
     for (; f; f = f->next) {

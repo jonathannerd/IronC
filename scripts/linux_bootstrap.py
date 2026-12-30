@@ -34,7 +34,7 @@ for tool in ('ironc','iron-as','iron-ld'):
         if tool=='ironc': options.append('-DIRON_COMPILE_ONLY')
         flags.setdefault(path,options)
     assert tools[tool]
-runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit','sort','calendar')]
+runtime=['runtime/'+name+'.c' for name in ('string','io','heap','math','format','files','convert','exit','sort','calendar','process')]
 for path in runtime:
     flags[path]=[]
 flags['runtime/string.c']=['-DIRON_ASM_STRING']

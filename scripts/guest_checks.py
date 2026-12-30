@@ -66,3 +66,14 @@ after=guest(compiler,["--emit-ir","-O1",path,"-o","after"],files,"after")
 assert b"*.i32" in before and b"999" in before
 assert b"*.i32" not in after and b"999" not in after and b"const.i32 200" in after
 print("ELF compiler IR fold and branch elimination passed")
+for epoch,expected in [("0", b"Jan  1 1970"), ("2147483648", b"Jan 19 2038"), ("-1", None)]:
+    fs=VirtualFiles({"time.c":b'char date[] = __DATE__;\n', "result":b"original"})
+    rc=emulate(compiler,["ironc","-E","time.c","-o","result"],fs=fs,
+               env={"SOURCE_DATE_EPOCH":epoch})
+    assert not fs.fd and not fs.dirs and not fs.stdout
+    result=fs.files["/work/result"]
+    if expected:
+        assert rc==0 and expected in result and not fs.stderr,(rc,result,fs.stderr)
+    else:
+        assert rc==1 and b"SOURCE_DATE_EPOCH" in fs.stderr and result==b"original"
+print("ELF compiler SOURCE_DATE_EPOCH passed two dates and one rejection")

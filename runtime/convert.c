@@ -217,6 +217,8 @@ char *strerror(int n) {
     switch (n) {
     case 0:
         return "Success";
+    case ENOSYS:
+        return "Function not implemented";
     case ENOENT:
         return "No such file or directory";
     case EINTR:

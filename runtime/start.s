@@ -81,6 +81,13 @@ Ltls:
 Lmain:
   movq (%rsp),%rdi
   leaq 8(%rsp),%rsi
+  leaq 8(%rsi,%rdi,8),%rdx
+  .weak __iron_environ
+  leaq __iron_environ(%rip),%rax
+  testq %rax,%rax
+  je Lcallmain
+  movq %rdx,(%rax)
+Lcallmain:
   andq $-16,%rsp
   call main
   movl %eax,%r12d

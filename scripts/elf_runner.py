@@ -19,7 +19,7 @@ from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RD
 # The full LZ4 high-compression test at -O0 exceeds the SQLite cap.
 LARGE_FILE_BUDGET = 4_000_000_000
 
-def emulate(file, arguments, budget=100_000_000, fs=None):
+def emulate(file, arguments, budget=100_000_000, fs=None, env=None):
     image=file.read_bytes()
     if image[:7]!=b'\x7fELF\x02\x01\x01' or image[16:20]!=b'\x02\0>\0':
         raise ValueError('expected x86-64 ELF executable')
@@ -46,19 +46,23 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
     top=0x7fff00000000
     cpu.mem_map(top-0x1000000,0x1000000,3)
     argv=[]
-    for arg in arguments:
+    # Only explicitly supplied variables enter the virtual process.
+    variables=[f"{key}={value}" for key,value in (env or {}).items()]
+    for arg in [*arguments,*variables]:
         data=os.fsencode(arg)+b'\0'
         top-=len(data)
         cpu.mem_write(top,data)
         argv.append(top)
     auxv = [3,phaddr,4,entsize,5,count,6,4096] if phaddr is not None else []
-    stack=[len(argv),*argv,0,0,*auxv,0,0]
+    argc=len(arguments)
+    stack=[argc,*argv[:argc],0,*argv[argc:],0,*auxv,0,0]
     rsp=(top-8*len(stack))&-16
     cpu.mem_write(rsp,struct.pack('<'+'Q'*len(stack),*stack))
     cpu.reg_write(UC_X86_REG_RSP,rsp)
     status=None
     next_mapping=0x100000000
     mappings={}
+    actions={}
     def syscall(uc,_):
         nonlocal status,next_mapping
         number=uc.reg_read(UC_X86_REG_RAX)
@@ -69,6 +73,22 @@ def emulate(file, arguments, budget=100_000_000, fs=None):
         elif number == 158 and arg == 0x1002:  # arch_prctl(ARCH_SET_FS, base)
             uc.reg_write(UC_X86_REG_FS_BASE, uc.reg_read(UC_X86_REG_RSI))
             uc.reg_write(UC_X86_REG_RAX, 0)
+        elif number==13:  # rt_sigaction registration only, no signal delivery
+            if arg not in range(1,65) or arg in (9,19) or uc.reg_read(UC_X86_REG_R10)!=8:
+                uc.reg_write(UC_X86_REG_RAX,-22)
+                return
+            src=uc.reg_read(UC_X86_REG_RSI)
+            dest=uc.reg_read(UC_X86_REG_RDX)
+            previous=actions.get(arg,bytes(32))
+            if src:
+                action=bytes(uc.mem_read(src,32))
+                handler,flags,restorer,mask=struct.unpack("<QQQQ",action)
+                if flags!=0x14000000 or mask or not restorer:
+                    raise ValueError("unexpected rt_sigaction layout")
+                actions[arg]=action
+            if dest:
+                uc.mem_write(dest,previous)
+            uc.reg_write(UC_X86_REG_RAX,0)
         elif number==9:
             size=uc.reg_read(UC_X86_REG_RSI)
             opts=tuple(uc.reg_read(reg) for reg in (UC_X86_REG_RDX,UC_X86_REG_R10,UC_X86_REG_R8,UC_X86_REG_R9))

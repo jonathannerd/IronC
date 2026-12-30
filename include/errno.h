@@ -12,9 +12,11 @@ int *__errno_location(void);
 #define EDOM 33
 #define ERANGE 34
 #ifdef __APPLE__
+#define ENOSYS 78
 #define EAGAIN 35
 #define EOVERFLOW 84
 #else
+#define ENOSYS 38
 #define EAGAIN 11
 #define EOVERFLOW 75
 #endif

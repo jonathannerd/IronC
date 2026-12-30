@@ -72,7 +72,7 @@ def compare(task):
                 rel=run(dump,'-r',obj)
                 assert re.findall(rb'R_X86_64_PLT32\s+(\S+)',rel)==[b'main-0x4'],rel
                 assert re.findall(rb'R_X86_64_PC32\s+(\S+)',rel)==[
-                    b'__iron_run_handlers-0x4',b'__iron_flush_streams-0x4'],rel
+                    b'__iron_environ-0x4',b'__iron_run_handlers-0x4',b'__iron_flush_streams-0x4'],rel
         if source.stem=='dispatch':
             rel=run(dump,'-r',our)
             assert rel.count(b'R_X86_64_64')==2 and b'square' in rel and b'step' in rel
@@ -80,7 +80,7 @@ def compare(task):
             rel=run(dump,'-r',our)
             assert b'R_X86_64_GOTPCREL' in rel and b'puts' in rel
         return len(a)
-cases=[(root/'tests/tls_context.s',[]),(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'runtime/start.s',[])]
+cases=[(root/'tests/indexed.s',[]),(root/'tests/tls_context.s',[]),(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'runtime/start.s',[])]
 for level in ('-O0','-O1'):
     for unit in ('atomic_pair','pair_caller','pair_callee'):
         cases.append((root/'tests'/(unit+'.c'),[level,'-mcx16']))

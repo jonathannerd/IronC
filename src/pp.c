@@ -574,7 +574,6 @@ static void date_macros(void) {
     static time_t stamp;
     if (!ready) {
         stamp = time(NULL);
-#ifndef IRON_COMPILE_ONLY
         char *epoch = getenv("SOURCE_DATE_EPOCH");
         if (epoch) {
             stamp = 0;
@@ -588,7 +587,6 @@ static void date_macros(void) {
                     fail("SOURCE_DATE_EPOCH exceeds the year 9999");
             }
         }
-#endif
         ready = 1;
     }
     struct tm *t = gmtime(&stamp);

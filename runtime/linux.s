@@ -80,6 +80,17 @@ chmod:
   movl $90, %eax
   syscall
   ret
+.globl __iron_sigaction
+__iron_sigaction:
+  movl $8,%r10d
+  movl $13,%eax
+  syscall
+  ret
+.globl __iron_restore
+__iron_restore:
+  movl $15,%eax
+  syscall
+  ud2
 .globl __iron_clock_gettime
 __iron_clock_gettime:
   movl $228, %eax

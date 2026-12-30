@@ -12,14 +12,14 @@ int main(void) {
     rewind(a);
     // The underlying descriptor has already read to EOF. Reposition
     // relative to the next buffered byte before switching to output.
-    if (fgetc(a) != 'a' || fseek(a, 0, SEEK_CUR) || ftell(a) != 1 ||
-        fwrite("XYZ", 1, 3, a) != 3 || fflush(a) || fgetc(a) != 'e')
+    if (fgetc(a) != 'a' || fseek(a, 0, SEEK_CUR) || ftell(a) != 1 || fwrite("XYZ", 1, 3, a) != 3 ||
+        fflush(a) || fgetc(a) != 'e')
         return 3;
     rewind(a);
     rewind(b);
     char data[16];
-    if (fread(data, 3, 2, a) != 2 || memcmp(data, "aXYZef", 6) ||
-        fread(data, 1, 6, b) != 5 || !feof(b) || memcmp(data, "other", 5))
+    if (fread(data, 3, 2, a) != 2 || memcmp(data, "aXYZef", 6) || fread(data, 1, 6, b) != 5 ||
+        !feof(b) || memcmp(data, "other", 5))
         return 4;
     if (fclose(a) || fclose(b))
         return 5;
@@ -43,15 +43,15 @@ int main(void) {
         return 10;
     f = fopen("record", "r");
     fpos_t pos;
-    if (!f || fgetc(f) != 'a' || ungetc(EOF, f) != EOF || ungetc(255, f) != 255 ||
-        ftell(f) || ungetc('q', f) != EOF || fgetpos(f, &pos))
+    if (!f || fgetc(f) != 'a' || ungetc(EOF, f) != EOF || ungetc(255, f) != 255 || ftell(f) ||
+        ungetc('q', f) != EOF || fgetpos(f, &pos))
         return 11;
     unsigned char bytes[4];
     if (fread(bytes, 2, 2, f) != 2 || bytes[0] != 255 || memcmp(bytes + 1, "bZd", 3) ||
         ftell(f) != 4 || ungetc(0, f) || fseek(f, 0, SEEK_CUR) || fgetc(f) != 'd')
         return 12;
-    if (fseek(f, 0, SEEK_END) || fgetc(f) != EOF || !feof(f) ||
-        ungetc(0, f) || feof(f) || ftell(f) != 5 || getc(f) || getc(f) != EOF)
+    if (fseek(f, 0, SEEK_END) || fgetc(f) != EOF || !feof(f) || ungetc(0, f) || feof(f) ||
+        ftell(f) != 5 || getc(f) || getc(f) != EOF)
         return 13;
     if (ungetc('X', f) != 'X' || fsetpos(f, &pos) || getc(f) != 'a' || fclose(f))
         return 14;
@@ -59,8 +59,8 @@ int main(void) {
     if (!mkdtemp(dir) || remove(dir) || !remove(dir) || errno != ENOENT)
         return 15;
     f = fopen("gone", "w+");
-    if (!f || putc('x', f) != 'x' || remove("gone") || fseek(f, 0, SEEK_SET) ||
-        getc(f) != 'x' || fclose(f))
+    if (!f || putc('x', f) != 'x' || remove("gone") || fseek(f, 0, SEEK_SET) || getc(f) != 'x' ||
+        fclose(f))
         return 16;
     return 0;
 }

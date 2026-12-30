@@ -370,6 +370,19 @@ FILE *fdopen(int fd, const char *mode) {
         return NULL;
     return stream(fd, flags);
 }
+// C17 tmpnam returns an unreserved path. Use tmpfile or mkstemp when
+// the caller needs to keep exclusive ownership after this call.
+char *tmpnam(char *buffer) {
+    static char internal[L_tmpnam];
+    char name[] = "/tmp/iron.XXXXXX";
+    int fd = mkstemp(name);
+    if (fd < 0)
+        return NULL;
+    int rc = unlink(name);
+    if (close(fd) < 0 || rc < 0)
+        return NULL;
+    return strcpy(buffer ? buffer : internal, name);
+}
 FILE *tmpfile(void) {
     char name[] = "/tmp/iron.XXXXXX";
     int fd = mkstemp(name);

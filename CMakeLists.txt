@@ -61,3 +61,4 @@ add_test(NAME arena_lifetime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURC
 set_tests_properties(arena_lifetime PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
 add_test(NAME formatted_input COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scan.py ${CMAKE_CURRENT_BINARY_DIR} ${REF})
 set_tests_properties(formatted_input PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
+add_test(NAME floating_classes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/classification.py $<TARGET_FILE:ironc> ${REF})

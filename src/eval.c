@@ -81,6 +81,12 @@ static long pack_real(Node *x, double d) {
     long bits = 0;
     if (t->kind == REAL) {
         if (t->size == 4) {
+            // Preserve signed infinities without converting a finite
+            // out-of-range double to float in the host implementation.
+            unsigned long raw;
+            memcpy(&raw, &d, 8);
+            if ((raw & 0x7fffffffffffffffUL) == 0x7ff0000000000000UL)
+                return 0x7f800000UL | ((raw >> 63) << 31);
             if (d > 3.4028234663852886e38 || d < -3.4028234663852886e38)
                 error(x->at, "float out of range");
             float f = (float)d;

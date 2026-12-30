@@ -874,9 +874,13 @@ static Node *offset_of(void) {
 static Node *atom(void) {
     if (take("__builtin_offsetof"))
         return offset_of();
-    if (take("__builtin_huge_val")) {
+    if (is("__builtin_huge_val") || is("__builtin_huge_valf") || is("__iron_nan_f")) {
+        int single = !is("__builtin_huge_val"), nan = is("__iron_nan_f");
+        tok = tok->next;
         need("(");
         need(")");
+        if (single)
+            return num(nan ? 0x7fc00000 : 0x7f800000, tfloat);
         return num(0x7ff0000000000000L, tdouble);
     }
     if (take("_Generic"))

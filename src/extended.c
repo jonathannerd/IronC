@@ -1,6 +1,6 @@
 #include "iron.h"
 
-// Finite x87 constants. Keep a normalized 64-bit significand, including
+// x87 constants. Keep a normalized 64-bit significand, including
 // for subnormals, and an unbiased exponent. No host long double required.
 typedef unsigned long Word;
 typedef struct {
@@ -8,6 +8,7 @@ typedef struct {
     int exp, sign;
 } Real80;
 #define HIGH (1UL << 63)
+#define SPECIAL 16384 // Exponent 0x7fff. The explicit integer bit remains set.
 
 static Real80 normalized(Word bits, int exp, int sign) {
     if (!bits)
@@ -134,12 +135,37 @@ static Real80 widen(Node *x) {
     int bias = fraction == 23 ? 127 : 1023;
     int sign = (v >> (x->type->size * 8 - 1)) & 1;
     int exp = (v >> fraction) & (2 * bias + 1);
-    if (exp == 2 * bias + 1)
-        error(x->at, "nonfinite extended constant");
     Word sig = v & ((1UL << fraction) - 1);
+    if (exp == 2 * bias + 1)
+        return normalized(HIGH | (sig << (63 - fraction)), SPECIAL, sign);
     if (exp)
         sig |= 1UL << fraction;
     return normalized(sig, (exp ? exp : 1) - bias + 63 - fraction, sign);
+}
+static int unordered80(Real80 a) {
+    return a.exp == SPECIAL && a.sig != HIGH;
+}
+// This path is separate from finite rounding and overflow diagnostics.
+// Use the target quiet NaN representation for indeterminate operations.
+static Real80 nonfinite(Node *x, Real80 a, Real80 b) {
+    Real80 nan = {HIGH | (HIGH >> 1), SPECIAL, 0};
+    if (unordered80(a) || unordered80(b))
+        return nan;
+    if (x->op == '+' || x->op == '-') {
+        b.sign ^= x->op == '-';
+        if (a.exp == SPECIAL && b.exp == SPECIAL && a.sign != b.sign)
+            return nan;
+        return a.exp == SPECIAL ? a : b;
+    }
+    int sign = a.sign ^ b.sign;
+    if (x->op == '/') {
+        if (!b.sig)
+            error(x->at, "division by zero in extended constant");
+        if (b.exp == SPECIAL)
+            return a.exp == SPECIAL ? nan : normalized(0, 0, sign);
+    } else if (!a.sig || !b.sig)
+        return nan;
+    return normalized(HIGH, SPECIAL, sign);
 }
 static Real80 evaluate80(Node *x) {
     if (!extended(x->type))
@@ -171,6 +197,8 @@ static Real80 evaluate80(Node *x) {
     if (!x->a || !x->b || x->op >= 256 || !strchr("+-*/", x->op))
         error(x->at, "expected extended constant expression");
     Real80 a = evaluate80(x->a), b = evaluate80(x->b);
+    if (a.exp == SPECIAL || b.exp == SPECIAL)
+        return nonfinite(x, a, b);
     if (x->op == '*')
         return product(x->at, a, b);
     if (x->op == '/')
@@ -205,6 +233,9 @@ static Word narrow_real(Node *x, Real80 a) {
     Word sign = (Word)a.sign << (x->type->size * 8 - 1);
     if (!a.sig)
         return sign;
+    if (a.exp == SPECIAL)
+        return sign | ((Word)(2 * bias + 1) << fraction) |
+               (unordered80(a) ? 1UL << (fraction - 1) : 0);
     int n = 63 - fraction;
     int exp = a.exp + bias - 1;
     if (exp < 0) {
@@ -237,6 +268,8 @@ long extended_operand(Node *x) {
     if (!x->b)
         error(x->at, "invalid extended expression");
     Real80 b = evaluate80(x->b);
+    if (unordered80(a) || unordered80(b))
+        return x->op == NE;
     int order = magnitude(a, b);
     if (a.sign != b.sign && (a.sig || b.sig))
         order = a.sign ? -1 : 1;

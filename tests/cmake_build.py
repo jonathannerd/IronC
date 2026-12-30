@@ -67,7 +67,9 @@ int answer(void){return EXTRA;}
     assert build()==first
     # Some Make versions compare timestamps using whole seconds.
     # Place the edit after the newest initial build product.
-    after = int(max(first.values()) // 1_000_000_000) + 1
+    # The initial link may itself have crossed a second boundary.
+    latest = max((out/'example').stat().st_mtime_ns, *first.values())
+    after = latest // 1_000_000_000 + 1
     time.sleep(max(0, after - time.time() + 0.02))
     header.write_text('#define EXTRA 105\n')
     changed = build()

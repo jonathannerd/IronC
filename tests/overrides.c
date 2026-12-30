@@ -30,6 +30,26 @@ static int check(const Entry *entry) {
            entry->tag[1] || entry->tag[2] || entry->tag[4] || entry->left != 17 ||
            entry->right != -9;
 }
+union Choice {
+    int *ref;
+    struct {
+        int a, b, c;
+    } x, y;
+};
+union Outer {
+    union Choice first;
+    union Choice second;
+};
+#define SWITCH                                                                                     \
+    {[0].first.x.a = 1,      [1].first.x.b = 2, [2].first.ref = n,                                 \
+     [3].second.ref = n + 1, [0].first.y.c = 3, [1].first.x.c = 4,                                 \
+     [2].first.y.c = 5,      [3].first.y.c = 6, [3].first.y.b = 7}
+static union Outer choices[4] = SWITCH;
+static int check_choices(union Outer *u) {
+    return u[0].first.y.a || u[0].first.y.b || u[0].first.y.c != 3 || u[1].first.x.a ||
+           u[1].first.x.b != 2 || u[1].first.x.c != 4 || u[2].first.y.a || u[2].first.y.b ||
+           u[2].first.y.c != 5 || u[3].first.y.a || u[3].first.y.b != 7 || u[3].first.y.c != 6;
+}
 int main(void) {
     Entry automatic = VALUES;
     if (check(&saved) || check(&automatic))
@@ -45,5 +65,13 @@ int main(void) {
     if (check(&wrapped.item[1]) || wrapped.item[0].row[0] != 8 || wrapped.item[0].ptrs[0] ||
         wrapped.item[0].row[3] || wrapped.item[0].left || wrapped.item[0].right)
         return 4;
+    union Outer local[4] = SWITCH;
+    if (check_choices(choices) || check_choices(local))
+        return 5;
+    struct {
+        union Choice m;
+    } reset = {.m.x.a = 8, .m = {.y.b = 2}, .m.y.c = 3};
+    if (reset.m.y.a || reset.m.y.b != 2 || reset.m.y.c != 3)
+        return 6;
     return 0;
 }

@@ -1686,20 +1686,66 @@ static Node *test(void) {
 typedef struct Init Init;
 struct Init {
     Type *type;
-    int offset, end;
+    int offset;
     Node *value;
     Init *next;
 };
-static Init *leaf(Init *tail, Type *t, int offset, Node *value) {
+// Direct union subobjects in the same enclosing member have disjoint
+// storage. Nested unions need a separate list even at the same offset.
+typedef struct Selection Selection;
+struct Selection {
+    int offset;
+    Field *field;
+    Selection *next, *inside;
+};
+typedef struct {
+    Init *first, *last;
+    int end;
+    Selection *choices;
+} InitList;
+static void leaf(InitList *list, Type *t, int offset, Node *value) {
+    if (offset < list->end && (t->kind == ARRAY || t->kind == RECORD)) {
+        // An aggregate copy or reset replaces all previous member choices.
+        Selection **p = &list->choices;
+        while (*p) {
+            int pos = (*p)->offset;
+            if (offset <= pos && pos < offset + t->size)
+                *p = (*p)->next;
+            else
+                p = &(*p)->next;
+        }
+    }
     Init *i = alloc(sizeof(Init));
     i->type = t;
     i->offset = offset;
-    i->end = offset + t->size > tail->end ? offset + t->size : tail->end;
     i->value = value;
-    tail->next = i;
-    return i;
+    if (list->last)
+        list->last->next = i;
+    else
+        list->first = i;
+    list->last = i;
+    if (offset + t->size > list->end)
+        list->end = offset + t->size;
 }
-static Init *initializer(Init *tail, Type *t, int off);
+static Selection *select_field(InitList *list, Type *t, int off, Field *f) {
+    if (off < list->end)
+        for (Selection *s = list->choices; s; s = s->next)
+            if (s->offset == off) {
+                if (s->field == f)
+                    return s;
+                // Switching members discards all bytes and relocations,
+                // including earlier fields outside the new partial write.
+                leaf(list, t, off, NULL);
+                break;
+            }
+    Selection *s = alloc(sizeof(Selection));
+    s->offset = off;
+    s->field = f;
+    s->next = list->choices;
+    list->choices = s;
+    return s;
+}
+static void initializer(InitList *list, Type *t, int off);
 // A leading literal can also be part of a scalar expression in braces,
 // such as int values[] = { "a"[0], "b"[0] }.
 static int string_initializer(Type *t, Token *p) {
@@ -1712,27 +1758,31 @@ static int string_initializer(Type *t, Token *p) {
 static int aggregate(Type *t) {
     return t->kind == ARRAY || (t->kind == RECORD && !t->is_complex);
 }
-static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending);
-static Init *element(Init *tail, Type *t, int off, Node *pending) {
+static void contents(InitList *list, Type *t, int off, int braced, Node *pending);
+static void element(InitList *list, Type *t, int off, Node *pending) {
     if (!pending && (is(".") || is("[")))
         error(tok, "expected initializer after designator");
     // A replacement list or string resets all omitted children. Elided
     // braces only replace the leaves actually reached by the list.
     if (!pending && (is("{") || string_initializer(t, tok))) {
-        if (aggregate(t) && off < tail->end)
-            tail = leaf(tail, t, off, NULL);
-        return initializer(tail, t, off);
+        if (aggregate(t) && off < list->end)
+            leaf(list, t, off, NULL);
+        initializer(list, t, off);
+        return;
     }
     if (aggregate(t)) {
         if (t->kind == RECORD) {
             if (!pending)
                 pending = expr(2);
-            if (compatible(t, pending->type))
-                return leaf(tail, t, off, convert(pending, t));
+            if (compatible(t, pending->type)) {
+                leaf(list, t, off, convert(pending, t));
+                return;
+            }
         }
-        return contents(tail, t, off, 0, pending);
+        contents(list, t, off, 0, pending);
+        return;
     }
-    return leaf(tail, t, off, convert(decay(pending ? pending : expr(2)), t));
+    leaf(list, t, off, convert(decay(pending ? pending : expr(2)), t));
 }
 // Return the physical field so anonymous containers participate in the
 // continuation path. Leave .name for the child when crossing one.
@@ -1754,11 +1804,12 @@ static Field *designated_field(Type *t) {
 // Each aggregate keeps its own next subobject. After .a[1]=2,3,4 the
 // inner call consumes a[2] before returning to the field after a. Only
 // the nearest explicit brace list can start a new designator.
-static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending) {
+static void contents(InitList *list, Type *t, int off, int braced, Node *pending) {
     int index = 0, max = 0;
     Field *f = t->fields;
     for (;;) {
         int designated = !pending && (is(".") || is("["));
+        Selection *choice = NULL, *outer = NULL;
         Type *child;
         int pos;
         if (t->kind == ARRAY) {
@@ -1784,6 +1835,11 @@ static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending) {
                 f = designated_field(t);
             if (!f || !f->type->size)
                 error(tok, "invalid or excess record initializer");
+            if (t->isunion) {
+                choice = select_field(list, t, off, f);
+                outer = list->choices;
+                list->choices = choice->inside;
+            }
             child = f->type;
             pos = off + f->offset;
             f = t->isunion ? NULL : f->next;
@@ -1791,11 +1847,15 @@ static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending) {
         if (designated && (is(".") || is("["))) {
             if (!aggregate(child))
                 error(tok, "designator requires an aggregate");
-            tail = contents(tail, child, pos, 0, NULL);
+            contents(list, child, pos, 0, NULL);
         } else {
             if (designated)
                 need("=");
-            tail = element(tail, child, pos, pending);
+            element(list, child, pos, pending);
+        }
+        if (choice) {
+            choice->inside = list->choices;
+            list->choices = outer;
         }
         pending = NULL;
         if (!is(","))
@@ -1815,15 +1875,14 @@ static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending) {
         t->len = max;
         t->size = max * t->base->size;
     }
-    return tail;
 }
-static Init *initializer(Init *tail, Type *t, int off) {
+static void initializer(InitList *list, Type *t, int off) {
     if (is("{") && string_initializer(t, tok->next)) {
         need("{");
-        tail = initializer(tail, t, off);
+        initializer(list, t, off);
         take(",");
         need("}");
-        return tail;
+        return;
     }
     if (string_initializer(t, tok)) {
         Token *start = tok;
@@ -1841,25 +1900,25 @@ static Init *initializer(Init *tail, Type *t, int off) {
         for (int j = 0; j < len && j < t->len; j++) {
             long v = 0;
             memcpy(&v, s->bytes + j * width, width);
-            tail = leaf(tail, t->base, off + j * width, num(normalize(t->base, v), t->base));
+            leaf(list, t->base, off + j * width, num(normalize(t->base, v), t->base));
         }
-        return tail;
+        return;
     }
     if (!take("{")) {
         if (t->kind == ARRAY)
             error(tok, "expected array initializer");
-        return leaf(tail, t, off, convert(decay(expr(2)), t));
+        leaf(list, t, off, convert(decay(expr(2)), t));
+        return;
     }
     if (is("}"))
         error(tok, "empty initializer list");
     if (aggregate(t))
-        tail = contents(tail, t, off, 1, NULL);
+        contents(list, t, off, 1, NULL);
     else {
-        tail = initializer(tail, t, off);
+        initializer(list, t, off);
         take(",");
     }
     need("}");
-    return tail;
 }
 static long address_expr(Node *n, Symbol **sym) {
     if (n->op == CAST)
@@ -1881,13 +1940,13 @@ static long address_expr(Node *n, Symbol **sym) {
 static void static_init(Symbol *s) {
     if (s->bytes)
         error(tok, "duplicate initializer");
-    Init head = {0};
-    initializer(&head, s->type, 0);
+    InitList list = {0};
+    initializer(&list, s->type, 0);
     s->defined = 1;
     s->bytes = alloc(s->type->size);
     Reloc **cursor = &s->relocs;
     int previous = 0;
-    for (Init *i = head.next; i; i = i->next) {
+    for (Init *i = list.first; i; i = i->next) {
         if (i->offset < 0 || i->type->size > s->type->size - i->offset)
             error(tok, "invalid static initializer");
         // Maintain an ordered list of surviving addresses. A later write
@@ -1939,10 +1998,10 @@ static void static_init(Symbol *s) {
     }
 }
 static Node *auto_init(Symbol *s) {
-    Init head = {0};
+    InitList list = {0};
     Type *t = s->type;
     int braces = is("{");
-    initializer(&head, t, 0);
+    initializer(&list, t, 0);
     if (!s->offset)
         s->offset = slot(fn, t->size, t->align);
     Node *x = node(BLOCK, tvoid, NULL, NULL);
@@ -1951,7 +2010,7 @@ static Node *auto_init(Symbol *s) {
         *tail = node(ZERO, t, var(s), NULL);
         tail = &(*tail)->next;
     }
-    for (Init *i = head.next; i; i = i->next) {
+    for (Init *i = list.first; i; i = i->next) {
         Node *dst = var(s);
         if (i->type != t || i->offset)
             dst = offset_node(dst, i->type, i->offset);

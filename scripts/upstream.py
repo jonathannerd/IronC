@@ -44,7 +44,11 @@ parser.add_argument("--project", choices=projects, action="append")
 parser.add_argument("--linux", action="store_true", help="build freestanding compression, embedded Lua and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
 parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and Lua builds. Add --project sqlite for the large guest build")
+parser.add_argument("--check-partial", action="store_true",
+                    help="compare a guest partial link with the regular guest archive link")
 args = parser.parse_args()
+if args.check_partial and not args.guest_stage:
+    parser.error("--check-partial requires --guest-stage")
 if args.sqlite_indexes or args.sqlite_changes:
     if args.project and args.project != ["sqlite"]:
         parser.error("SQLite workloads select only SQLite")
@@ -436,6 +440,20 @@ def guest_project(base,stage,name,options,sources,expected):
             for path in paths:
                 os.replace(path,args.out/(path.name+"-guest"+mode))
         output = guest(stage/"iron-ld",[*parts,"-o",name],parts,name)
+        if args.check_partial:
+            # Combining an entire multi-object archive would include unused
+            # members. Keep its original selection order in both images.
+            joined = {"start.o":parts["start.o"],"runner.o":main}
+            remaining = {"libiron.a":parts["libiron.a"]}
+            if len(objects)==1:
+                joined.update(objects)
+            else:
+                remaining = {"libwork.a":lib,**remaining}
+            combined = guest(stage/"iron-ld",["-r",*joined,"-o","app.o"],joined,"app.o")
+            relink_inputs = {"app.o":combined,**remaining}
+            relinked = guest(stage/"iron-ld",[*relink_inputs,"-o",name],relink_inputs,name)
+            assert relinked==output,(name,mode,"partial and archive links differ")
+            print(name,mode,"partial link matched archive image",len(output),"bytes",flush=True)
         exe = base/name
         exe.write_bytes(output)
         if args.sqlite_indexes:

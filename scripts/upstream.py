@@ -35,11 +35,17 @@ parser.add_argument("compiler", type=Path, nargs="?", default=root/"build/ironc"
 parser.add_argument("--vendor", type=Path, default=root/"build/vendor")
 parser.add_argument("--out", type=Path, default=root/"build/upstream")
 parser.add_argument("--fetch", action="store_true")
+parser.add_argument("--sqlite-indexes", action="store_true",
+                    help="exercise SQLite FTS5, R*Tree and cross-process database images")
 parser.add_argument("--project", choices=projects, action="append")
 parser.add_argument("--linux", action="store_true", help="build freestanding compression, embedded Lua and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
 parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and Lua builds. Add --project sqlite for the large guest build")
 args = parser.parse_args()
+if args.sqlite_indexes:
+    if args.project and args.project != ["sqlite"]:
+        parser.error("--sqlite-indexes selects only SQLite")
+    args.project = ["sqlite"]
 args.out = args.out.resolve()
 args.out.mkdir(exist_ok=True, parents=True)
 ref = root/"scripts/clang-x86" if sys.platform == "darwin" else "cc"
@@ -106,7 +112,9 @@ def build(name, base, mode):
         files = [src/"sqlite3.c"]
         flags += ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_OS_OTHER=1",
                   "-DSQLITE_OMIT_WAL", "-DSQLITE_WITHOUT_ZONEMALLOC"]
-        driver = tests/"sql.c"
+        if args.sqlite_indexes:
+            flags += index_flags
+        driver = tests/("indexes.c" if args.sqlite_indexes else "sql.c")
     assert len(files) == count
     if mode == "ref":
         compiler, options = ref, ["-std=gnu17", "-O0"]
@@ -139,6 +147,8 @@ def build(name, base, mode):
         run(work/"luac", "-o", "test.luac", script)
         assert output == run(path, "-E", "test.luac")
         assert output == b"1 0 0 2 10 4 40 92 352 724\n10000\t001234\t3141\n"
+    elif args.sqlite_indexes:
+        output = verify_indexes(path,work,[])
     else:
         output = run(path)
         if name == "sqlite":
@@ -194,7 +204,51 @@ def elf_workloads(base, in_guest):
         output = (b"1000|500500|500.5|row-0001|row-1000\n0|199|99699\n1|200|99900\n"
                   b"2|200|100100\n3|200|100300\n4|200|100500\n"
                   b"2000-02-29 00:00:00|2038-01-19 03:14:08\nIronC|3.46.1\nok\n")
-        yield "sqlite", flags, [db/"sqlite3.c"], "sql.c", output
+        if args.sqlite_indexes:
+            flags += index_flags
+            yield "sqlite", flags, [db/"sqlite3.c"], "indexes.c", index_output
+        else:
+            yield "sqlite", flags, [db/"sqlite3.c"], "sql.c", output
+
+index_flags = ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE"]
+index_output = (b"docs|100|400|6400FF00\nphrase|33|1633\nprefix|2|[Station] 002\n"
+                b"region|16|632\njoin|[23,25,26,34,35,43,44,46,53,55,56]\n"
+                b"window|1|1\nwindow|42|162\nwindow|100|394\nok\nok\n")
+
+def verify_indexes(binary, base, prefix):
+    """Persist only the image between processes. The VFS itself has no disk support."""
+    image = None
+    for mode in ("save","read"):
+        if prefix is None:
+            from elf_runner import LARGE_FILE_BUDGET, emulate
+            from virtual_files import VirtualFiles
+            fs = VirtualFiles({"index.db":image} if image is not None else {})
+            status = emulate(binary,[binary.name,mode],budget=LARGE_FILE_BUDGET,fs=fs)
+            assert not fs.fd and not fs.dirs,(mode,fs.fd.keys(),fs.dirs)
+            stdout,stderr = fs.stdout,fs.stderr
+        else:
+            with tempfile.TemporaryDirectory(dir=base) as tmp:
+                path = Path(tmp)/"index.db"
+                if image is not None:
+                    path.write_bytes(image)
+                p = subprocess.run([*prefix,binary,mode],cwd=tmp,capture_output=True,timeout=90)
+                status,stdout,stderr = p.returncode,p.stdout,p.stderr
+                if status == 0:
+                    assert list(Path(tmp).iterdir()) == [path]
+                    data = path.read_bytes()
+        assert (status,stdout,stderr)==(0,index_output,b""),(binary,mode,status,stdout,stderr)
+        if prefix is None:
+            assert set(fs.files)=={"/work/index.db"}
+            data = bytes(fs.files["/work/index.db"])
+        if image is None:
+            image = data
+            # Captured with the Clang build of the pinned 3.46.1 amalgamation.
+            digest = sha256(image).hexdigest()
+            assert digest=="d6924cda27f1a8542729c85158c66ee2cb38350fadbf8f2950003698aa648fa8",digest
+        else:
+            assert image==data, "read-only snapshot changed"
+    print(binary.name,"FTS5, R*Tree and two processes passed,",len(image),"image bytes",flush=True)
+    return index_output
 
 def verify_lua(lua,luac,base,prefix):
     """Run the original interpreter on source and on its companion compiler's bytecode."""
@@ -285,11 +339,14 @@ def freestanding():
                         os.replace(programs[1],args.out/"luac-linux")
                 if prefix is None:
                     print(name,mode,"linked, execution blocked")
+                elif args.sqlite_indexes:
+                    verify_indexes(exe,base,None if "--large" in prefix else prefix)
                 else:
                     extra = ["--files"] if name in ("lz4","zlib") and "--large" in prefix else []
                     run(*prefix,*extra,exe,output=expected)
                     print(name,mode,"matched full output via",[*prefix,*extra] or "native Linux",flush=True)
-            os.replace(exe,args.out/(name+"-linux"))
+            stem = "indexes" if args.sqlite_indexes else name
+            os.replace(exe,args.out/(stem+"-linux"))
 
 def guest_workloads(stage):
     """Compare ELF and hosted builds of each unit, then archive and link inside the guest."""
@@ -300,6 +357,8 @@ def guest_workloads(stage):
         base = Path(tmp)
         for name, flags, sources, driver, expected in elf_workloads(base,True):
             (base/"runner.c").write_bytes((tests/driver).read_bytes())
+            if name == "sqlite":
+                shutil.copyfile(tests/"sql_vfs.h",base/"sql_vfs.h")
             if name == "lua":
                 sources += [sources[0].parent/unit for unit in ("lua.c","luac.c")]
             guest_project(base,stage,name,flags,[*sources,Path("runner.c")],expected)
@@ -364,6 +423,13 @@ def guest_project(base,stage,name,options,sources,expected):
         output = guest(stage/"iron-ld",[*parts,"-o",name],parts,name)
         exe = base/name
         exe.write_bytes(output)
+        if args.sqlite_indexes:
+            verify_indexes(exe,base,None)
+            exe.chmod(0o755)
+            os.replace(exe,args.out/("indexes-guest"+mode))
+            print(mode,"guest archive, link and execution passed",flush=True)
+            print(expected.decode(),end="",flush=True)
+            continue
         fs = VirtualFiles({})
         budget = LARGE_FILE_BUDGET if name in ("lz4","zlib") else 1_500_000_000
         rc = emulate(exe,[name],budget=budget,fs=fs)
@@ -393,5 +459,5 @@ for name in args.project or projects:
             assert actual == expected, (name, mode, actual, expected)
             print(f"{projects[name][0]} {mode}: {projects[name][1]} objects, output matched reference", flush=True)
         for tool in ([name, "luac", "embedded"] if name == "lua" else [name]):
-            os.replace(base/"-O1"/tool, args.out/tool)
+            os.replace(base/"-O1"/tool, args.out/("indexes" if args.sqlite_indexes else tool))
         print(expected.decode().strip(), flush=True)

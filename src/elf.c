@@ -40,6 +40,7 @@ static int string_at(Buffer *strings, char *s) {
 }
 // Keep section indexes stable in ordinary objects. When present, the TLS
 // template and its relocations follow the seven regular ELF sections.
+// Optional BSS comes last and adds no bytes to the section contents.
 enum {
     REL_TEXT = 3,
     REL_DATA = 4,
@@ -49,14 +50,18 @@ enum {
     TLS_SECTION = 8,
     REL_TLS = 9
 };
-static void symbol_entry(Buffer *b, Name *sym, int global) {
+static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index) {
     write_le(b, sym->stroff, 4);
     if (sym->tls && sym->section && sym->section != TDATA)
         fail("TLS reference to ordinary symbol %s", sym->s);
     int binding = sym->weak ? 2 : global;
     write_le(b, (binding << 4) | (sym->tls ? 6 : 0), 1);
     write_le(b, 0, 1);
-    write_le(b, sym->section == TDATA ? TLS_SECTION : sym->section, 2);
+    write_le(b,
+             sym->section == TDATA ? TLS_SECTION
+             : sym->section == BSS ? bss_index
+                                   : sym->section,
+             2);
     write_le(b, sym->offset, 8);
     write_le(b, 0, 8);
 }
@@ -73,7 +78,7 @@ static void section(Buffer *b, int name, int type, int flags, int off, int size,
     write_le(b, align, 8);
     write_le(b, entsize, 8);
 }
-static void header(Buffer *b, long shoff, int tls) {
+static void header(Buffer *b, long shoff, int sections) {
     append_data(b, "\177ELF\2\1\1", 7);
     while (b->len < 16)
         write_le(b, 0, 1);
@@ -88,7 +93,7 @@ static void header(Buffer *b, long shoff, int tls) {
     write_le(b, 0, 2);
     write_le(b, 0, 2);
     write_le(b, 64, 2);
-    write_le(b, tls ? REL_TLS + 1 : STACK + 1, 2);
+    write_le(b, sections, 2);
     write_le(b, STRTAB, 2);
 }
 void write_object(Object *o, char *dest) {
@@ -99,11 +104,15 @@ void write_object(Object *o, char *dest) {
     int rtn = string_at(&strings, ".rela.text"), rdn = string_at(&strings, ".rela.data");
     int symname = string_at(&strings, ".symtab"), strname = string_at(&strings, ".strtab");
     int stackname = string_at(&strings, ".note.GNU-stack");
+    // A label at the start of an empty TLS section still needs its own
+    // section index if a .bss directive follows.
     int tn = 0, trn = 0;
-    if (tls->len) {
+    if (o->uses_tls) {
         tn = string_at(&strings, ".tdata");
         trn = string_at(&strings, ".rela.tdata");
     }
+    int bss_index = o->uses_tls ? REL_TLS + 1 : STACK + 1;
+    int bn = o->uses_bss ? string_at(&strings, ".bss") : 0;
     write_le(&symbols, 0, 24);
     int index = 1, locals = 0;
     for (int global = 0; global <= 1; global++) {
@@ -112,7 +121,7 @@ void write_object(Object *o, char *dest) {
                 continue;
             s->index = index++;
             s->stroff = string_at(&strings, s->s);
-            symbol_entry(&symbols, s, global);
+            symbol_entry(&symbols, s, global, bss_index);
         }
         if (!global)
             locals = index;
@@ -159,7 +168,7 @@ void write_object(Object *o, char *dest) {
     append_data(&body, strings.data, strings.len);
     pad(&body, 8);
     int toff = 0, troff = 0;
-    if (tls->len) {
+    if (o->uses_tls) {
         pad(&body, o->align[TDATA]);
         toff = 64 + body.len;
         append_data(&body, tls->data, tls->len);
@@ -167,7 +176,8 @@ void write_object(Object *o, char *dest) {
         troff = 64 + body.len;
         append_data(&body, tlsrel.data, tlsrel.len);
     }
-    header(&head, 64 + body.len, tls->len);
+    int end = 64 + body.len;
+    header(&head, end, bss_index + o->uses_bss);
     write_le(&body, 0, 64);
     section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
     section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
@@ -176,10 +186,13 @@ void write_object(Object *o, char *dest) {
     section(&body, symname, 2, 0, symoff, symbols.len, STRTAB, locals, 8, 24);
     section(&body, strname, 3, 0, stroff, strings.len, 0, 0, 1, 0);
     section(&body, stackname, 1, 0, stroff, 0, 0, 0, 1, 0);
-    if (tls->len) {
+    if (o->uses_tls) {
         section(&body, tn, 1, 0x403, toff, tls->len, 0, 0, o->align[TDATA], 0);
         section(&body, trn, 4, 64, troff, tlsrel.len, SYMTAB, TLS_SECTION, 8, 24);
     }
+    if (o->uses_bss)
+        section(&body, bn, 8, 3, align_up(end, o->align[BSS]), o->sections[BSS].len, 0, 0,
+                o->align[BSS], 0);
     FILE *f = fopen(dest, "wb");
     if (!f || fwrite(head.data, 1, head.len, f) != (size_t)head.len ||
         fwrite(body.data, 1, body.len, f) != (size_t)body.len || fclose(f))

@@ -4,5 +4,6 @@ SECTIONS {
  . = ALIGN(4096);
  .data : { *(.data) }
  .got : { *(.got) }
+ .bss : { *(.bss) }
  /DISCARD/ : { *(.comment) *(.note*) }
 }

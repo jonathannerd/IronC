@@ -64,3 +64,5 @@ set_tests_properties(formatted_input PROPERTIES DEPENDS runtime SKIP_RETURN_CODE
 add_test(NAME floating_classes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/classification.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME internal_definitions COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/retention.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME bit_fields COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/bitfields.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME elf_bss COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/bss.py ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(elf_bss PROPERTIES SKIP_RETURN_CODE 77)

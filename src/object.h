@@ -22,12 +22,22 @@ struct Fix {
     Fix *next;
 };
 struct Object {
-    Buffer sections[4];
-    int section, align[4], uses_tls;
+    Buffer sections[5];
+    int section, align[5], uses_tls, uses_bss;
     Name *names, *bucket[1024];
     Fix *fixups;
 };
-enum { TEXT = 1, DATA = 2, TDATA = 3, ABS64 = 1, PC32 = 2, PLT32 = 4, GOTPCREL = 9, TPOFF32 = 23 };
+enum {
+    TEXT = 1,
+    DATA = 2,
+    TDATA = 3,
+    BSS = 4,
+    ABS64 = 1,
+    PC32 = 2,
+    PLT32 = 4,
+    GOTPCREL = 9,
+    TPOFF32 = 23
+};
 void write_le(Buffer *b, unsigned long val, int width);
 void pad(Buffer *b, int alignment);
 void append_data(Buffer *b, void *data, int n);

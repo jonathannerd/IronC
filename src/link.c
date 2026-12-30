@@ -11,7 +11,7 @@ typedef struct Input Input;
 typedef struct Section Section;
 typedef struct Entry Entry;
 struct Section {
-    int kind, flags, align, link, info;
+    int kind, flags, align, link, info, zero_fill;
     long start, size, offset;
 };
 struct Input {
@@ -25,12 +25,14 @@ struct Input {
 };
 struct Entry {
     char *name;
-    long addr, got;
+    long addr, got, symbol;
+    Input *file;
     int weak, needed, tls;
     Entry *next;
 };
 static Entry *defined[1024];
 static Buffer image;
+static int memory_end;
 static int tls_start, tls_size, tls_align;
 static char *pending;
 static void cleanup(void) {
@@ -90,6 +92,8 @@ static void parse_object(Input *f) {
             fail("%s: section too large", path);
         if (s->kind != NOBITS)
             bounds(f, s->start, s->size);
+        else if ((s->flags & (1024 | 3)) == 3)
+            s->zero_fill = 1;
         if (s->kind == SYMS) {
             if (f->symtab || s->size % 24 || get(f, p + 56, 8) != 24)
                 fail("%s: invalid symbol table", path);
@@ -110,6 +114,14 @@ static void parse_object(Input *f) {
         if (s->kind == 9)
             fail("%s: expected explicit relocation addends", path);
     }
+    // A relocation writing into NOBITS requires actual file bytes.
+    for (int j = 1; j < f->count; j++) {
+        Section *r = &f->sections[j];
+        if (r->kind == RELA && r->size) {
+            check_index(f, r->info);
+            f->sections[r->info].zero_fill = 0;
+        }
+    }
     if (!f->symtab || f->strings->kind != STRINGS || !f->strings->size ||
         get(f, f->strings->start + f->strings->size - 1, 1))
         fail("%s: invalid string table", path);
@@ -118,13 +130,20 @@ static void layout(Input *inputs, int group) {
     for (Input *f = inputs; f; f = f->next) {
         for (int j = 1; j < f->count; j++) {
             Section *s = &f->sections[j];
-            int kind = (s->flags & 1024) ? 2 : (s->flags & 1);
+            int kind = s->zero_fill ? 3 : (s->flags & 1024) ? 2 : (s->flags & 1);
             if (!(s->flags & 2) || kind != group)
                 continue;
             if (!s->align)
                 s->align = 1;
             if (s->align < 1 || s->align > PAGE || (s->align & (s->align - 1)))
                 fail("%s: invalid alignment", f->path);
+            if (s->zero_fill) {
+                s->offset = align_up(memory_end, s->align);
+                if (s->size > 120000000 - s->offset)
+                    fail("%s: zero-filled image exceeds size limit", f->path);
+                memory_end = s->offset + s->size;
+                continue;
+            }
             if (s->flags & 4) {
                 while (image.len % s->align)
                     write_le(&image, 204, 1);
@@ -139,7 +158,7 @@ static void layout(Input *inputs, int group) {
     }
 }
 // Lay out one contiguous initialization image. Zero-filled input sections
-// are materialized, just like ordinary BSS. Round the end to the alignment
+// for thread-local storage remain materialized. Round the end to the alignment
 // used by the startup code so TPOFF is measured from the thread pointer.
 static void layout_tls(Input *files) {
     for (Input *f = files; f; f = f->next)
@@ -210,10 +229,21 @@ static void collect(Input *f) {
             fail("%s: duplicate definition of %s", f->path, name);
         if (!e)
             e = lookup(name, 1);
-        e->addr = address(f, p, sec);
+        // GOT space must be reserved before BSS addresses are final.
+        if (sec != 0xfff1)
+            check_index(f, sec);
+        e->file = f;
+        e->symbol = p;
         e->tls = sec != 0xfff1 && (f->sections[sec].flags & 1024) != 0;
         e->weak = binding == 2;
     }
+}
+static void bind_addresses(void) {
+    for (int j = 0; j < 1024; j++)
+        for (Entry *e = defined[j]; e; e = e->next) {
+            int section = get(e->file, e->symbol + 6, 2);
+            e->addr = address(e->file, e->symbol, section);
+        }
 }
 static long resolve(Input *f, unsigned long index) {
     if (index >= (unsigned long)f->nsyms)
@@ -241,6 +271,12 @@ static Entry *global_entry(Input *f, unsigned long index) {
         return NULL;
     return lookup(symbol_name(f, p), 0);
 }
+static long reserve_got(void) {
+    pad(&image, 8);
+    long addr = BASE + image.len;
+    write_le(&image, 0, 8);
+    return addr;
+}
 static void prepare_got(Input *files) {
     for (Input *f = files; f; f = f->next) {
         for (int j = 1; j < f->count; j++) {
@@ -251,9 +287,12 @@ static void prepare_got(Input *files) {
                 int type = get(f, p + 8, 4);
                 if (type != GOTPCREL && type != 41 && type != 42)
                     continue;
-                Entry *e = global_entry(f, get(f, p + 12, 4));
+                unsigned long index = get(f, p + 12, 4);
+                Entry *e = global_entry(f, index);
                 if (e)
                     e->needed = 1;
+                else if (!f->got[index])
+                    f->got[index] = reserve_got();
             }
         }
     }
@@ -262,11 +301,8 @@ static void prepare_got(Input *files) {
             if (!get(f, f->symtab->start + 24 * j + 6, 2))
                 continue;
             Entry *e = global_entry(f, j);
-            if (e && e->needed && !e->got) {
-                pad(&image, 8);
-                e->got = BASE + image.len;
-                write_le(&image, e->addr, 8);
-            }
+            if (e && e->needed && !e->got)
+                e->got = reserve_got();
         }
     }
 }
@@ -306,15 +342,12 @@ static void relocate(Input *f) {
                 value -= BASE + tls_start + tls_size;
             }
             if (type == GOTPCREL || type == 41 || type == 42) {
-                Entry *e = global_entry(f, index);
-                if (e)
-                    f->got[index] = e->got;
-                if (!f->got[index]) {
-                    pad(&image, 8);
-                    f->got[index] = BASE + image.len;
-                    write_le(&image, value, 8);
-                }
-                value = f->got[index];
+                long slot = global ? global->got : f->got[index];
+                if (slot < BASE || slot - BASE > image.len - 8)
+                    fail("%s: invalid GOT slot", f->path);
+                for (int k = 0; k < 8; k++)
+                    image.data[slot - BASE + k] = value >> (8 * k);
+                value = slot;
                 type = PC32;
             }
             value += addend;
@@ -331,14 +364,14 @@ static void relocate(Input *f) {
         }
     }
 }
-static void segment(Buffer *h, int kind, int flags, int start, int size) {
+static void segment(Buffer *h, int kind, int flags, int start, int size, int memory) {
     write_le(h, kind, 4);
     write_le(h, flags, 4);
     write_le(h, start, 8);
     write_le(h, kind == 1 || kind == 7 ? BASE + start : 0, 8);
     write_le(h, kind == 1 || kind == 7 ? BASE + start : 0, 8);
     write_le(h, size, 8);
-    write_le(h, size, 8);
+    write_le(h, memory, 8);
     write_le(h, kind == 1 ? PAGE : kind == 7 ? tls_align : 16, 8);
 }
 typedef struct Demand Demand;
@@ -524,11 +557,11 @@ static void executable(long entry, int data, char *path) {
     write_le(&h, 56, 2);
     write_le(&h, tls_size ? 4 : 3, 2);
     write_le(&h, 0, 6);
-    segment(&h, 1, 5, 0, data);
-    segment(&h, 1, 6, data, image.len - data);
+    segment(&h, 1, 5, 0, data, data);
+    segment(&h, 1, 6, data, image.len - data, memory_end - data);
     if (tls_size)
-        segment(&h, 7, 4, tls_start, tls_size);
-    segment(&h, 0x6474e551, 6, 0, 0);
+        segment(&h, 7, 4, tls_start, tls_size, tls_size);
+    segment(&h, 0x6474e551, 6, 0, 0, 0);
     memcpy(image.data, h.data, h.len);
     save_buffer(path, &image, 1);
 }
@@ -591,13 +624,18 @@ int main(int argc, char **argv) {
     for (Input *f = files; f; f = f->next)
         collect(f);
     prepare_got(files);
+    memory_end = image.len;
+    layout(files, 3);
+    bind_addresses();
     for (Input *f = files; f; f = f->next)
         relocate(f);
     Entry *start = lookup(entry, 0);
     if (!start)
         fail("undefined entry %s", entry);
-    if (image.len == data)
+    if (memory_end == data) {
         write_le(&image, 0, 1);
+        memory_end++;
+    }
     executable(start->addr, data, output);
     return 0;
 }

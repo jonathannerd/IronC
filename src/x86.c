@@ -849,21 +849,36 @@ static void instruction(Inst *i) {
     widen(i->type);
     line("  movq %%rax, %s", home(i->dst));
 }
+static int zero_data(Symbol *s) {
+    if (!s->bytes)
+        return 1;
+    if (s->relocs)
+        return 0;
+    for (int j = 0; j < s->type->size; j++)
+        if (s->bytes[j])
+            return 0;
+    return 1;
+}
 void assembly(Function *f) {
-    int tls = 0;
+    enum { REGULAR, THREAD, ZERO_FILL };
+    int section = REGULAR;
     line(".data");
     for (Symbol *s = globals; s; s = s->next) {
         if (!s->defined || s->type->kind == FUNC)
             continue;
-        if (tls != s->tls) {
-            tls = s->tls;
-            line(tls ? ".section .tdata,\"awT\",@progbits" : ".data");
+        int zero = zero_data(s);
+        int target = s->tls ? THREAD : zero && !darwin ? ZERO_FILL : REGULAR;
+        if (section != target) {
+            section = target;
+            line(section == THREAD      ? ".section .tdata,\"awT\",@progbits"
+                 : section == ZERO_FILL ? ".bss"
+                                        : ".data");
         }
         if (!s->internal)
             line(".globl %s", mangle(s));
         line(".balign %d", s->type->align);
         line("%s:", mangle(s));
-        if (s->bytes) {
+        if (!zero) {
             for (int j = 0; j < s->type->size; j++) {
                 Reloc *r = s->relocs;
                 while (r && r->offset != j)

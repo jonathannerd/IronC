@@ -536,11 +536,24 @@ static void instruction(char *op) {
     }
     bad("unsupported instruction");
 }
+static void select_bss(void) {
+    obj->section = BSS;
+    obj->uses_bss = 1;
+    section_data = &obj->sections[BSS];
+}
+// NOBITS storage has a logical extent but no backing byte buffer.
+static void zero_extent(int n) {
+    if (n > 100000000 - section_data->len)
+        bad("BSS exceeds size limit");
+    section_data->len += n;
+}
 static void directive(char *op) {
     if (eq(op, ".text") || eq(op, ".data")) {
         obj->section = eq(op, ".text") ? TEXT : DATA;
         section_data = &obj->sections[obj->section];
-    } else if (eq(op, ".globl"))
+    } else if (eq(op, ".bss"))
+        select_bss();
+    else if (eq(op, ".globl"))
         intern(word())->global = 1;
     else if (eq(op, ".weak")) {
         Name *n = intern(word());
@@ -549,10 +562,15 @@ static void directive(char *op) {
         long a = integer();
         if (a <= 0 || a > 64 || (a & (a - 1)))
             bad("bad section alignment");
-        pad(section_data, a);
+        if (obj->section == BSS)
+            zero_extent(align_up(section_data->len, a) - section_data->len);
+        else
+            pad(section_data, a);
         if (a > obj->align[obj->section])
             obj->align[obj->section] = a;
     } else if (eq(op, ".byte")) {
+        if (obj->section == BSS)
+            bad("initialized data in BSS");
         do {
             write_le(section_data, integer(), 1);
         } while (eat(','));
@@ -560,8 +578,13 @@ static void directive(char *op) {
         long n = integer();
         if (n < 0 || n > 100000000)
             bad("bad .zero size");
-        write_le(section_data, 0, n);
+        if (obj->section == BSS)
+            zero_extent(n);
+        else
+            write_le(section_data, 0, n);
     } else if (eq(op, ".quad")) {
+        if (obj->section == BSS)
+            bad("initialized data in BSS");
         spaces();
         if (isdigit((unsigned char)*cursor) || *cursor == '-')
             write_le(section_data, integer(), 8);
@@ -573,6 +596,12 @@ static void directive(char *op) {
         }
     } else if (eq(op, ".section")) {
         spaces();
+        char *bss = ".bss,\"aw\",@nobits";
+        if (!strncmp(cursor, bss, strlen(bss))) {
+            select_bss();
+            cursor += strlen(bss);
+            return;
+        }
         char *tls = ".tdata,\"awT\",@progbits";
         if (!strncmp(cursor, tls, strlen(tls))) {
             obj->section = TDATA;
@@ -604,6 +633,8 @@ static void parse_line(void) {
         n->offset = section_data->len;
     } else if (*op == '.')
         directive(op);
+    else if (obj->section == BSS)
+        bad("instruction in BSS");
     else
         instruction(op);
     spaces();
@@ -735,7 +766,7 @@ void assemble_object(char *input, char *output, int mac) {
         fail("cannot read assembly %s", input);
     obj = alloc(sizeof(Object));
     obj->section = TEXT;
-    obj->align[TEXT] = obj->align[DATA] = obj->align[TDATA] = 1;
+    obj->align[TEXT] = obj->align[DATA] = obj->align[TDATA] = obj->align[BSS] = 1;
     section_data = &obj->sections[TEXT];
     char line[8192];
     while (fgets(line, sizeof(line), f)) {
@@ -749,6 +780,8 @@ void assemble_object(char *input, char *output, int mac) {
         fail("cannot read assembly");
     relax_branches();
     omit_temporary_labels(mac);
+    if (obj->uses_bss && mac)
+        fail("BSS assembly requires ELF output");
     if (obj->uses_tls && mac)
         fail("TLS assembly requires ELF output");
     if (mac)

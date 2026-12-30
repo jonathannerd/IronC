@@ -240,6 +240,7 @@ static Type *complex_type(Type *base) {
 }
 typedef struct {
     int internal, ext, alias, automatic, reg, inlined, align, tag, tls, no_return;
+    int has_alignment, anonymous;
 } Specifiers;
 static int alignment(void);
 static Type *spec(void);
@@ -265,6 +266,7 @@ static Type *declaration_type(Specifiers *d) {
         else if (d && take("register"))
             d->reg++;
         else if (d && is("_Alignas")) {
+            d->has_alignment = 1;
             int a = alignment();
             if (a > d->align)
                 d->align = a;
@@ -317,8 +319,10 @@ static Type *declaration_type(Specifiers *d) {
         } else if (take("void"))
             t = tvoid;
         else if (is("struct") || is("union") || is("enum")) {
-            if (d)
+            if (d) {
                 d->tag = 1;
+                d->anonymous = !is("enum") && !strcmp(tok->next->s, "{");
+            }
             t = record();
         } else {
             Binding *b = lookup(tok->s);
@@ -336,7 +340,7 @@ static Type *declaration_type(Specifiers *d) {
             error(tok, "invalid thread storage class");
         if (d->tls && darwin)
             error(tok, "thread storage requires the Linux x86-64 target");
-        if (d->align && (d->alias || d->reg))
+        if (d->has_alignment && (d->alias || d->reg))
             error(tok, "invalid alignment on typedef or register");
     }
     // Check the spelling before typedefs erase the distinction between a
@@ -502,7 +506,7 @@ static Type *suffix(Type *base) {
         Specifiers modifiers = {0};
         Type *param_base = declaration_type(&modifiers);
         if (modifiers.alias || modifiers.ext || modifiers.internal || modifiers.automatic ||
-            modifiers.inlined || modifiers.align || modifiers.tls || modifiers.no_return)
+            modifiers.inlined || modifiers.has_alignment || modifiers.tls || modifiers.no_return)
             error(tok, "invalid parameter specifier");
         local_bound = PARAM_BOUND;
         p->declared = declarator(param_base, &p->name);
@@ -1002,23 +1006,29 @@ static Node *atom(void) {
 }
 static Type *typename_paren(void);
 static int paren_type(void);
+// Unlike sizeof, the alignment of a VLA never evaluates its bound.
+static int type_alignment(void) {
+    int previous = local_bound;
+    local_bound = fn ? BLOCK_BOUND : FIXED_BOUND;
+    Type *t = typename_paren();
+    local_bound = previous;
+    if (!t->align || (!t->size && !t->bound))
+        error(tok, "alignment requires a complete object type");
+    return t->align;
+}
 static int alignment(void) {
-    int result = 0;
-    while (take("_Alignas")) {
-        long n;
-        if (paren_type())
-            n = typename_paren()->align;
-        else {
-            need("(");
-            n = constant_expr(expr(2));
-            need(")");
-        }
-        if (n < 0 || n > 16 || (n && (n & (n - 1))))
-            error(tok, "unsupported alignment");
-        if (n > result)
-            result = n;
-    }
-    return result;
+    need("_Alignas");
+    if (paren_type())
+        return type_alignment();
+    need("(");
+    Node *value = expr(2);
+    if (value->type->kind != INT)
+        error(tok, "alignment requires an integer constant expression");
+    long n = constant_expr(value);
+    need(")");
+    if (n < 0 || n > 16 || (n && (n & (n - 1))))
+        error(tok, "unsupported alignment");
+    return n;
 }
 static Type *aligned_type(Type *base, int align) {
     if (!align)
@@ -1111,7 +1121,9 @@ static Type *record(void) {
         error(tok, "duplicate or conflicting tag");
     t->isunion = un;
     t->align = 1;
-    int cursor = 0;
+    // The tag stays incomplete until the closing brace. In particular, a
+    // qualified self pointer must see the final layout, not a prefix.
+    int cursor = 0, size = 0;
     Field **tail = &t->fields;
     while (!take("}")) {
         if (take("_Static_assert")) {
@@ -1120,13 +1132,15 @@ static Type *record(void) {
         }
         if (t->flexible)
             error(tok, "flexible member must be last");
-        int align = alignment();
         Token *start = tok;
-        int anonymous = (is("struct") || is("union")) && !strcmp(tok->next->s, "{");
-        Type *base = spec();
+        Specifiers field = {0};
+        Type *base = declaration_type(&field);
+        if (field.internal || field.ext || field.alias || field.automatic || field.reg ||
+            field.tls || field.inlined || field.no_return)
+            error(start, "invalid member specifier");
         do {
             Token *id = NULL;
-            Type *ft = aligned_type(declarator(base, &id), align);
+            Type *ft = aligned_type(declarator(base, &id), field.align);
             if (ft->kind == ARRAY && !ft->len) {
                 if (un || !t->fields || !id || !is(";"))
                     error(tok, "invalid flexible array member");
@@ -1135,7 +1149,7 @@ static Type *record(void) {
                 error(tok, "invalid field");
             Field *f = alloc(sizeof(Field));
             if (take(":")) {
-                if (align || ft->atomic)
+                if (field.has_alignment || ft->atomic)
                     error(tok, "invalid bit-field type or alignment");
                 if (ft->kind != INT || (ft->size != 4 && !ft->boolean))
                     error(tok, "unsupported bit-field base");
@@ -1155,19 +1169,19 @@ static Type *record(void) {
 
                 ft = bits;
                 cursor += width;
-                if ((cursor + 7) / 8 > t->size)
-                    t->size = (cursor + 7) / 8;
+                if ((cursor + 7) / 8 > size)
+                    size = (cursor + 7) / 8;
                 if (!id)
                     continue;
             } else {
-                if (!id && !(anonymous && is(";") && ft->kind == RECORD))
+                if (!id && !(field.anonymous && is(";") && ft->kind == RECORD))
                     error(tok, "expected member name");
-                f->offset = un ? 0 : align_up(t->size, ft->align);
-                if (f->offset + ft->size > t->size)
-                    t->size = f->offset + ft->size;
-                if (t->size > 100000000)
+                f->offset = un ? 0 : align_up(size, ft->align);
+                if (f->offset + ft->size > size)
+                    size = f->offset + ft->size;
+                if (size > 100000000)
                     error(tok, "record too large");
-                cursor = t->size * 8;
+                cursor = size * 8;
             }
             f->name = id ? id->s : NULL;
             f->type = ft;
@@ -1179,7 +1193,7 @@ static Type *record(void) {
         } while (take(","));
         need(";");
     }
-    t->size = align_up(t->size, t->align);
+    t->size = align_up(size, t->align);
     for (Type *q = t->variants; q; q = q->variants) {
         q->fields = t->fields;
         q->size = t->size;
@@ -1394,12 +1408,8 @@ static Node *unary(void) {
         need(")");
         return node(VAARG, t, ap, NULL);
     }
-    if (take("_Alignof")) {
-        Type *t = typename_paren();
-        if (!t->align)
-            error(tok, "invalid alignment operand");
-        return num(t->align, tulong);
-    }
+    if (take("_Alignof"))
+        return num(type_alignment(), tulong);
     if (take("sizeof")) {
         Node *operand = NULL;
         Type *t;
@@ -1883,8 +1893,8 @@ static void function_specifiers(Specifiers *d, Type *t, Token *name) {
         error(name, "_Noreturn requires a function");
     if (d->inlined && (t->kind != FUNC || d->alias || !strcmp(name->s, "main")))
         error(name, "invalid inline declaration");
-    if (t->kind == FUNC && (d->reg || d->automatic || d->tls))
-        error(name, "invalid function storage class");
+    if (t->kind == FUNC && (d->reg || d->automatic || d->tls || d->has_alignment))
+        error(name, "invalid function storage class or alignment");
 }
 static Node *declaration(void) {
     Specifiers d = {0};

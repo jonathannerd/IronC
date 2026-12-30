@@ -21,6 +21,25 @@ for j,(canonical,spelling) in enumerate(spellings):
     source.append(f'typedef {spelling} T{j};')
     source.append(f'_Static_assert(_Generic((T{j} *)0, {canonical} *: 1, default: 0), "T{j}");')
 source.append('''
+#include <stddef.h>
+struct Layout {
+    char head;
+    int _Alignas(8) first;
+    _Alignas(8) const _Alignas(16) int second;
+    _Alignas(0) union { long number; int bits; };
+};
+_Static_assert(offsetof(struct Layout,first)==8 && offsetof(struct Layout,second)==16, "offsets");
+_Static_assert(offsetof(struct Layout,number)==24 && sizeof(struct Layout)==32, "size");
+_Static_assert(_Alignof(struct Layout)==16, "alignment");
+struct Chain {int key; const struct Chain *next; int tail;};
+static int inspect(int n) {
+    _Alignas(int (*)(int)) char c;
+    _Alignas(int[n++]) int x;
+    _Static_assert(_Alignof(int[n++][2])==4, "unevaluated");
+    struct Chain child = {1,0,42}, top = {2,&child,0};
+    return n!=3 || (unsigned long)&c%8 || (unsigned long)&x%4 ||
+        sizeof(*top.next)!=sizeof(top) || top.next->tail!=42;
+}
 typedef void Nothing;
 typedef int Fun(Nothing);
 typedef int Line[2];
@@ -32,7 +51,7 @@ static Fun *select_fun(Nothing) {return answer;}
 static char const unsigned maxbyte = 255;
 int main(void) {
     char volatile signed negative = -1;
-    return select_fun()()!=42 || SPELL(while)[1]!='h' || maxbyte!=255 || negative>=0;
+    return inspect(3) || select_fun()()!=42 || SPELL(while)[1]!='h' || maxbyte!=255 || negative>=0;
 }
 ''')
 keywords = """_Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
@@ -50,6 +69,14 @@ cases += ['typedef int A[2]; A f(void);', 'typedef int Fn(void); Fn f(void);',
           'typedef void V; int f(V); int g(void){return f(1);}',
           'typedef double D; D long x;', 'typedef double D; D _Complex x;',
           'int goto;', 'int main(void){int break;return 0;}', 'struct S {int for;};']
+
+cases += ['_Alignas(void) int x;', '_Alignas(int[]) int x;', '_Alignas(int(void)) int x;',
+          'int f(void){return _Alignof(int[]);}', 'struct A; _Alignas(struct A) char x;',
+          '_Alignas(0) typedef int I;', '_Alignas(0) int f(void);', 'int f(_Alignas(0) int x);',
+          'int f(void){_Alignas(0) register int p;return 0;}', 'struct A {_Alignas(0) int b:2;};',
+          '_Alignas(0.0) int x;', 'struct A {int a; _Alignas(struct A) int b;};',
+          'struct A {int a; const struct A b;};', 'struct A {int static member;};',
+          'struct A {int inline member;};', 'struct A {int _Thread_local member;};']
 
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)

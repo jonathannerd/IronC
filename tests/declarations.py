@@ -134,9 +134,17 @@ cases += ['int f(); int f(float);', 'int f(unsigned char); int f();', 'int f(int
           'int f(void); int (*p)(void)=(void *)(2-1);',
           'int f(); int g(int); int h(void){return (1?f:g)();}']
 
+cases += ['int f(a);', 'int f(a,a) int a; {return a;}', 'int f(a,b) int a; {return a;}',
+          'int f(a) int b; {return b;}', 'int f(a) int a; float a; {return a;}',
+          'int f(a) int a=42; {return a;}', 'int f(a) static int a; {return a;}',
+          'int f(a) void a; {return 0;}', 'int f(a) int a; int g(void);',
+          'typedef int F(a);', 'int (*f)(a);', 'int f(int); int f(x) double x; {return 0;}',
+          'int f(a) float a; {return 0;} int f(int);',
+          'int f(int,int); int f(a) int a; {return a;}', 'int f(a) int a; {return a;} int f(void);']
+
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
-    assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.stderr[:800])
+    assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.returncode,p.stderr[:800])
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
@@ -157,6 +165,22 @@ int main(void){return call()!=42;}
     for level in ('-O0','-O1'):
         run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
         run(work/'program')
+    # A C17 identifier-list definition receives promoted values even
+    # when the parameter in the body has narrower storage.
+    legacy = Path(__file__).resolve().with_name('legacy.c')
+    for level in ('-O0','-O1'):
+        flags=[level,'-fintegrated-as','--verify-each']
+        run(cc,*flags,legacy.with_name('legacy_bool.c'),'-o','program')
+        run(work/'program')
+        run(cc,*flags,legacy,'-o','program')
+        run(work/'program')
+        for role in ('CALLER','CALLEE'):
+            other='CALLER' if role=='CALLEE' else 'CALLEE'
+            run(cc,*flags,'-D'+role+'_ONLY','-c',legacy,'-o','ours.o')
+            run(ref,level,'-std=c17','-Wno-deprecated-non-prototype','-D'+other+'_ONLY',
+                '-c',legacy,'-o','partner.o')
+            run(cc,'ours.o','partner.o','-o','program')
+            run(work/'program')
     # Clang treats a macro named after a keyword as a pedantic extension.
     # Exercise preprocessing independently of the strict reference fixture.
     path.write_text('#define while name\nint while=42;\n#undef while\nint main(void){return name!=42;}\n')

@@ -160,7 +160,7 @@ static Symbol *global(char *name, Type *t) {
     globals = s;
     return s;
 }
-static Symbol *bind_local(Token *name, Type *t, Symbol *s) {
+static Symbol *place_local(Token *name, Type *t, Symbol *s) {
     if (!name || (!t->size && t->kind != ARRAY))
         error(tok, "expected named complete object");
     if (!s)
@@ -170,6 +170,10 @@ static Symbol *bind_local(Token *name, Type *t, Symbol *s) {
     s->type = t;
     if (t->size)
         s->offset = slot(fn, t->kind == RECORD ? align_up(t->size, 8) : t->size, t->align);
+    return s;
+}
+static Symbol *bind_local(Token *name, Type *t, Symbol *s) {
+    s = place_local(name, t, s);
     bind(name)->sym = s;
     return s;
 }
@@ -437,6 +441,33 @@ static Type *array_suffix(Type *inner, Node *length, int n, int flags, int star)
     t->param_flags = flags;
     return t;
 }
+static Type *parameter_base(Specifiers *d) {
+    Type *base = declaration_type(d);
+    if (d->alias || d->ext || d->internal || d->automatic || d->inlined || d->has_alignment ||
+        d->tls || d->no_return)
+        error(tok, "invalid parameter specifier");
+    return base;
+}
+static void adjust_parameter(Param *p, int reg) {
+    Type *written = p->declared;
+    for (Type *q = written->base; q && (q->kind == PTR || q->kind == ARRAY); q = q->base)
+        if (q->param_flags)
+            error(tok, "array qualifiers require outer parameter dimension");
+    p->type = decaytype(written);
+    if (written->kind == ARRAY) {
+        p->type->ro = (written->param_flags & PARAM_CONST) != 0;
+        p->type->vol = (written->param_flags & PARAM_VOLATILE) != 0;
+        p->type->restricted = (written->param_flags & PARAM_RESTRICT) != 0;
+    }
+    if (p->name) {
+        p->symbol = alloc(sizeof(Symbol));
+        p->symbol->name = p->name->s;
+        p->symbol->type = p->type;
+        p->symbol->local = 1;
+        p->symbol->reg = reg;
+        bind(p->name)->sym = p->symbol;
+    }
+}
 static Type *suffix(Type *base) {
     if (take("[")) {
         int n = 0, flags = 0, star = 0;
@@ -493,6 +524,22 @@ static Type *suffix(Type *base) {
         tok = tok->next->next;
         return t;
     }
+    // An identifier list is only legal on a definition. Its separate
+    // declarations supply the types after the full declarator.
+    if (tok->kind == IDENT && !keyword(tok->s) && !typename_start()) {
+        t->unspecified = 1;
+        do {
+            Param *p = alloc(sizeof(Param));
+            p->name = ident();
+            for (Param *q = t->params; q; q = q->next)
+                if (!strcmp(q->name->s, p->name->s))
+                    error(p->name, "duplicate parameter name");
+            *tail = p;
+            tail = &p->next;
+        } while (take(","));
+        need(")");
+        return t;
+    }
     // Parameter names are visible to subsequent bounds. Their symbols
     // are reused in the definition so those expressions load real arguments.
     enter();
@@ -507,10 +554,7 @@ static Type *suffix(Type *base) {
         int allow = local_bound;
         local_bound = FIXED_BOUND;
         Specifiers modifiers = {0};
-        Type *param_base = declaration_type(&modifiers);
-        if (modifiers.alias || modifiers.ext || modifiers.internal || modifiers.automatic ||
-            modifiers.inlined || modifiers.has_alignment || modifiers.tls || modifiers.no_return)
-            error(tok, "invalid parameter specifier");
+        Type *param_base = parameter_base(&modifiers);
         local_bound = PARAM_BOUND;
         p->declared = declarator(param_base, &p->name);
         local_bound = allow;
@@ -520,23 +564,7 @@ static Type *suffix(Type *base) {
                 break;
             error(tok, "invalid void parameter");
         }
-        for (Type *q = written->base; q && (q->kind == PTR || q->kind == ARRAY); q = q->base)
-            if (q->param_flags)
-                error(tok, "array qualifiers require outer parameter dimension");
-        p->type = decaytype(written);
-        if (written->kind == ARRAY) {
-            p->type->ro = (written->param_flags & PARAM_CONST) != 0;
-            p->type->vol = (written->param_flags & PARAM_VOLATILE) != 0;
-            p->type->restricted = (written->param_flags & PARAM_RESTRICT) != 0;
-        }
-        if (p->name) {
-            p->symbol = alloc(sizeof(Symbol));
-            p->symbol->name = p->name->s;
-            p->symbol->type = p->type;
-            p->symbol->local = 1;
-            p->symbol->reg = modifiers.reg;
-            bind(p->name)->sym = p->symbol;
-        }
+        adjust_parameter(p, modifiers.reg);
         *tail = p;
         tail = &p->next;
     } while (take(","));
@@ -595,6 +623,9 @@ static Type *declarator(Type *base, Token **name) {
     // fills the placeholder for the parenthesized declarator.
     for (Type *p = result; p && (p->kind == PTR || p->kind == ARRAY || p->kind == FUNC);
          p = p->base) {
+        if (p->kind == FUNC && p->unspecified && p->params &&
+            (p != result || !name || !*name || depth || local_bound))
+            error(tok, "identifier list requires a function definition");
         if (p->restricted && p->base->kind == FUNC)
             error(tok, "restrict cannot qualify a function pointer");
         if (p->kind == FUNC && (p->base->kind == ARRAY || p->base->kind == FUNC))
@@ -837,10 +868,10 @@ static int compatible(Type *a, Type *b) {
     if (a->kind == FUNC) {
         if (!compatible(a->base, b->base))
             return 0;
-        if (a->unspecified || b->unspecified) {
+        if ((a->unspecified && !a->params) || (b->unspecified && !b->params)) {
             // A call without a prototype applies the default promotions.
             // A later prototype must accept precisely that ABI.
-            Type *prototype = a->unspecified ? b : a;
+            Type *prototype = a->unspecified && !a->params ? b : a;
             if (prototype->variadic)
                 return 0;
             for (Param *p = prototype->params; p; p = p->next)
@@ -1302,9 +1333,10 @@ static Node *postfix(Node *x) {
             if (!take(")")) {
                 do {
                     Node *arg = decay(expr(2));
-                    if (!p && !ft->variadic && !ft->unspecified)
+                    if (!p && !ft->variadic && (!ft->unspecified || ft->params))
                         error(tok, "too many arguments");
-                    *tail = convert(arg, p ? p->type : default_argument(arg->type));
+                    *tail =
+                        convert(arg, p && !ft->unspecified ? p->type : default_argument(arg->type));
                     tail = &(*tail)->next;
                     if (p)
                         p = p->next;
@@ -1923,7 +1955,7 @@ static Symbol *linked_symbol(Token *name, Type *t, Specifiers *d) {
     if (s->tls != tls || !same_declaration(s->type, t))
         error(name, "conflicting declaration of %s", name->s);
     if (t->kind == FUNC && ((t->unspecified && is("{") && s->type->params) ||
-                            (s->type->unspecified && s->defined && t->params)))
+                            (s->type->unspecified && !s->type->params && s->defined && t->params)))
         error(name, "empty parameter list in definition of %s conflicts with prototype", name->s);
     if ((internal && !s->internal) || (s->internal && !internal && !ext && t->kind != FUNC))
         error(name, "conflicting linkage of %s", name->s);
@@ -2345,6 +2377,35 @@ int pp_eval(Token *tokens) {
         error(tok, "invalid conditional expression");
     return constant_expr(n) != 0;
 }
+// C17 identifier-list definitions get incoming promoted arguments.
+// Bind the source type now so subsequent bounds and the body refer to
+// the declared object. The prologue converts from its incoming value.
+static void parameter_declarations(Param *params) {
+    while (!is("{")) {
+        Specifiers d = {0};
+        Type *base = parameter_base(&d);
+        do {
+            Token *name = NULL;
+            local_bound = PARAM_BOUND;
+            Type *written = declarator(base, &name);
+            local_bound = FIXED_BOUND;
+            if (!name || written->kind == VOID)
+                error(tok, "expected named parameter");
+            Param *p = params;
+            while (p && strcmp(p->name->s, name->s))
+                p = p->next;
+            if (!p || p->declared)
+                error(name, "unknown or repeated parameter %s", name->s);
+            p->declared = written;
+            adjust_parameter(p, d.reg);
+            p->type = default_argument(p->type);
+        } while (take(","));
+        need(";");
+    }
+    for (Param *p = params; p; p = p->next)
+        if (!p->declared)
+            error(p->name, "missing declaration of parameter %s", p->name->s);
+}
 Function *parse(Token *tokens) {
     init_types(tokens);
     memset(linked, 0, sizeof linked);
@@ -2368,6 +2429,12 @@ Function *parse(Token *tokens) {
             if (!name)
                 error(tok, "expected identifier");
             function_specifiers(&d, t, name);
+            Param *legacy = t->kind == FUNC && t->unspecified ? t->params : NULL;
+            if (legacy) {
+                if (alias)
+                    error(name, "typedef cannot have an identifier list");
+                t->params = NULL;
+            }
             if (alias) {
                 alias_type(name, t);
                 continue;
@@ -2391,6 +2458,13 @@ Function *parse(Token *tokens) {
                 s->inline_declaration = name;
             if (ext || !d.inlined)
                 s->external_definition = 1;
+            if (legacy) {
+                enter();
+                parameter_declarations(legacy);
+                t->params = legacy;
+                if (!same_declaration(s->type, t))
+                    error(name, "parameter declarations conflict with prototype of %s", name->s);
+            }
             if (!take("{"))
                 continue;
             if (s->defined)
@@ -2404,17 +2478,31 @@ Function *parse(Token *tokens) {
             fn->name = s->name;
             *tail = fn;
             tail = &fn->next;
-            enter();
+            if (!legacy)
+                enter();
             Symbol **param = &fn->params;
             Node *prologue = NULL, **next = &prologue;
-            for (Param *p = t->params; p; p = p->next) {
+            for (Param *p = legacy ? legacy : t->params; p; p = p->next) {
                 for (Type *q = p->declared; q && (q->kind == PTR || q->kind == ARRAY); q = q->base)
                     if (q->star)
                         error(tok, "[*] only allowed in a prototype");
-                *param = bind_local(p->name, p->type, p->symbol);
+                if (legacy) {
+                    Symbol *object = place_local(p->name, p->symbol->type, p->symbol);
+                    if (object->type != p->type) {
+                        *param = place_local(p->name, p->type, NULL);
+                        *next = node('=', object->type, var(object),
+                                     convert(var(*param), object->type));
+                        next = &(*next)->next;
+                    } else
+                        *param = object;
+                } else
+                    *param = bind_local(p->name, p->type, p->symbol);
                 param = &(*param)->param;
-                next = extents(next, p->declared);
             }
+            // Identifier-list order may differ from declaration order.
+            // All incoming conversions precede evaluation of VLA bounds.
+            for (Param *p = legacy ? legacy : t->params; p; p = p->next)
+                next = extents(next, p->declared);
             targets = NULL;
             func_name = NULL;
             fn->body = block();

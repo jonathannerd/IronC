@@ -1,3 +1,4 @@
+#define _XOPEN_SOURCE 700
 #include "iron.h"
 #include <time.h>
 
@@ -14,6 +15,14 @@ struct Macro {
     Macro *next;
 };
 static Macro *macros[NAME_BUCKETS];
+typedef struct Once Once;
+struct Once {
+    char *path;
+    Once *next;
+};
+static Once *once[NAME_BUCKETS];
+static int have_once;
+static char *current_path;
 static char *dirs[128], *defs[128];
 static int ndirs, ndefs;
 static Token *expand(Token *list);
@@ -241,6 +250,83 @@ static Token *substitute(Macro *m, Token *at, Token **after) {
     tail->next = *after;
     return root.next;
 }
+// Register immediately at the pragma, before a recursive include can
+// reopen the file. Logical names set by #line do not identify files.
+static int included_once(char *path, int remember) {
+    if (!have_once && !remember)
+        return 0;
+    char *absolute = realpath(path, NULL);
+    char *key = absolute ? absolute : path;
+    unsigned bucket = name_bucket(key);
+    for (Once *p = once[bucket]; p; p = p->next)
+        if (!strcmp(p->path, key)) {
+            free(absolute);
+            return 1;
+        }
+    if (remember) {
+        Once *item = alloc(sizeof(Once));
+        item->path = slice(key, strlen(key));
+        item->next = once[bucket];
+        once[bucket] = item;
+        have_once = 1;
+    }
+    free(absolute);
+    return 0;
+}
+static void pragma(Token *at, Token *args) {
+    if (!args)
+        return;
+    if (same(args, "once") && !args->next) {
+        included_once(current_path, 1);
+        return;
+    }
+    if (same(args, "STDC") && args->next && args->next->next && !args->next->next->next) {
+        Token *name = args->next, *setting = name->next;
+        // FP_CONTRACT and CX_LIMITED_RANGE grant permission to simplify
+        // operations. IronC keeps the separate operations in every mode.
+        if ((same(setting, "ON") || same(setting, "OFF") || same(setting, "DEFAULT")) &&
+            (same(name, "FP_CONTRACT") || same(name, "CX_LIMITED_RANGE") ||
+             same(name, "FENV_ACCESS"))) {
+            if (same(name, "FENV_ACCESS") && same(setting, "ON"))
+                error(at, "floating environment access is unsupported");
+            return;
+        }
+    }
+    error(at, "unsupported pragma %s", args->s);
+}
+static Token *pragma_operator(Token *at) {
+    if (!same(at->next, "("))
+        error(at, "expected '(' after _Pragma");
+    Token *arg = at->next->next, *end = arg;
+    int depth = 0;
+    for (; end; end = end->next) {
+        if (same(end, ")") && !depth)
+            break;
+        depth += same(end, "(") - same(end, ")");
+    }
+    if (!end)
+        error(at, "unterminated _Pragma");
+    Token *literal = expand(range(arg, end));
+    if (!literal || literal->kind != STR || literal->next)
+        error(at, "_Pragma requires a single string literal");
+    // C destringization removes the prefix, quotes, and only the
+    // backslashes that protect another backslash or a double quote.
+    char *p = strchr(literal->s, '"');
+    if (!p || !p[1])
+        error(at, "invalid _Pragma string");
+    char *buf = alloc(strlen(p)), *q = buf;
+    for (++p; p[1]; ++p) {
+        if (*p == '\\' && (p[1] == '\\' || p[1] == '"'))
+            ++p;
+        *q++ = *p;
+    }
+    *q = 0;
+    Token *tokens = tokenize(at->file, buf), *stop = tokens;
+    while (stop->kind)
+        stop = stop->next;
+    pragma(at, range(tokens, stop));
+    return end->next;
+}
 static Token *expand(Token *t) {
     Token root = {0};
     Token *tail = &root;
@@ -252,6 +338,10 @@ static Token *expand(Token *t) {
                 m = NULL;
         if (m && (!m->function || same(next, "("))) {
             t = substitute(m, t, &next);
+            continue;
+        }
+        if (same(t, "_Pragma")) {
+            t = pragma_operator(t);
             continue;
         }
         if (same(t, "__LINE__")) {
@@ -338,6 +428,8 @@ static Token *include_file(Token *at, Token *args, int depth, char *physical) {
         if (!f)
             continue;
         fclose(f);
+        if (included_once(path, 0))
+            return NULL;
         Token *input = lex(path);
         for (Token *p = input; p; p = p->next)
             p->origin = at;
@@ -359,6 +451,8 @@ static void remap(Token *t, int delta, char *logical) {
         t->file = logical;
 }
 static Token *process(Token *list, int depth) {
+    char *parent = current_path;
+    current_path = list->file;
     Token root = {0};
     Token *tail = &root, *t = list;
     IfState *state = NULL;
@@ -443,6 +537,8 @@ static Token *process(Token *list, int depth) {
                 undefine(arg->s);
             else if (same(key, "include"))
                 tail = append(tail, include_file(at, arg, depth, physical));
+            else if (same(key, "pragma"))
+                pragma(at, arg);
             else if (same(key, "error"))
                 error(at, "#error %s", arg ? arg->s : "");
             else
@@ -453,6 +549,7 @@ static Token *process(Token *list, int depth) {
         error(t, "unterminated conditional");
     if (!depth)
         tail->next = t;
+    current_path = parent;
     return root.next;
 }
 void option(char *s, char *arg) {
@@ -504,6 +601,8 @@ static void date_macros(void) {
 }
 Token *preprocess(char *file) {
     memset(macros, 0, sizeof macros);
+    memset(once, 0, sizeof once);
+    have_once = 0;
     date_macros();
     builtin("__IRONC__ 1");
     if (cx16)

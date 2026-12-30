@@ -55,13 +55,15 @@ def verify(stage):
            ('tests/atomic_records.c',0,b''), ('tests/atomic_real.c',0,b''), ('tests/noreturn.c',42,b''),
            ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b''),
            ('tests/sorting.c',0,b''), ('tests/qualifiers.c',0,b''), ('tests/calendar.c',0,b''),
-           ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b'')]
+           ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b'')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()
         for opt in ('-O0','-O1'):
             cmd=[opt,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:src.read_bytes()}
+            if path=='tests/once.c':
+                inputs['tests/once.h']=(root/'tests/once.h').read_bytes()
             if path=='tests/atomic_pair.c':
                 inputs['tests/pair.h']=(root/'tests/pair.h').read_bytes()
                 cmd.insert(0,'-mcx16')

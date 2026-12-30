@@ -84,4 +84,11 @@ with tempfile.TemporaryDirectory() as tmp:
         run(candidate,*flags,'--opt-report','-c','unit.c','-o','unit.o',report=True)
         run(candidate,'unit.o','caller.o','-o','program')
         run(work/'program')
-        print(level,'retention through a reference caller, code and data cycles passed')
+        run(candidate,*flags,'--target=x86_64-linux-gnu','-c',Path(__file__).resolve().with_name('private_names.c'),
+            '-o','private.o')
+        # A header with no referenced definitions must cost no code or data.
+        for name,header in [('with','#include <math.h>\n'),('without','')]:
+            (work/'probe.c').write_text(header+'int main(void){return 42;}\n')
+            run(candidate,*flags,'--target=x86_64-linux-gnu','-c','probe.c','-o',name+'.o')
+        assert (work/'with.o').read_bytes()==(work/'without.o').read_bytes(),level
+        print(level,'retention, reference caller, code and data cycles and byte-identical probe passed')

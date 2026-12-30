@@ -1012,7 +1012,7 @@ static Node *atom(void) {
                 v = (int)v;
             return num(normalize(base, v), base);
         }
-        Symbol *g = global(fmt("Lstr%d", label()), array(base, n / width + 1));
+        Symbol *g = global(fmt(".Lstr%d", label()), array(base, n / width + 1));
         g->bytes = s;
         g->internal = g->defined = 1;
         return var(g);
@@ -1021,7 +1021,7 @@ static Node *atom(void) {
     if (fn && !strcmp(name->s, "__func__")) {
         if (!func_name) {
             func_name =
-                global(fmt("Lfunc%d", label()), array(qualify(tchar, 1, 0), strlen(fn->name) + 1));
+                global(fmt(".Lfunc%d", label()), array(qualify(tchar, 1, 0), strlen(fn->name) + 1));
             func_name->bytes = fn->name;
             func_name->internal = func_name->defined = 1;
         }
@@ -1320,7 +1320,7 @@ static Node *literal(Type *t) {
     if (t->kind == FUNC || t->kind == VOID || t->bound)
         error(tok, "invalid compound literal");
     if (!fn) {
-        Symbol *s = global(fmt("Lcompound%d", label()), t);
+        Symbol *s = global(fmt(".Lcompound%d", label()), t);
         s->internal = 1;
         static_init(s);
         return var(s);
@@ -2008,7 +2008,7 @@ static Node *declaration(void) {
                 element = element->base;
             if (!element->ro)
                 fn->inline_violation = name;
-            Symbol *s = global(fmt("Lstatic%d", label()), t);
+            Symbol *s = global(fmt(".Lstatic%d", label()), t);
             s->tls = d.tls;
             s->internal = s->defined = 1;
             bind(name)->sym = s;

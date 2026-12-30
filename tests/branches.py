@@ -72,6 +72,15 @@ with tempfile.TemporaryDirectory() as tmp:
     names=section(obj,b".strtab")
     symbols={names[n:names.index(b'\0',n)]:v for n,_,_,_,v,_ in struct.iter_unpack("<IBBHQQ",st)}
     assert symbols[b"entry"]==3
+    # A branch target is fully resolved. An address in a different
+    # section still needs an entry and the relocation must point to it.
+    code,obj=assemble("jmp .Lskip\nret\n.Lskip:\n.Laddr:\nret\n.data\n.quad .Laddr\n",compare=False)
+    names=section(obj,b".strtab")
+    st=section(obj,b".symtab")
+    assert b".Lskip" not in names
+    off,kind,index,addend=struct.unpack("<QIIq",section(obj,b".rela.data"))
+    n,_,_,sec,value,_=struct.unpack_from("<IBBHQQ",st,index*24)
+    assert names[n:names.index(b'\0',n)]==b".Laddr" and (off,kind,addend,sec,value)==(0,1,0,1,3)
     if clang:
         for _ in range(16):
             src=""

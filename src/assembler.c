@@ -710,6 +710,23 @@ static void relax_branches(void) {
         }
     }
 }
+// Relaxed branches and same-section PC-relative fixups need only a
+// section offset. An absolute or cross-section reference still needs a
+// symbol table entry, even when its target has a temporary name.
+static void omit_temporary_labels(int mac) {
+    for (Fix *r = obj->fixups; r; r = r->next)
+        if (r->kind != PC32 || r->name->section != r->section || r->name->global)
+            r->name->referenced = 1;
+    for (Name **p = &obj->names; *p;) {
+        Name *n = *p;
+        int temporary = mac ? n->s[0] == 'L' && isdigit((unsigned char)n->s[1])
+                            : n->s[0] == '.' && n->s[1] == 'L';
+        if (temporary && n->section && !n->global && !n->referenced)
+            *p = n->next;
+        else
+            p = &n->next;
+    }
+}
 void assemble_object(char *input, char *output, int mac) {
     filename = input;
     lineno = 0;
@@ -731,6 +748,7 @@ void assemble_object(char *input, char *output, int mac) {
     if (ferror(f) || fclose(f))
         fail("cannot read assembly");
     relax_branches();
+    omit_temporary_labels(mac);
     if (obj->uses_tls && mac)
         fail("TLS assembly requires ELF output");
     if (mac)

@@ -64,8 +64,6 @@ void write_macho(Object *o, char *dest) {
             int cat = !s->section ? 2 : s->global ? 1 : 0;
             if (cat != group)
                 continue;
-            if (!cat && s->section == TEXT && s->s[0] == 'L' && isdigit((unsigned char)s->s[1]))
-                continue;
             s->index = nsym++;
             counts[cat]++;
             u32(&symbols, strings.len);

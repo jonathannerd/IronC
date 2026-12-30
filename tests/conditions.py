@@ -59,8 +59,8 @@ with tempfile.TemporaryDirectory() as tmp:
         bit=asm.split('bit:\n',1)[1].split('.globl',1)[0]
         assert 'setl' in bit,bit
         if level=='-O1':
-            assert 'setl' not in flag and re.search(r'cmpq \$123, %rax\n  jge L',flag),flag
-            assert not re.search(r'jmp (L\d+)\n\1:',asm)
+            assert 'setl' not in flag and re.search(r'cmpq \$123, %rax\n  jge \.?L',flag),flag
+            assert not re.search(r'jmp (\.?L\d+)\n\1:',asm)
         else:
             assert 'setl' in flag,flag
         print(level,len(expected),'integer condition bytes and comparison assembly passed')

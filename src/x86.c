@@ -6,6 +6,11 @@ static void line(char *s, ...) {
     va_end(ap);
     fputc('\n', out);
 }
+// Darwin adds an underscore to C symbols. ELF needs a leading dot
+// here to keep branch labels distinct from valid identifiers like L1.
+static char *local_label(int id) {
+    return fmt(darwin ? "L%d" : ".L%d", id);
+}
 static char *mangle(Symbol *s) {
     char *name = darwin ? fmt("_%s", s->name) : s->name;
     for (char *p = name; *p; p++)
@@ -272,11 +277,11 @@ static void extended_cast(Inst *i) {
                 // signed bit patterns add 2^64 after the signed conversion.
                 int done = label();
                 line("  testq %%rax, %%rax");
-                line("  jns L%d", done);
+                line("  jns %s", local_label(done));
                 line("  movabsq $%ld, %%rax", 0x43f0000000000000L);
                 line("  movq %%rax, (%%rsp)");
                 line("  faddl (%%rsp)");
-                line("L%d:", done);
+                line("%s:", local_label(done));
             }
         }
         line("  addq $16, %%rsp");
@@ -298,19 +303,19 @@ static void extended_cast(Inst *i) {
         line("  movl %%edx, %%edi");
         line("  andl $32767, %%edi");
         line("  cmpl $16383, %%edi");
-        line("  jb L%d", zero);
+        line("  jb %s", local_label(zero));
         line("  movl $16446, %%ecx");
         line("  subl %%edi, %%ecx");
         line("  shrq %%cl, %%rax");
         line("  cmpl $32768, %%edx");
-        line("  jb L%d", done);
+        line("  jb %s", local_label(done));
         line("  xorq %%rcx, %%rcx");
         line("  subq %%rax, %%rcx");
         line("  movq %%rcx, %%rax");
-        line("  jmp L%d", done);
-        line("L%d:", zero);
+        line("  jmp %s", local_label(done));
+        line("%s:", local_label(zero));
         line("  xorl %%eax, %%eax");
-        line("L%d:", done);
+        line("%s:", local_label(done));
     }
 }
 static void extended_op(Inst *i) {
@@ -335,15 +340,15 @@ static void extended_op(Inst *i) {
         line("  andl $32767, %%edx");
         line("  andl $32767, %%ecx");
         line("  cmpl %%ecx, %%edx");
-        line("  jae L%d", have_max);
+        line("  jae %s", local_label(have_max));
         line("  movl %%ecx, %%edx");
-        line("L%d:", have_max);
+        line("%s:", local_label(have_max));
         line("  movl $32766, %%eax");
         line("  subl %%edx, %%eax");
         line("  cmpl $1, %%eax");
-        line("  jge L%d", normal);
+        line("  jge %s", local_label(normal));
         line("  movl $1, %%eax");
-        line("L%d:", normal);
+        line("%s:", local_label(normal));
         line("  movq %%rax, -%d(%%rbp)", i->result - 8);
         line("  movabsq $%ld, %%rax", (long)(1UL << 63));
         line("  movq %%rax, -%d(%%rbp)", i->result);
@@ -390,17 +395,17 @@ static void floating(Inst *i) {
             if (i->from->size == 8 && i->from->uns) {
                 int small = label(), done = label();
                 line("  testq %%rax, %%rax");
-                line("  jns L%d", small);
+                line("  jns %s", local_label(small));
                 line("  movq %%rax, %%rcx");
                 line("  andl $1, %%ecx");
                 line("  shrq $1, %%rax");
                 line("  orq %%rcx, %%rax");
                 line("  cvtsi2%sq %%rax, %%xmm0", d);
                 line("  add%s %%xmm0, %%xmm0", d);
-                line("  jmp L%d", done);
-                line("L%d:", small);
+                line("  jmp %s", local_label(done));
+                line("%s:", local_label(small));
                 line("  cvtsi2%sq %%rax, %%xmm0", d);
-                line("L%d:", done);
+                line("%s:", local_label(done));
             } else
                 line("  cvtsi2%sq %%rax, %%xmm0", d);
         } else if (i->type->boolean) {
@@ -413,14 +418,14 @@ static void floating(Inst *i) {
                      i->from->size == 4 ? 0x5f000000L : 0x43e0000000000000L);
                 line("  movq %%rax, %%xmm1");
                 line("  ucomi%s %%xmm1, %%xmm0", s);
-                line("  jb L%d", small);
+                line("  jb %s", local_label(small));
                 line("  sub%s %%xmm1, %%xmm0", s);
                 line("  cvtt%s2siq %%xmm0, %%rax", s);
                 line("  btsq $63, %%rax");
-                line("  jmp L%d", done);
-                line("L%d:", small);
+                line("  jmp %s", local_label(done));
+                line("%s:", local_label(small));
                 line("  cvtt%s2siq %%xmm0, %%rax", s);
-                line("L%d:", done);
+                line("%s:", local_label(done));
             } else
                 line("  cvtt%s2siq %%xmm0, %%rax", s);
             return;
@@ -461,11 +466,11 @@ static void va_record(Inst *i) {
         // Do not advance either cursor unless both classes fit.
         if (a.gp) {
             line("  cmpl $%d, (%%rax)", 48 - 8 * a.gp);
-            line("  ja L%d", stack);
+            line("  ja %s", local_label(stack));
         }
         if (a.fp) {
             line("  cmpl $%d, 4(%%rax)", 176 - 16 * a.fp);
-            line("  ja L%d", stack);
+            line("  ja %s", local_label(stack));
         }
         for (int k = 0; k < p->count; k++) {
             int fp = p->cls[k] == SSE_CLASS;
@@ -477,9 +482,9 @@ static void va_record(Inst *i) {
             line("  addl $%d, %d(%%rax)", fp ? 16 : 8, offset);
         }
         line("  leaq -%d(%%rbp), %%rax", i->result);
-        line("  jmp L%d", done);
+        line("  jmp %s", local_label(done));
     }
-    line("L%d:", stack);
+    line("%s:", local_label(stack));
     line("  movq 8(%%rax), %%rcx");
     if (i->type->align > 8) {
         line("  addq $15, %%rcx");
@@ -488,7 +493,7 @@ static void va_record(Inst *i) {
     line("  leaq %d(%%rcx), %%rdx", p->count * 8);
     line("  movq %%rdx, 8(%%rax)");
     line("  movq %%rcx, %%rax");
-    line("L%d:", done);
+    line("%s:", local_label(done));
 }
 static void va_arg_code(Type *t) {
     int stack = label(), done = label();
@@ -496,14 +501,14 @@ static void va_arg_code(Type *t) {
     int offset = fp ? 4 : 0;
     line("  movl %d(%%rax), %%ecx", offset);
     line("  cmpl $%d, %%ecx", fp ? 176 : 48);
-    line("  jae L%d", stack);
+    line("  jae %s", local_label(stack));
     line("  addq 16(%%rax), %%rcx");
     line("  addl $%d, %d(%%rax)", fp ? 16 : 8, offset);
-    line("  jmp L%d", done);
-    line("L%d:", stack);
+    line("  jmp %s", local_label(done));
+    line("%s:", local_label(stack));
     line("  movq 8(%%rax), %%rcx");
     line("  addq $8, 8(%%rax)");
-    line("L%d:", done);
+    line("%s:", local_label(done));
     line("  movq (%%rcx), %%rax");
 }
 static char *home(int v) {
@@ -546,19 +551,19 @@ static void atomic_pair(Inst *i) {
         line("  xorl %%edx, %%edx");
     }
     if (op == EXCHANGE || op == STORE)
-        line("L%d:", retry);
+        line("%s:", local_label(retry));
     line("  lock cmpxchg16b (%%rdi)");
     if (op == EXCHANGE || op == STORE)
-        line("  jne L%d", retry);
+        line("  jne %s", local_label(retry));
     line("  popq %%rbx");
     if (op == STORE)
         return;
     if (op == COMPARE) {
         // POP and MOV preserve the success flag.
-        line("  je L%d", retry);
+        line("  je %s", local_label(retry));
         line("  movq %%rax, (%%rsi)");
         line("  movq %%rdx, 8(%%rsi)");
-        line("L%d:", retry);
+        line("%s:", local_label(retry));
         line("  sete %%al");
         line("  movzbq %%al, %%rax");
     } else {
@@ -583,12 +588,12 @@ static int falls_through(Inst *i, int target) {
 static void branch_flags(Inst *br, int op, int uns) {
     if (falls_through(br, br->yes)) {
         if (br->yes != br->no)
-            line("  j%s L%d", comparison(op, uns, 1), br->no);
+            line("  j%s %s", comparison(op, uns, 1), local_label(br->no));
         return;
     }
-    line("  j%s L%d", comparison(op, uns, 0), br->yes);
+    line("  j%s %s", comparison(op, uns, 0), local_label(br->yes));
     if (!falls_through(br, br->no))
-        line("  jmp L%d", br->no);
+        line("  jmp %s", local_label(br->no));
 }
 // Use the CPU flags directly when the comparison feeds only the next
 // branch. Include an adjacent literal only if CMP's sign extension will
@@ -680,7 +685,7 @@ static Inst *address_mode(Inst *first, int *uses) {
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
-        line("L%d:", i->yes);
+        line("%s:", local_label(i->yes));
         return;
     }
     if (op == TRAP) {
@@ -689,7 +694,7 @@ static void instruction(Inst *i) {
     }
     if (op == JUMP) {
         if (!falls_through(i, i->yes))
-            line("  jmp L%d", i->yes);
+            line("  jmp %s", local_label(i->yes));
         return;
     }
     if (i->x && op != CALL)
@@ -780,20 +785,20 @@ static void instruction(Inst *i) {
         int retry = label();
         line("  movq %%rax, %%rdi");
         line("  mov (%%rdi), %s", reg(i->type->size));
-        line("L%d:", retry);
+        line("%s:", local_label(retry));
         line("  movq %%rax, %%rdx");
         line("  %sq %%rcx, %%rdx", op == FETCH_AND ? "and" : op == FETCH_OR ? "or" : "xor");
         atomic_instruction("lock cmpxchg", i->type->size, 1, "%rdi");
-        line("  jne L%d", retry);
+        line("  jne %s", local_label(retry));
     } else if (op == COMPARE) {
         int done = label();
         line("  movq %%rax, %%rdi");
         line("  movq %s, %%rdx", home(i->args[0]));
         line("  mov (%%rdx), %s", reg(i->from->size));
         atomic_instruction("lock cmpxchg", i->from->size, 0, "%rdi");
-        line("  je L%d", done);
+        line("  je %s", local_label(done));
         line("  mov %s, (%%rdx)", reg(i->from->size));
-        line("L%d:", done);
+        line("%s:", local_label(done));
         line("  sete %%al");
         line("  movzbq %%al, %%rax");
     } else if (op == STORE && i->type->kind == RECORD) {

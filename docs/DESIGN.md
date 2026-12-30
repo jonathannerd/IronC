@@ -156,4 +156,30 @@ The intermediate tree-only version at bcf053c grew dense text to 9,586 bytes and
 
 The Linux runtime uses UTC for both local and universal time. Each 400-year Gregorian cycle has 146,097 days. The calendar first divides by complete cycles, then removes centuries, four-year blocks and years. It caps the final century and year indices at three so the last day of a leap cycle stays in that cycle. Integer division must round down for negative seconds. At timestamp −1 the day is −1 and the second of day is 86,399. Truncation toward zero would place it on January 1. The inverse normalizes months first and combines the other fields in signed 64-bit arithmetic. Both paths use bounded work and reject years that cannot fit tm_year. There is no daylight saving or time zone database.
 
-The preprocessor captures one UTC timestamp per driver invocation. The hosted build optionally accepts SOURCE_DATE_EPOCH, a decimal count from 0 through 253402300799. Guest tools use the emulated clock. Logical filenames affect __FILE__, conditional directives and diagnostics. The original physical path still controls relative includes.
+The preprocessor captures one UTC timestamp per driver invocation. Both builds optionally accept SOURCE_DATE_EPOCH, a decimal count from 0 through 253402300799. The emulator passes only variables explicitly supplied by the test. Logical filenames affect __FILE__, conditional directives and diagnostics. The original physical path still controls relative includes.
+
+## Declarations and preprocessing
+
+A typedef can hide the spelling of a type. For example, if D is a typedef for double, C17 accepts double long and rejects D long. The parser keeps track of explicit floating and character specifiers while counting the integer modifiers. It checks their combinations before constructing the type. The parser also checks the result of a function declarator after resolving parenthesized declarators. A function can return a pointer to an array, but cannot return the array itself.
+
+A preprocessing identifier can spell a C keyword. Checking reserved words at the point of C identifier use lets macros expand first. The parser uses a fixed table with linear probing and compares strings to resolve collisions. A translation unit also has a separate table of canonical paths for pragma once. Logical names from #line cannot make two physical headers share an entry. Symlinks resolve to their target and distinct hard links may still have separate entries.
+
+## Indexed loads and address arithmetic
+
+At -O1 the backend matches adjacent, single-use intermediates after allocation. For an int array and long index, IronIR produces a shift by two, an address addition and a four-byte load. If the base and index live in R8 and R9, one AT&T instruction reads the element, `mov (%r8,%r9,4), %eax`. A following sign extension preserves negative elements. A spilled operand first moves into RAX or RCX. A pointer value with another use still gets its own LEA. A 32-bit shift can wrap before the addition, so this pattern requires a full-width shift. Atomic operations keep their separate lowering. Single-use counts and matching take linear time in the number of operands.
+
+The assembler uses ModR/M r/m 4 to select SIB. Scale occupies two bits and the high index bit is REX.X. An index field of 4 without REX.X means no index, which rules out RSP and leaves R12 available. A zero displacement with RBP or R13 as base still needs an encoded disp8. Otherwise the bits would request no base and a 32-bit displacement.
+
+For the same 16 compiler sources at 893da3f, the compiler from build-frame emitted 696,910 ELF text bytes and the compiler at 7a27e44 emitted 631,383. All 16 units shrank. The comparison used their build-scaled manifest include paths and definitions with -O1 --verify-each -fintegrated-as --target=x86_64-linux-gnu and counted section 1 in each relocatable object. These numbers measure code size only.
+
+## Memory allocation
+
+The Linux heap tracks the original mapping and its byte count in a 32-byte header immediately before the payload. For alignment 8192, the payload can be several pages into the mapping. Rounding the payload down to a page would lose the correct address to unmap. The allocator reserves enough extra space to align the payload and verifies all additions before rounding up. Reallocation copies the requested bytes only after the new allocation succeeds.
+
+The compiler allocates small objects from zeroed blocks, starting with 64 KiB and doubling up to 1 MiB. An oversized request gets its own block. A block stores its link before the payload. Saving a mark is constant time. Rewinding frees blocks above the mark and clears the used tail of the original block for reuse. Skipping the clear can leave stale token pointers in the next syntax tree. A larger block trades some unused tail space for fewer system calls. On tests/arena.c the old implementation made 1,038 mappings and peaked at 14,712,832 mapped bytes, compared with 42 and 11,522,048 under the new implementation. Both runs used IronC -O1, the same Linux runtime and Unicorn hooks. Both released every mapping.
+
+## File positions
+
+A stream's position equals its kernel offset plus pending output minus unread buffered input and any pushed byte. After reading the first byte of a six-byte file, the descriptor can be at six while ftell reports one. Seeking zero bytes relative to the current position must subtract the five unread bytes. Ignoring them makes the next update append accidentally. A successful seek discards pushback. A buffered append accounts for the end of the file before accepting a pending write and uses O_APPEND on the actual write. The single-threaded implementation does not synchronize independent writers.
+
+Temporary files are created exclusively, opened for update and immediately unlinked. The guest filesystem keeps a reference to the original bytes on each open descriptor. Closing the final descriptor releases an unnamed file. Tests check that temporary paths and handles do not survive the workload.

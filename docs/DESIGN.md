@@ -221,3 +221,11 @@ With -fcommon, external tentative definitions use ELF SHN_COMMON. The symbol val
 ## Identifier-list definitions
 
 In `int f(x) float x; {return sizeof x;}`, an unprototyped call passes a double through the ABI. The prologue converts the incoming value to float and the body sees a four-byte object. Incoming small integer parameters similarly use integer promotions. The compiler validates a visible prototype against the promoted types, then converts all parameters before evaluating variable array bounds. Reading a bound before its parameter conversion could use an uninitialized local. tests/legacy.c checks both call directions against Clang.
+
+## Partial ELF linking
+
+For `iron-ld -r a.o b.o -o pair.o`, keep each input section separate. Offsets and addends remain relative to their original sections. A section map translates each symbol's section number and each RELA target. A second map translates the symbol index in every relocation. Local symbols stay distinct even if two source files use the same static name. After emitting locals, emit global definitions in first-definition order, then unresolved references. Allocation of COMMON storage and GOT entries waits for the final link.
+
+If a.o calls f and b.o defines f, both symbol indexes become the same output index. Choosing that index on first reference made the partially linked compiler's GOT order differ from a direct link. Restoring definition order made both 827,608-byte files identical for the 2e4ab92 sources. The bootstrap now compares direct and partial links for all three tools. Expected time and space are linear in the input bytes, sections, symbols and relocations with ordinary hash-table behavior. Retaining duplicate section names costs more section headers, so the partial linker rejects section counts requiring extended indexes.
+
+The accepted inputs are ordinary x86-64 ELF relocatables. There is no archive selection in -r mode, COMDAT group support or general section metadata rewriting. Clang's excluded address-significance table refers to the old symbol numbering. Dropping this optimization hint conservatively preserves distinct addresses. Unsupported metadata is diagnosed.

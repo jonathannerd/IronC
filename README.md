@@ -51,6 +51,8 @@ Run `build/demo-linux` on Linux x86-64. On other systems use a compatible runner
 
 The default hosted path delegates assembly and linking to the platform driver. Integrated assembly removes the external assembler. The freestanding route above uses IronC code for every compilation, assembly and link step. Neither path invokes another C frontend or preprocessor on candidate source. The supplied [acceptance pack](acceptance/) remains unchanged.
 
+Use `build/iron-ld -r a.o b.o -o pair.o` to keep unresolved references for a later Linux link. It accepts the ELF section subset described in [the design notes](docs/DESIGN.md). Both the direct and partial links are tested during Linux bootstrap. The standalone assembler supports `.comm`, `.bss` and `.section .tbss,"awT",@nobits`.
+
 ## Bootstrap and real workloads
 
 ```sh

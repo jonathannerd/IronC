@@ -41,6 +41,11 @@ with tempfile.TemporaryDirectory() as tmp:
         assembler=folder/'iron-as'
         linker=folder/'iron-ld'
         run(assembler,root/'runtime/start.s','-o','start.o')
+        for address,error in [('(%rax,%rsp,2)',b'index register'),('(%r12,%eax,4)',b'index register'),
+                              ('(%rdi,%rcx,3)',b'index scale'), ('(,%r10,0)',b'index scale'),
+                              ('()',b'base or index'),('(%ebp,%rcx)',b'base register')]:
+            (wd/'address.s').write_text('.text\nleaq '+address+', %rax\n')
+            run(assembler,'address.s','-o','keep',error=error)
         run(assembler,'invalid.s','-o','keep',error=b'opcode')
         run(assembler,'duplicate.s','-o','keep',error=b'duplicate')
         run(assembler,'wrongwidth.s','-o','keep',error=b'width mismatch')
@@ -94,4 +99,4 @@ with tempfile.TemporaryDirectory() as tmp:
             archive=(wd/'lib.a').read_bytes()
         else:
             assert archive==(wd/'lib.a').read_bytes()
-    print('Host and IronC-built tools: 26 clean rejections, identical archives, startup objects and Linux executables')
+    print('Host and IronC-built tools: 38 clean rejections, identical archives, startup objects and Linux executables')

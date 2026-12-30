@@ -6,6 +6,7 @@ enum { NONE, REG, MEM, IMM, DIRECT, RIP, FS_SLOT };
 typedef struct Operand Operand;
 struct Operand {
     int kind, r, width, xmm, indirect, got;
+    int index, scale;
     long val;
     Name *sym;
 };
@@ -111,6 +112,7 @@ static void reg_name(Operand *op) {
 }
 static Operand *operand(void) {
     Operand *o = alloc(sizeof(Operand));
+    o->index = 4; // SIB without an index. REX.X distinguishes r12.
     o->indirect = eat('*');
     if (eat('$')) {
         o->kind = IMM;
@@ -160,24 +162,45 @@ static Operand *operand(void) {
     }
     if (*cursor != '(')
         o->val = integer();
-    if (!eat('(') || !eat('%'))
-        bad("expected base register");
-    reg_name(o);
-    if (o->width != 8 || !eat(')'))
-        bad("invalid base register");
+    if (!eat('('))
+        bad("expected address");
+    if (eat('%')) {
+        reg_name(o);
+        if (o->width != 8)
+            bad("invalid base register");
+    } else
+        o->r = -1;
+    if (eat(',')) {
+        Operand index = {0};
+        if (!eat('%'))
+            bad("expected index register");
+        reg_name(&index);
+        if (index.width != 8 || index.r == 4)
+            bad("invalid index register");
+        o->index = index.r;
+        if (eat(',')) {
+            long n = integer();
+            if (n != 1 && n != 2 && n != 4 && n != 8)
+                bad("invalid index scale");
+            o->scale = n == 8 ? 3 : n == 4 ? 2 : n == 2;
+        }
+    } else if (o->r < 0)
+        bad("expected base or index register");
+    if (!eat(')'))
+        bad("expected end of address");
     o->kind = MEM;
     o->width = 0;
     return o;
 }
-static void rex(int wide, int r, int b) {
-    int bits = (wide ? 8 : 0) | (r >= 8 ? 4 : 0) | (b >= 8 ? 1 : 0);
+static void rex(int wide, int r, int b, int index) {
+    int bits = (wide ? 8 : 0) | (r >= 8 ? 4 : 0) | (index >= 8 ? 2 : 0) | (b >= 8 ? 1 : 0);
     if (bits)
         put(64 | bits);
 }
 static void encode(int prefix, int wide, int opcode, int r, Operand *rm) {
     if (prefix)
         put(prefix);
-    rex(wide, r, rm->r);
+    rex(wide, r, rm->r, rm->index);
     if (opcode > 255)
         put(opcode >> 8);
     put(opcode);
@@ -197,12 +220,20 @@ static void encode(int prefix, int wide, int opcode, int r, Operand *rm) {
     if (d < -2147483648L || d > 2147483647L)
         bad("displacement out of range");
     int mode = rm->sym ? 2 : !d && base != 5 ? 0 : d >= -128 && d < 128 ? 1 : 2;
-    put((mode << 6) | field | base);
-    if (base == 4)
-        put(36);
+    // Mod 00 with SIB base 5 encodes no base, always with disp32.
+    // A real rbp/r13 base uses at least a zero disp8 instead.
+    int indexed = rm->index != 4;
+    int sib = indexed || base == 4;
+    if (rm->r < 0) {
+        base = 5;
+        mode = 0;
+    }
+    put((mode << 6) | field | (sib ? 4 : base));
+    if (sib)
+        put((rm->scale << 6) | ((rm->index & 7) << 3) | base);
     if (rm->sym)
         fix(rm->sym, TPOFF32, 0);
-    else if (mode)
+    else if (mode || rm->r < 0)
         write_le(section_data, d, mode == 1 ? 1 : 4);
 }
 static int cond(char *s) {
@@ -220,7 +251,7 @@ static void move(char *op, Operand *a, Operand *b) {
         if (width != 8 || b->kind != REG || b->xmm || b->width != 8)
             bad("thread pointer requires 64-bit destination");
         put(0x64);
-        rex(1, b->r, 0);
+        rex(1, b->r, 0, 0);
         put(0x8b);
         put(4 | ((b->r & 7) << 3));
         put(0x25);
@@ -235,7 +266,7 @@ static void move(char *op, Operand *a, Operand *b) {
             encode(0, 1, 199, 0, b);
             write_le(section_data, a->val, 4);
         } else if (b->kind == REG) {
-            rex(width == 8, 0, b->r);
+            rex(width == 8, 0, b->r, 0);
             put(184 + (b->r & 7));
             write_le(section_data, a->val, width);
         } else {
@@ -416,7 +447,7 @@ static void instruction(char *op) {
     if (eq(op, "pushq") || eq(op, "popq")) {
         if (a->kind != REG || a->width != 8 || a->indirect)
             bad("expected 64-bit register");
-        rex(0, 0, a->r);
+        rex(0, 0, a->r, 0);
         put((eq(op, "pushq") ? 80 : 88) + (a->r & 7));
         return;
     }

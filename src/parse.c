@@ -1709,63 +1709,113 @@ static int string_initializer(Type *t, Token *p) {
         p = p->next;
     return !strcmp(p->s, ",") || !strcmp(p->s, "}") || !strcmp(p->s, ";");
 }
-// Brace elision applies inside an enclosing initializer list. Consume just
-// enough comma-separated expressions to fill this subobject. The next
-// designator or closing brace always belongs to the nearest explicit list.
+static int aggregate(Type *t) {
+    return t->kind == ARRAY || (t->kind == RECORD && !t->is_complex);
+}
+static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending);
 static Init *element(Init *tail, Type *t, int off, Node *pending) {
-    if (!pending && (is("{") || string_initializer(t, tok)))
+    if (!pending && (is(".") || is("[")))
+        error(tok, "expected initializer after designator");
+    // A replacement list or string resets all omitted children. Elided
+    // braces only replace the leaves actually reached by the list.
+    if (!pending && (is("{") || string_initializer(t, tok))) {
+        if (aggregate(t) && off < tail->end)
+            tail = leaf(tail, t, off, NULL);
         return initializer(tail, t, off);
-    if (t->kind == ARRAY || (t->kind == RECORD && !t->is_complex)) {
+    }
+    if (aggregate(t)) {
         if (t->kind == RECORD) {
             if (!pending)
                 pending = expr(2);
             if (compatible(t, pending->type))
                 return leaf(tail, t, off, convert(pending, t));
         }
-        Field *f = t->fields;
-        for (int index = 0; t->kind == ARRAY ? index < t->len : f && f->type->size; index++) {
-            if (index) {
-                if (!is(",") || !strcmp(tok->next->s, "}") || !strcmp(tok->next->s, ".") ||
-                    !strcmp(tok->next->s, "["))
-                    break;
-                need(",");
-            }
-            if (t->kind == ARRAY)
-                tail = element(tail, t->base, off + index * t->base->size, pending);
-            else {
-                tail = element(tail, f->type, off + f->offset, pending);
-                f = t->isunion ? NULL : f->next;
-            }
-            pending = NULL;
-        }
-        return tail;
+        return contents(tail, t, off, 0, pending);
     }
     return leaf(tail, t, off, convert(decay(pending ? pending : expr(2)), t));
 }
-static Init *designated(Init *tail, Type *t, int off) {
-    while (is(".") || is("[")) {
-        if (take(".")) {
-            Field *f = field(t, ident());
-            if (!f->type->size)
-                error(tok, "cannot initialize flexible member");
-            off += f->offset;
-            t = f->type;
-        } else {
-            need("[");
-            long k = constant_expr(expr(2));
-            if (t->kind != ARRAY || k < 0 || k >= t->len)
-                error(tok, "invalid array designator");
-            off += k * t->base->size;
-            t = t->base;
-            need("]");
+// Return the physical field so anonymous containers participate in the
+// continuation path. Leave .name for the child when crossing one.
+static Field *designated_field(Type *t) {
+    Token *dot = tok;
+    need(".");
+    Token *name = ident();
+    for (Field *f = t->fields; f; f = f->next) {
+        if (f->name && !strcmp(f->name, name->s))
+            return f;
+        if (!f->name && member(f->type, name->s)) {
+            tok = dot;
+            return f;
         }
     }
-    need("=");
-    // A replacement list starts a fresh aggregate, including zeroes for
-    // all omitted children. A leaf designator preserves its siblings.
-    if (off < tail->end && (t->kind == ARRAY || (t->kind == RECORD && !t->is_complex)))
-        tail = leaf(tail, t, off, NULL);
-    return element(tail, t, off, NULL);
+    error(name, "no field named %s", name->s);
+    return NULL;
+}
+// Each aggregate keeps its own next subobject. After .a[1]=2,3,4 the
+// inner call consumes a[2] before returning to the field after a. Only
+// the nearest explicit brace list can start a new designator.
+static Init *contents(Init *tail, Type *t, int off, int braced, Node *pending) {
+    int index = 0, max = 0;
+    Field *f = t->fields;
+    for (;;) {
+        int designated = !pending && (is(".") || is("["));
+        Type *child;
+        int pos;
+        if (t->kind == ARRAY) {
+            if (designated) {
+                need("[");
+                Node *subscript = expr(2);
+                if (subscript->type->kind != INT)
+                    error(subscript->at, "expected integer array designator");
+                long k = constant_expr(subscript);
+                if (k < 0 || k >= 100000000 / t->base->size)
+                    error(subscript->at, "invalid array designator");
+                index = k;
+                need("]");
+            }
+            if ((t->len && index >= t->len) || index >= 100000000 / t->base->size)
+                error(tok, "too many array initializers");
+            child = t->base;
+            pos = off + index++ * child->size;
+            if (index > max)
+                max = index;
+        } else {
+            if (designated)
+                f = designated_field(t);
+            if (!f || !f->type->size)
+                error(tok, "invalid or excess record initializer");
+            child = f->type;
+            pos = off + f->offset;
+            f = t->isunion ? NULL : f->next;
+        }
+        if (designated && (is(".") || is("["))) {
+            if (!aggregate(child))
+                error(tok, "designator requires an aggregate");
+            tail = contents(tail, child, pos, 0, NULL);
+        } else {
+            if (designated)
+                need("=");
+            tail = element(tail, child, pos, pending);
+        }
+        pending = NULL;
+        if (!is(","))
+            break;
+        if (!braced) {
+            if (t->kind == ARRAY ? index >= t->len : !f || !f->type->size)
+                break;
+            char *next = tok->next->s;
+            if (!strcmp(next, "}") || !strcmp(next, ".") || !strcmp(next, "["))
+                break;
+        }
+        need(",");
+        if (is("}"))
+            break;
+    }
+    if (t->kind == ARRAY && !t->len) {
+        t->len = max;
+        t->size = max * t->base->size;
+    }
+    return tail;
 }
 static Init *initializer(Init *tail, Type *t, int off) {
     if (is("{") && string_initializer(t, tok->next)) {
@@ -1800,52 +1850,15 @@ static Init *initializer(Init *tail, Type *t, int off) {
             error(tok, "expected array initializer");
         return leaf(tail, t, off, convert(decay(expr(2)), t));
     }
-    int index = 0, max = 0;
-    Field *f = t->fields;
-    while (!take("}")) {
-        if (t->kind == ARRAY) {
-            int explicit_index = take("[");
-            if (explicit_index) {
-                long pos = constant_expr(expr(2));
-                if (pos < 0 || pos >= 100000000 / t->base->size)
-                    error(tok, "invalid index");
-                index = pos;
-                need("]");
-            }
-            if (t->len && index >= t->len)
-                error(tok, "too many array initializers");
-            if (explicit_index)
-                tail = designated(tail, t->base, off + index * t->base->size);
-            else
-                tail = element(tail, t->base, off + index * t->base->size, NULL);
-            index++;
-            if (index > max)
-                max = index;
-        } else if (t->kind == RECORD && !t->is_complex) {
-            int named = take(".");
-            if (named)
-                f = field(t, ident());
-            if (!f || !f->type->size)
-                error(tok, "invalid or excess record initializer");
-            if (named)
-                tail = designated(tail, f->type, off + f->offset);
-            else
-                tail = element(tail, f->type, off + f->offset, NULL);
-            f = t->isunion ? NULL : f->next;
-        } else {
-            if (index++)
-                error(tok, "too many scalar initializers");
-            tail = initializer(tail, t, off);
-        }
-        if (!take(",")) {
-            need("}");
-            break;
-        }
+    if (is("}"))
+        error(tok, "empty initializer list");
+    if (aggregate(t))
+        tail = contents(tail, t, off, 1, NULL);
+    else {
+        tail = initializer(tail, t, off);
+        take(",");
     }
-    if (t->kind == ARRAY && !t->len) {
-        t->len = max;
-        t->size = max * t->base->size;
-    }
+    need("}");
     return tail;
 }
 static long address_expr(Node *n, Symbol **sym) {

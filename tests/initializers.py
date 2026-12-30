@@ -60,3 +60,75 @@ with tempfile.TemporaryDirectory() as tmp:
         assert actual==expected,(actual[:5],expected[:5])
         print(level,len(assignments),'sparse assignments,',len(actual),'surviving relocations,',
               len(asm),'assembly bytes and both storage durations passed')
+
+def packets():
+    """Compute the next scalar independently by flattening a fixed record."""
+    fields=['.first']
+    for row in range(3):
+        fields += [f'.row[{row}]'+s for s in ('.a[0]','.a[1]','.a[2]','.x','.y','.last')]
+    fields.append('.end')
+    defs=[]
+    expected=[]
+    for i in range(96):
+        values=[0]*len(fields)
+        tokens=[]
+        for _ in range(4):
+            start=rng.randrange(len(fields))
+            length=rng.randint(1,len(fields)-start)
+            part=rng.sample(range(1,10000),length)
+            values[start:start+length]=part
+            tokens.append(fields[start]+'='+','.join(map(str,part)))
+        defs.append('{'+','.join(tokens)+'}')
+        expected.append('{'+','.join(map(str,values))+'}')
+    return '''
+typedef struct {
+    int first;
+    struct {int a[3]; struct {int x,y;}; int last;} row[3];
+    int end;
+} Packet;
+static Packet saved[] = { %s };
+static int expected[][20] = { %s };
+static int check(Packet *p) {
+    for(int i=0;i<96;i++) {
+        int values[] = {%s};
+        for(int j=0;j<20;j++) if(values[j]!=expected[i][j]) return i+1;
+    }
+    return 0;
+}
+int main(void) {
+    Packet local[] = { %s };
+    return check(saved) || check(local);
+}
+'''%(',\n'.join(defs),',\n'.join(expected),','.join('p[i]'+x for x in fields),',\n'.join(defs))
+
+invalid=[
+    'int x[2][3]={[0][3]=8};',
+    'int x[2][3]={[0][-1]=8};',
+    'int x[2][3]={[0][1.5]=8};',
+    'int x[2][3]={[0].bad=8};',
+    'int x[2][3]={[0][2][0]=8};',
+    'int x[2][3]={[0][2] 8};',
+    'int x[2][3]={[1][2]=8,9};',
+    'int x[2][3]={[1]=[0]=8};',
+    'struct X{int i;int a[];} x={.a[1]=2};',
+    'struct X{int i;struct{int a,b;};} x={.other=1};',
+    'int x[]={};',
+    'int x={};',
+]
+with tempfile.TemporaryDirectory() as tmp:
+    work=Path(tmp)
+    (work/'packets.c').write_text(packets())
+    for source in [fixture.with_name('designators.c'),'packets.c']:
+        run(reference,'-std=c17','-pedantic-errors',quiet,source,'-o','ref')
+        run(work/'ref')
+        for level in ('-O0','-O1'):
+            run(compiler,level,'--verify-each','-fintegrated-as',source,'-o','prog')
+            run(work/'prog')
+    for i,code in enumerate(invalid):
+        (work/'invalid.c').write_text(code+'\n')
+        (work/'old.o').write_bytes(b'preserve')
+        p=subprocess.run([compiler,'-c','invalid.c','-o','old.o'],cwd=work,capture_output=True,timeout=5)
+        assert p.returncode==1 and not p.stdout and b'invalid.c:1:' in p.stderr,(i,code,p)
+        assert (work/'old.o').read_bytes()==b'preserve'
+    print('96 nested records at both levels and storage durations, reference and',
+          len(invalid),'diagnostics passed')

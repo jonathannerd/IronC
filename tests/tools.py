@@ -95,8 +95,32 @@ with tempfile.TemporaryDirectory() as tmp:
         run(linker,'start.o','main2.o','foo.o','bar.o','-o','direct')
         assert (wd/'direct').read_bytes()==(wd/'archive').read_bytes()
         run(linker,'start.o','lib.a','main2.o','-o','keep',error=b'undefined symbol foo')
+        run(linker,'-r','main2.o','foo.o','-o','pending.o')
+        run(linker,'pending.o','start.o','-o','keep',error=b'undefined symbol bar')
+        run(linker,'-r','pending.o','bar.o','-o','combined.o')
+        run(linker,'start.o','combined.o','-o','twice')
+        assert (wd/'twice').read_bytes()==(wd/'direct').read_bytes()
+        run(linker,'-r','bar.o','bar.o','-o','keep',error=b'duplicate definition')
+        run(linker,'-r','lib.a','-o','keep',error=b'expected x86-64 ELF')
+        run(linker,'-r','-e','foo','foo.o','-o','keep',error=b'cannot be combined')
+        run(linker,'--archive','-r','foo.o','-o','keep',error=b'cannot be combined')
+        # The original assembler puts .rela.text at section index three.
+        obj = (wd/'foo.o').read_bytes()
+        sh = struct.unpack_from('<Q',obj,40)[0]
+        rela = struct.unpack_from('<Q',obj,sh+3*64+24)[0]
+        for off,value,message in [(rela+12,0xffffffff,b'partial link relocation'),
+                                  (sh+64,0xffffffff,b'invalid section metadata'),
+                                  (sh+3*64+40,1,b'relocation metadata')]:
+            data=bytearray(obj)
+            struct.pack_into('<I',data,off,value)
+            (wd/'changed.o').write_bytes(data)
+            run(linker,'-r','changed.o','-o','keep',error=message)
+        if folder==build:
+            partial=(wd/'combined.o').read_bytes()
+        else:
+            assert partial==(wd/'combined.o').read_bytes()
         if folder==build:
             archive=(wd/'lib.a').read_bytes()
         else:
             assert archive==(wd/'lib.a').read_bytes()
-    print('Host and IronC-built tools: 38 clean rejections, identical archives, startup objects and Linux executables')
+    print('Host and IronC-built tools: 54 clean rejections, identical partial links, archives, startup objects and Linux executables')

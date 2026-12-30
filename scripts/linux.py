@@ -69,6 +69,12 @@ assert objects
 run(ld,'-r','-m','elf_x86_64',*objects,'-o',folder/'ironc-rel.o')
 inspect(folder/'ironc-rel.o',1)
 print(len(objects),'compiler ELF objects and combined relocatable passed')
+if args.native_link:
+    run(build/'iron-ld','-r',*objects,'-o',folder/'combined.o')
+    inspect(folder/'combined.o',1)
+    run(ld,'-r','-m','elf_x86_64',folder/'combined.o','-o',folder/'roundtrip.o')
+    inspect(folder/'roundtrip.o',1)
+    print('LLD accepted the combined iron-ld object')
 groups={int(x.name[:2]):x for x in (root/'acceptance').glob('[0-9][0-9]_*')}
 cases=[(1,'answer',42),(1,'another',117),(2,'arithmetic',0),(2,'calls',144),(2,'loops',120),
        (2,'scopes',100),(2,'short_circuit',7),(3,'pointers',0),(3,'queens',92),(3,'caller callee',0),
@@ -101,6 +107,9 @@ for mode in ('-O0','-O1'):
                 obj=folder/f'part{i}.o'
                 run(cc,*flags_as,'--target=x86_64-linux-gnu',mode,'--verify-each','-c',source,'-o',obj)
                 parts.append(obj)
+            run(native_ld,'-r',*parts[1:],'-o',folder/'case.o')
+            run(native_ld,parts[0],folder/'case.o','-o',folder/'relinked')
+            assert path.read_bytes()==(folder/'relinked').read_bytes(),path
             raw=folder/'expected.bin'
             run(ld,'-m','elf_x86_64','-static','-T',root/'tests/layout.ld',
                 '--oformat=binary','--no-relax',*parts,'-o',raw)
@@ -116,6 +125,7 @@ for mode in ('-O0','-O1'):
             assert (r.returncode,r.stdout,r.stderr)==(status,b'',b''),r
     print(mode,len(cases),'linked executable inspections passed')
 if args.native_link:
+    print('36 partial links matched direct links byte for byte')
     print('All 36 linked payloads matched reference layout byte for byte')
 if not native and not runner:
     print('BLOCKED Linux execution: no native runner or qemu-x86_64')

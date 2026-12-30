@@ -45,5 +45,8 @@ void write_le(Buffer *b, unsigned long val, int width);
 void pad(Buffer *b, int alignment);
 void append_data(Buffer *b, void *data, int n);
 void write_macho(Object *o, char *dest);
+void elf_header(Buffer *b, long shoff, int sections, int strings);
+void elf_section(Buffer *b, int name, int type, int flags, int off, int size, int link, int info,
+                 int align, int entsize);
 void write_object(Object *o, char *dest);
 #endif

@@ -11,6 +11,8 @@ typedef struct Input Input;
 typedef struct Section Section;
 typedef struct Entry Entry;
 struct Section {
+    char *name;
+    int output, entsize;
     int kind, flags, align, link, info, zero_fill;
     long start, size, offset;
 };
@@ -21,13 +23,14 @@ struct Input {
     int count, nsyms, ar_offset;
     Section *sections, *symtab, *strings;
     long *got;
+    int *indices;
     Input *next;
 };
 struct Entry {
     char *name;
     long addr, got, symbol;
     Input *file;
-    int weak, needed, tls, common_align, common_size;
+    int index, weak, needed, tls, common_align, common_size;
     Entry *next;
 };
 static Entry *defined[1024];
@@ -538,6 +541,181 @@ static void save_buffer(char *path, Buffer *buf, int executable_mode) {
         fail("cannot install %s", path);
     pending = NULL;
 }
+// A partial link preserves the input sections separately. Symbol values,
+// relocation offsets and addends therefore remain section-relative. Only
+// indexes and string offsets need translating. Do not allocate COMMON or
+// a GOT until the final link has seen every definition.
+static int add_string(Buffer *strings, char *s) {
+    int n = strings->len;
+    append_data(strings, s, strlen(s) + 1);
+    return n;
+}
+static void map_sections(Input *f, int *count) {
+    int names = get(f, 62, 2);
+    check_index(f, names);
+    Section *str = &f->sections[names];
+    if (str->kind != STRINGS || !str->size || get(f, str->start + str->size - 1, 1))
+        fail("%s: invalid section names", f->path);
+    long sh = get(f, 40, 8);
+    for (int j = 1; j < f->count; j++) {
+        Section *s = &f->sections[j];
+        if (s == f->symtab || s == f->strings || j == names)
+            continue;
+        long p = sh + j * 64;
+        unsigned long name = get(f, p, 4), align = get(f, p + 48, 8), entsize = get(f, p + 56, 8);
+        if (name >= (unsigned long)str->size || align > PAGE || (align & (align - 1)) ||
+            entsize > 100000000)
+            fail("%s: invalid section metadata", f->path);
+        s->name = (char *)f->bytes + str->start + name;
+        s->entsize = entsize;
+        // Clang's excluded address-significance table contains old
+        // symbol indexes. Omitting the hint conservatively makes every
+        // address significant, including in a mixed input without hints.
+        if (s->kind == 0x6fff4c03 && get(f, p + 8, 8) == 0x80000000UL &&
+            !strcmp(s->name, ".llvm_addrsig"))
+            continue;
+        // Only RELA has index-bearing fields in the supported subset.
+        if (s->kind == RELA) {
+            check_index(f, s->link);
+            check_index(f, s->info);
+            if (&f->sections[s->link] != f->symtab || (s->flags & ~64))
+                fail("%s: invalid relocation metadata", f->path);
+        } else if ((s->kind != PROGBITS && s->kind != NOBITS) || s->link || s->info ||
+                   (get(f, p + 8, 8) & ~(1024UL | 32UL | 16UL | 7UL))) {
+            fail("%s: unsupported section for -r: %s", f->path, s->name);
+        }
+        if (*count >= 0xff00 - 1)
+            fail("too many sections for -r");
+        s->output = (*count)++;
+    }
+    f->indices = alloc(f->nsyms * sizeof(int));
+}
+// After collect has selected definitions, choose one representative for
+// each remaining undefined global, preferring a strong reference.
+static void partial_references(Input *f) {
+    for (int j = 1; j < f->nsyms; j++) {
+        long p = f->symtab->start + 24 * j;
+        int info = get(f, p + 4, 1), binding = info >> 4, sec = get(f, p + 6, 2);
+        if (binding > 2 || (info & 15) > 6 || get(f, p + 5, 1))
+            fail("%s: unsupported symbol attributes for -r", f->path);
+        if (sec && sec != 0xfff1 && sec != SHN_COMMON) {
+            check_index(f, sec);
+            Section *s = &f->sections[sec];
+            if (!s->output || s->kind == RELA || get(f, p + 8, 8) > (unsigned long)s->size)
+                fail("%s: invalid symbol section", f->path);
+        }
+        if (sec)
+            continue;
+        if (!binding)
+            fail("%s: undefined local symbol", f->path);
+        Entry *e = lookup(symbol_name(f, p), 1);
+        if (!e->file || (!get(e->file, e->symbol + 6, 2) && e->weak && binding == 1)) {
+            e->file = f;
+            e->symbol = p;
+            e->weak = binding == 2;
+        }
+    }
+}
+static void partial_symbols(Input *f, int pass, Buffer *symbols, Buffer *strings) {
+    for (int j = 1; j < f->nsyms; j++) {
+        long p = f->symtab->start + 24 * j;
+        int binding = get(f, p + 4, 1) >> 4;
+        // Preserve first-definition order for GOT allocation, even if a
+        // previous input referenced the same name before its definition.
+        int group = !binding ? 0 : get(f, p + 6, 2) ? 1 : 2;
+        if (group != pass)
+            continue;
+        char *name = symbol_name(f, p);
+        Entry *e = binding ? lookup(name, 0) : NULL;
+        if (e && e->index) {
+            f->indices[j] = e->index;
+            continue;
+        }
+        int index = symbols->len / 24;
+        f->indices[j] = index;
+        Input *owner = f;
+        if (e) {
+            e->index = index;
+            owner = e->file;
+            p = e->symbol;
+        }
+        int sec = get(owner, p + 6, 2);
+        if (sec && sec != 0xfff1 && sec != SHN_COMMON)
+            sec = owner->sections[sec].output;
+        write_le(symbols, *name ? add_string(strings, name) : 0, 4);
+        write_le(symbols, get(owner, p + 4, 2), 2);
+        write_le(symbols, sec, 2);
+        if (sec == SHN_COMMON) {
+            write_le(symbols, e->common_align, 8);
+            write_le(symbols, e->common_size, 8);
+        } else
+            append_data(symbols, owner->bytes + p + 8, 16);
+    }
+}
+static void partial_section(Input *f, Section *s, Buffer *out, Buffer *headers, Buffer *strings) {
+    int a = s->align ? s->align : 1;
+    int offset = align_up(out->len, a);
+    int link = 0, info = 0;
+    if (s->kind != NOBITS)
+        pad(out, a);
+    if (s->kind == RELA) {
+        Section *target = &f->sections[s->info];
+        link = 1;
+        info = target->output;
+        if (!info || target->kind == RELA)
+            fail("%s: invalid partial link relocation target", f->path);
+        for (long p = s->start; p < s->start + s->size; p += 24) {
+            unsigned long sym = get(f, p + 12, 4);
+            if (sym >= (unsigned long)f->nsyms || get(f, p, 8) > (unsigned long)target->size)
+                fail("%s: invalid partial link relocation", f->path);
+            append_data(out, f->bytes + p, 12);
+            write_le(out, f->indices[sym], 4);
+            append_data(out, f->bytes + p + 16, 8);
+        }
+    } else if (s->kind != NOBITS)
+        append_data(out, f->bytes + s->start, s->size);
+    elf_section(headers, add_string(strings, s->name), s->kind, s->flags, offset, s->size, link,
+                info, a, s->entsize);
+}
+static void relocatable(Input *files, char *path) {
+    Buffer out = {0}, strings = {0}, symbols = {0}, headers = {0}, head = {0};
+    // Reserve 0 for the null section, 1 for symbols, 2 for both kinds of strings.
+    int count = 3;
+    for (Input *f = files; f; f = f->next) {
+        map_sections(f, &count);
+        collect(f);
+    }
+    for (Input *f = files; f; f = f->next)
+        partial_references(f);
+    write_le(&strings, 0, 1);
+    write_le(&symbols, 0, 24);
+    for (Input *f = files; f; f = f->next)
+        partial_symbols(f, 0, &symbols, &strings);
+    int first_global = symbols.len / 24;
+    for (int pass = 1; pass <= 2; pass++)
+        for (Input *f = files; f; f = f->next)
+            partial_symbols(f, pass, &symbols, &strings);
+    write_le(&out, 0, 64);
+    for (Input *f = files; f; f = f->next)
+        for (int j = 1; j < f->count; j++)
+            if (f->sections[j].output)
+                partial_section(f, &f->sections[j], &out, &headers, &strings);
+    int symname = add_string(&strings, ".symtab");
+    int strname = add_string(&strings, ".strtab");
+    pad(&out, 8);
+    int symoff = out.len;
+    append_data(&out, symbols.data, symbols.len);
+    int stroff = out.len;
+    append_data(&out, strings.data, strings.len);
+    pad(&out, 8);
+    elf_header(&head, out.len, count, 2);
+    memcpy(out.data, head.data, 64);
+    write_le(&out, 0, 64);
+    elf_section(&out, symname, SYMS, 0, symoff, symbols.len, 2, first_global, 8, 24);
+    elf_section(&out, strname, STRINGS, 0, stroff, strings.len, 0, 0, 1, 0);
+    append_data(&out, headers.data, headers.len);
+    save_buffer(path, &out, 0);
+}
 static void archive(Input *inputs, char *path) {
     Buffer names = {0}, members = {0}, index = {0};
     int count = 0;
@@ -605,10 +783,14 @@ int main(int argc, char **argv) {
     atexit(release_arena);
     Input *files = NULL, **tail = &files;
     char *output = "a.out", *entry = "_start";
-    int make_archive = 0;
+    int make_archive = 0, partial = 0, explicit_entry = 0;
     char *paths[1024];
     int count = 0;
     for (int i = 1; i < argc; i++) {
+        if (!strcmp(argv[i], "-r")) {
+            partial = 1;
+            continue;
+        }
         if (!strcmp(argv[i], "--archive")) {
             make_archive = 1;
             continue;
@@ -621,16 +803,20 @@ int main(int argc, char **argv) {
         }
         if (!strcmp(argv[i], "-o") && i + 1 < argc)
             output = argv[++i];
-        else if (!strcmp(argv[i], "-e") && i + 1 < argc)
+        else if (!strcmp(argv[i], "-e") && i + 1 < argc) {
+            explicit_entry = 1;
             entry = argv[++i];
-        else if (*argv[i] == '-')
+        } else if (*argv[i] == '-')
             fail("unsupported linker option %s", argv[i]);
         else if (count < 1024)
             paths[count++] = argv[i];
         else
             fail("too many linker inputs");
     }
-    demand(entry)->needed = 1;
+    if (partial && (make_archive || explicit_entry))
+        fail("-r cannot be combined with --archive or -e");
+    if (!partial)
+        demand(entry)->needed = 1;
     for (int j = 0; j < count; j++) {
         char *a = realpath(paths[j], NULL), *b = realpath(output, NULL);
         if (a && b && !strcmp(a, b))
@@ -638,7 +824,7 @@ int main(int argc, char **argv) {
         free(a);
         free(b);
         Input *f = read_input(paths[j]);
-        if (make_archive) {
+        if (make_archive || partial) {
             parse_object(f);
             *tail = f;
             tail = &f->next;
@@ -647,6 +833,10 @@ int main(int argc, char **argv) {
     }
     if (!files)
         fail("expected ELF object files");
+    if (partial) {
+        relocatable(files, output);
+        return 0;
+    }
     if (make_archive) {
         archive(files, output);
         return 0;

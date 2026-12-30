@@ -121,9 +121,15 @@ for index in range(1,4):
     for tool,objs in tools.items():
         inputs=['start.o',*objs,'libiron.a']
         make('iron-ld',inputs,tool,{n:(stage/n).read_bytes() for n in inputs})
+        combined = tool+'.r.o'
+        make('iron-ld',['-r',*objs],combined,{n:(stage/n).read_bytes() for n in objs})
+        parts=['start.o',combined,'libiron.a']
+        make('iron-ld',parts,tool+'.relinked',{n:(stage/n).read_bytes() for n in parts})
+        assert (stage/tool).read_bytes()==(stage/(tool+'.relinked')).read_bytes(),(stage,tool)
+    print(stage.name,'three partial links matched direct executables',flush=True)
     print(stage.name,len(tools['ironc']),'compiler units,',len(flags),'total C units,',
           sha256((stage/'ironc').read_bytes()).hexdigest(),flush=True)
     verify(stage)
     prev=stage
-print('All three stages identical across all C and assembly objects, archive and three executables')
+print('All three stages identical across C, assembly and partial objects, archive and both links of three tools')
 print(dest)

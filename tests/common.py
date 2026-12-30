@@ -107,6 +107,18 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             for peer in peers:
                 execute(linker,'reader.o','weak.o',peer,'high.o')
                 execute(linker,'reader.o','high.o',peer,'weak.o')
+        # Keep COMMON unresolved through two partial links. A regular
+        # definition can still override it at the final link.
+        for peer in [p for p in peers if p.endswith('.o')]:
+            run(ld,'-r','weak.o',peer,'-o','deferred.o')
+            run(ld,'-r','reader.o','high.o','deferred.o','-o','merged.o')
+            assert commons(work/'merged.o')['shared'][:2]==(256,65537)
+            for linker in linkers:
+                execute(linker,'merged.o')
+                execute(linker,'strong.o','merged.o',want=3)
+        run(ld,'-r','unit.o','peer.o','-o','tls.o')
+        for linker in linkers:
+            execute(linker,'tls.o')
         rejected(ld,'start.o','regular.o','strong.o')
     # Validate alignment and size in external objects even if the directive
     # parser would have caught the error in IronC-generated assembly.

@@ -67,8 +67,8 @@ static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index, int tb
     write_le(b, sym->offset, 8);
     write_le(b, sym->common_size, 8);
 }
-static void section(Buffer *b, int name, int type, int flags, int off, int size, int link, int info,
-                    int align, int entsize) {
+void elf_section(Buffer *b, int name, int type, int flags, int off, int size, int link, int info,
+                 int align, int entsize) {
     write_le(b, name, 4);
     write_le(b, type, 4);
     write_le(b, flags, 8);
@@ -80,7 +80,7 @@ static void section(Buffer *b, int name, int type, int flags, int off, int size,
     write_le(b, align, 8);
     write_le(b, entsize, 8);
 }
-static void header(Buffer *b, long shoff, int sections) {
+void elf_header(Buffer *b, long shoff, int sections, int strings) {
     append_data(b, "\177ELF\2\1\1", 7);
     while (b->len < 16)
         write_le(b, 0, 1);
@@ -96,7 +96,7 @@ static void header(Buffer *b, long shoff, int sections) {
     write_le(b, 0, 2);
     write_le(b, 64, 2);
     write_le(b, sections, 2);
-    write_le(b, STRTAB, 2);
+    write_le(b, strings, 2);
 }
 void write_object(Object *o, char *dest) {
     Buffer strings = {0}, symbols = {0}, textrel = {0}, datarel = {0}, body = {0}, head = {0};
@@ -181,25 +181,25 @@ void write_object(Object *o, char *dest) {
         append_data(&body, tlsrel.data, tlsrel.len);
     }
     int end = 64 + body.len;
-    header(&head, end, tbss_index + o->uses_tbss);
+    elf_header(&head, end, tbss_index + o->uses_tbss, STRTAB);
     write_le(&body, 0, 64);
-    section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
-    section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
-    section(&body, rtn, 4, 64, rtoff, textrel.len, SYMTAB, TEXT, 8, 24);
-    section(&body, rdn, 4, 64, rdoff, datarel.len, SYMTAB, DATA, 8, 24);
-    section(&body, symname, 2, 0, symoff, symbols.len, STRTAB, locals, 8, 24);
-    section(&body, strname, 3, 0, stroff, strings.len, 0, 0, 1, 0);
-    section(&body, stackname, 1, 0, stroff, 0, 0, 0, 1, 0);
+    elf_section(&body, textname, 1, 6, textoff, text->len, 0, 0, o->align[TEXT], 0);
+    elf_section(&body, dataname, 1, 3, dataoff, data->len, 0, 0, o->align[DATA], 0);
+    elf_section(&body, rtn, 4, 64, rtoff, textrel.len, SYMTAB, TEXT, 8, 24);
+    elf_section(&body, rdn, 4, 64, rdoff, datarel.len, SYMTAB, DATA, 8, 24);
+    elf_section(&body, symname, 2, 0, symoff, symbols.len, STRTAB, locals, 8, 24);
+    elf_section(&body, strname, 3, 0, stroff, strings.len, 0, 0, 1, 0);
+    elf_section(&body, stackname, 1, 0, stroff, 0, 0, 0, 1, 0);
     if (o->uses_tls) {
-        section(&body, tn, 1, 0x403, toff, tls->len, 0, 0, o->align[TDATA], 0);
-        section(&body, trn, 4, 64, troff, tlsrel.len, SYMTAB, TLS_SECTION, 8, 24);
+        elf_section(&body, tn, 1, 0x403, toff, tls->len, 0, 0, o->align[TDATA], 0);
+        elf_section(&body, trn, 4, 64, troff, tlsrel.len, SYMTAB, TLS_SECTION, 8, 24);
     }
     if (o->uses_bss)
-        section(&body, bn, 8, 3, align_up(end, o->align[BSS]), o->sections[BSS].len, 0, 0,
-                o->align[BSS], 0);
+        elf_section(&body, bn, 8, 3, align_up(end, o->align[BSS]), o->sections[BSS].len, 0, 0,
+                    o->align[BSS], 0);
     if (o->uses_tbss)
-        section(&body, tbn, 8, 0x403, align_up(end, o->align[TBSS]), o->sections[TBSS].len, 0, 0,
-                o->align[TBSS], 0);
+        elf_section(&body, tbn, 8, 0x403, align_up(end, o->align[TBSS]), o->sections[TBSS].len, 0,
+                    0, o->align[TBSS], 0);
     FILE *f = fopen(dest, "wb");
     if (!f || fwrite(head.data, 1, head.len, f) != (size_t)head.len ||
         fwrite(body.data, 1, body.len, f) != (size_t)body.len || fclose(f))

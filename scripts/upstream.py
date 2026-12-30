@@ -35,16 +35,19 @@ parser.add_argument("compiler", type=Path, nargs="?", default=root/"build/ironc"
 parser.add_argument("--vendor", type=Path, default=root/"build/vendor")
 parser.add_argument("--out", type=Path, default=root/"build/upstream")
 parser.add_argument("--fetch", action="store_true")
-parser.add_argument("--sqlite-indexes", action="store_true",
-                    help="exercise SQLite FTS5, R*Tree and cross-process database images")
+sqlite_modes = parser.add_mutually_exclusive_group()
+sqlite_modes.add_argument("--sqlite-changes", action="store_true",
+                          help="exercise SQLite session changesets, conflicts and inversion")
+sqlite_modes.add_argument("--sqlite-indexes", action="store_true",
+                          help="exercise SQLite FTS5, R*Tree and cross-process database images")
 parser.add_argument("--project", choices=projects, action="append")
 parser.add_argument("--linux", action="store_true", help="build freestanding compression, embedded Lua and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
 parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and Lua builds. Add --project sqlite for the large guest build")
 args = parser.parse_args()
-if args.sqlite_indexes:
+if args.sqlite_indexes or args.sqlite_changes:
     if args.project and args.project != ["sqlite"]:
-        parser.error("--sqlite-indexes selects only SQLite")
+        parser.error("SQLite workloads select only SQLite")
     args.project = ["sqlite"]
 args.out = args.out.resolve()
 args.out.mkdir(exist_ok=True, parents=True)
@@ -112,9 +115,8 @@ def build(name, base, mode):
         files = [src/"sqlite3.c"]
         flags += ["-DSQLITE_THREADSAFE=0", "-DSQLITE_OMIT_LOAD_EXTENSION", "-DSQLITE_OS_OTHER=1",
                   "-DSQLITE_OMIT_WAL", "-DSQLITE_WITHOUT_ZONEMALLOC"]
-        if args.sqlite_indexes:
-            flags += index_flags
-        driver = tests/("indexes.c" if args.sqlite_indexes else "sql.c")
+        flags += sqlite_flags
+        driver = tests/sqlite_driver
     assert len(files) == count
     if mode == "ref":
         compiler, options = ref, ["-std=gnu17", "-O0"]
@@ -151,7 +153,9 @@ def build(name, base, mode):
         output = verify_indexes(path,work,[])
     else:
         output = run(path)
-        if name == "sqlite":
+        if args.sqlite_changes:
+            assert output==changes_output,output
+        elif name == "sqlite":
             assert output.startswith(b"1000|500500|500.5|") and output.endswith(b"IronC|3.46.1\nok\n")
         elif name == "lz4":
             assert b"XXH32=29816daf" in output
@@ -205,12 +209,23 @@ def elf_workloads(base, in_guest):
                   b"2|200|100100\n3|200|100300\n4|200|100500\n"
                   b"2000-02-29 00:00:00|2038-01-19 03:14:08\nIronC|3.46.1\nok\n")
         if args.sqlite_indexes:
-            flags += index_flags
-            yield "sqlite", flags, [db/"sqlite3.c"], "indexes.c", index_output
-        else:
-            yield "sqlite", flags, [db/"sqlite3.c"], "sql.c", output
+            output = index_output
+        elif args.sqlite_changes:
+            output = changes_output
+        yield "sqlite", flags + sqlite_flags, [db/"sqlite3.c"], sqlite_driver, output
 
-index_flags = ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE"]
+sqlite_flags, sqlite_driver, sqlite_stem = [], "sql.c", "sqlite"
+if args.sqlite_indexes:
+    sqlite_flags = ["-DSQLITE_ENABLE_FTS5", "-DSQLITE_ENABLE_RTREE"]
+    sqlite_driver, sqlite_stem = "indexes.c", "indexes"
+elif args.sqlite_changes:
+    sqlite_flags = ["-DSQLITE_ENABLE_SESSION", "-DSQLITE_ENABLE_PREUPDATE_HOOK"]
+    sqlite_driver, sqlite_stem = "changes.c", "changes"
+
+changes_output = (b"source|1:42:00,3:30:,4:19:00FF\nchanges|1|1|1\n"
+                  b"aborted|1:777:00,2:20:4142,3:30:\n"
+                  b"replica|1:42:00,3:30:,4:19:00FF\n"
+                  b"undone|1:10:00,2:20:4142,3:30:\nok\n")
 index_output = (b"docs|100|400|6400FF00\nphrase|33|1633\nprefix|2|[Station] 002\n"
                 b"region|16|632\njoin|[23,25,26,34,35,43,44,46,53,55,56]\n"
                 b"window|1|1\nwindow|42|162\nwindow|100|394\nok\nok\n")
@@ -345,7 +360,7 @@ def freestanding():
                     extra = ["--files"] if name in ("lz4","zlib") and "--large" in prefix else []
                     run(*prefix,*extra,exe,output=expected)
                     print(name,mode,"matched full output via",[*prefix,*extra] or "native Linux",flush=True)
-            stem = "indexes" if args.sqlite_indexes else name
+            stem = sqlite_stem if name=="sqlite" else name
             os.replace(exe,args.out/(stem+"-linux"))
 
 def guest_workloads(stage):
@@ -438,7 +453,8 @@ def guest_project(base,stage,name,options,sources,expected):
             assert gzip.decompress(fs.files.pop("/work/foo.gz")) == b"hello, hello!\0"
         assert not fs.files and not fs.fd and not fs.dirs,(mode,name,"leaked temporary files")
         exe.chmod(0o755)
-        os.replace(exe,args.out/(name+"-guest"+mode))
+        stem = sqlite_stem if name=="sqlite" else name
+        os.replace(exe,args.out/(stem+"-guest"+mode))
         print(mode,"guest archive, link and execution passed",flush=True)
         print(fs.stdout.decode(),end="",flush=True)
 
@@ -459,5 +475,5 @@ for name in args.project or projects:
             assert actual == expected, (name, mode, actual, expected)
             print(f"{projects[name][0]} {mode}: {projects[name][1]} objects, output matched reference", flush=True)
         for tool in ([name, "luac", "embedded"] if name == "lua" else [name]):
-            os.replace(base/"-O1"/tool, args.out/("indexes" if args.sqlite_indexes else tool))
+            os.replace(base/"-O1"/tool, args.out/(sqlite_stem if tool=="sqlite" else tool))
         print(expected.decode().strip(), flush=True)

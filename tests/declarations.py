@@ -22,6 +22,11 @@ for j,(canonical,spelling) in enumerate(spellings):
     source.append(f'_Static_assert(_Generic((T{j} *)0, {canonical} *: 1, default: 0), "T{j}");')
 source.append('''
 #include <stddef.h>
+enum Bounds { Low = -2147483648L, Next, High = 2147483647U, Reset = (int)3.75, Last, };
+_Static_assert(Low == -2147483647-1 && Next == -2147483647, "lower limit");
+_Static_assert(High == 2147483647 && Last == 4, "reset after maximum");
+_Static_assert((int)1.75, "integer cast");
+int enum_case(int n) {switch(n){case (int)3.75: return Last;default: return High;}}
 extern int first_global;
 _Alignas(16) int first_global;
 extern int another[4];
@@ -133,6 +138,14 @@ cases += ['int f(); int f(float);', 'int f(unsigned char); int f();', 'int f(int
           'int f(void); void g(int x,void *p){(void)(x?f:p);}',
           'int f(void); int (*p)(void)=(void *)(2-1);',
           'int f(); int g(int); int h(void){return (1?f:g)();}']
+
+cases += ['enum Empty {};', 'enum X{N=1.0};', 'enum X{N=2147483648L};',
+          'enum X{N=2147483648U};', 'enum X{N=-2147483649L};',
+          'enum X{N=18446744073709551615UL};', 'enum X{A=2147483647,B};',
+          'int f(int n){switch(n){case 2.5f:return 1;}return 0;}',
+          'int f(int n){switch(n){case (void*)0:return 1;}return 0;}',
+          '_Static_assert(1.0,"real");', '_Static_assert((void*)1,"pointer");',
+          '#if 0 && 1.0\n#endif', '#if 0x1p3==8\n#endif']
 
 cases += ['int f(a);', 'int f(a,a) int a; {return a;}', 'int f(a,b) int a; {return a;}',
           'int f(a) int b; {return b;}', 'int f(a) int a; float a; {return a;}',

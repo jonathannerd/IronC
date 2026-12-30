@@ -996,6 +996,8 @@ static Node *atom(void) {
         char *end;
         int hex = !strncmp(t->s, "0x", 2) || !strncmp(t->s, "0X", 2);
         if (strchr(t->s, '.') || strchr(t->s, hex ? 'p' : 'e') || strchr(t->s, hex ? 'P' : 'E')) {
+            if (tint == tlong)
+                error(t, "floating literal in preprocessor condition");
             int format, se;
             long bits = floating_literal(t, &format, &se);
             tok = t->next;
@@ -1165,6 +1167,13 @@ static void unique_members(Type *outer, Field *list, Token *at) {
             error(at, "duplicate field %s", f->name);
     }
 }
+// constant_expr returns an encoded word for floating types too. Check
+// the source type before interpreting that word as an integer.
+static long integer_constant(Node *value) {
+    if (value->type->kind != INT)
+        error(value->at, "expected integer constant expression");
+    return constant_expr(value);
+}
 static void assertion(void);
 static Type *record(void) {
     int un = is("union"), en = is("enum");
@@ -1200,12 +1209,22 @@ static Type *record(void) {
     tag->complete = 1;
     if (en) {
         long v = 0;
+        if (is("}"))
+            error(tok, "expected an enumerator");
         while (!take("}")) {
             Token *id = ident();
-            if (take("="))
-                v = constant_expr(expr(2));
+            if (take("=")) {
+                Node *value = expr(2);
+                v = integer_constant(value);
+                if (value->type->uns && v < 0)
+                    error(id, "enumerator outside int range");
+            }
+            // The next token may reset the sequence after INT_MAX.
+            // Validate the chosen value before narrowing it to target int.
+            if (v < INT32_MIN || v > INT32_MAX)
+                error(id, "enumerator outside int range");
             bind(id)->value = num(v, tint);
-            v = (unsigned long)v + 1;
+            v++;
             if (!take(",")) {
                 need("}");
                 break;
@@ -2242,7 +2261,7 @@ static int goto_target(Token *name, Node *jump) {
 }
 static void assertion(void) {
     need("(");
-    long value = constant_expr(expr(2));
+    long value = integer_constant(expr(2));
     need(",");
     if (tok->kind != STR)
         error(tok, "expected assertion message");
@@ -2330,7 +2349,7 @@ static Node *statement(void) {
         Node *n = node(LABEL, tvoid, NULL, NULL);
         n->label = label();
         if (take("case")) {
-            n->val = normalize(switch_node->a->type, constant_expr(expr(2)));
+            n->val = normalize(switch_node->a->type, integer_constant(expr(2)));
             switch_node->val++;
             n->case_next = switch_node->c;
             switch_node->c = n;

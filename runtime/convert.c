@@ -1,5 +1,6 @@
 #include <inttypes.h>
 #include <wchar.h>
+#include <wctype.h>
 #include <locale.h>
 #include <string.h>
 #include <stdlib.h>
@@ -318,4 +319,77 @@ long double strtold(const char *s, char **end) {
     memcpy(&x, &bits, 8);
     memcpy((char *)&x + 8, &se, 2);
     return x;
+}
+
+int isblank(int c) {
+    return c == ' ' || c == '\t';
+}
+
+// The C locale shares one ASCII classification table between narrow
+// and wide entry points. Test range before narrowing, including WEOF.
+#define WIDE_CLASS(name)                                                                           \
+    int isw##name(wint_t c) {                                                                      \
+        return (unsigned)c < 128 && is##name((int)c);                                              \
+    }
+WIDE_CLASS(alnum)
+WIDE_CLASS(alpha)
+WIDE_CLASS(blank)
+WIDE_CLASS(cntrl)
+WIDE_CLASS(digit)
+WIDE_CLASS(graph)
+WIDE_CLASS(lower)
+WIDE_CLASS(print)
+WIDE_CLASS(punct)
+WIDE_CLASS(space)
+WIDE_CLASS(upper)
+WIDE_CLASS(xdigit)
+#undef WIDE_CLASS
+
+static const struct {
+    const char *name;
+    int (*test)(wint_t);
+} classes[] = {{"alnum", iswalnum}, {"alpha", iswalpha}, {"blank", iswblank},
+               {"cntrl", iswcntrl}, {"digit", iswdigit}, {"graph", iswgraph},
+               {"lower", iswlower}, {"print", iswprint}, {"punct", iswpunct},
+               {"space", iswspace}, {"upper", iswupper}, {"xdigit", iswxdigit}};
+
+wctype_t wctype(const char *name) {
+    for (size_t i = 0; i < sizeof classes / sizeof classes[0]; i++)
+        if (!strcmp(name, classes[i].name))
+            return i + 1;
+    return 0;
+}
+int iswctype(wint_t c, wctype_t desc) {
+    if (!desc || desc > sizeof classes / sizeof classes[0])
+        return 0;
+    return classes[desc - 1].test(c);
+}
+wint_t towlower(wint_t c) {
+    return iswupper(c) ? c + 32 : c;
+}
+wint_t towupper(wint_t c) {
+    return iswlower(c) ? c - 32 : c;
+}
+
+#ifdef __APPLE__
+#define LOWER_DESC 1
+#define UPPER_DESC 2
+#else
+static const int lower, upper;
+#define LOWER_DESC (&lower)
+#define UPPER_DESC (&upper)
+#endif
+wctrans_t wctrans(const char *name) {
+    if (!strcmp(name, "tolower"))
+        return LOWER_DESC;
+    if (!strcmp(name, "toupper"))
+        return UPPER_DESC;
+    return 0;
+}
+wint_t towctrans(wint_t c, wctrans_t desc) {
+    if (desc == LOWER_DESC)
+        return towlower(c);
+    if (desc == UPPER_DESC)
+        return towupper(c);
+    return c;
 }

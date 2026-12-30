@@ -11,3 +11,4 @@ int islower(int);
 int isprint(int);
 int ispunct(int);
 int isupper(int);
+int isblank(int);

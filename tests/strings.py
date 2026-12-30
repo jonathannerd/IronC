@@ -35,15 +35,30 @@ def compare(actual):
 
 with tempfile.TemporaryDirectory(dir=build) as folder:
     work = Path(folder)
-    for name,size in (('string_ops',0), ('string_compare',512*272*4)):
+    for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12)):
         source=root/'tests'/(name+'.c')
-        run(ref,'-std=c17','-fno-builtin',source,'-o','reference')
+        reporting = ['-DREPORT'] if name=='wide_class' else []
+        run(ref,'-std=c17','-fno-builtin',*reporting,source,'-o','reference')
         expected=run(work/'reference',output=True)
         assert len(expected)==size
+        if name=='wide_class':
+            for i,row in enumerate(struct.iter_unpack('<III',expected)):
+                if i==128:
+                    assert row==(0,0xffffffff,0xffffffff)
+                    continue
+                c=chr(i)
+                graph=33<=i<=126
+                classes=(c.isalnum(),c.isalpha(),c in ' \t',i<32 or i==127,
+                         c.isdigit(),graph,c.islower(),32<=i<=126,graph and not c.isalnum(),
+                         c in ' \t\n\r\f\v',c.isupper(),c in '0123456789abcdefABCDEF')
+                mask=sum(1<<k for k,v in enumerate(classes) if v)
+                assert row==(mask,ord(c.upper()),ord(c.lower())),(i,row)
         for opt in ('-O0','-O1'):
-            flags=[cc,'--verify-each','-fintegrated-as',opt,source]
-            run(*flags,root/'runtime/string.c','-o','host')
+            flags=[cc,'--verify-each','-fintegrated-as',opt,*reporting,source]
+            host=[] if name=='wide_class' else [root/'runtime/string.c']
+            target=['-DTARGET_ASCII'] if name=='wide_class' else []
+            run(*flags,*host,'-o','host')
             compare(run(work/'host',output=True))
-            run(*flags,'--linux-static','--ld='+str(build/'iron-ld'),build/'libiron.a','-o','linux')
+            run(*flags,*target,'--linux-static','--ld='+str(build/'iron-ld'),build/'libiron.a','-o','linux')
             compare(run(*prefix,work/'linux',output=True))
             print(opt,name,len(expected),'bytes matched hosted and ELF with platform reference')

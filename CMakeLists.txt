@@ -59,3 +59,5 @@ add_test(NAME indexed_addressing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_S
 add_test(NAME declarations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/declarations.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME arena_lifetime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/arena.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(arena_lifetime PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
+add_test(NAME formatted_input COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/scan.py ${CMAKE_CURRENT_BINARY_DIR} ${REF})
+set_tests_properties(formatted_input PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)

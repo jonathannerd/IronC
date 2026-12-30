@@ -58,6 +58,13 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 assert fs.files["/work/a"]==(b"" if mode=="close" else b"ABCDEFGH")
             print(level,mode,fs.writes,"write calls, output verified")
 
+        compile_one(root/"tests/update_stream.c")
+        fs=Sink("normal")
+        status=emulate(exe,["update"],fs=fs)
+        assert (status,fs.stdout,fs.stderr)==(0,b"",b""),(level,status,fs.stderr)
+        assert not fs.fd and fs.files=={"/work/record":b"abZdef"},(fs.fd.keys(),fs.files.keys())
+        print(level,"update, exclusive creation, append and temporary files passed")
+
         # Returning from main must flush files even if no other code refers
         # to exit or atexit. A weak startup reference must not pull in libc.
         plain=Path(tmp)/"flush.c"

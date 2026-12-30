@@ -46,7 +46,9 @@ class VirtualFiles:
             fd=3
             while fd in self.fd:
                 fd+=1
-            self.fd[fd]=[name,0,b]
+            # An open descriptor refers to the original file even after
+            # unlink, replacement or rename. Only the directory loses the name.
+            self.fd[fd]=[name,0,b,self.files[name]]
             return fd
         if n==89: # readlink for realpath
             name=self.string(cpu,a)
@@ -80,8 +82,7 @@ class VirtualFiles:
         if n not in (0,1,8):
             raise RuntimeError(f"unmodeled syscall {n}")
         if a not in self.fd: return -9
-        name,pos,flags=self.fd[a]
-        file=self.files[name]
+        name,pos,flags,file=self.fd[a]
         if n==8:
             offset=b if b<2**63 else b-2**64
             new=(0,pos,len(file))[c]+offset
@@ -89,14 +90,17 @@ class VirtualFiles:
             self.fd[a][1]=new
             return new
         if n==0:
+            if flags&3==1: return -9
             data=bytes(file[pos:pos+c])
             if data: cpu.mem_write(b,data)
             self.fd[a][1]+=len(data)
             return len(data)
+        if flags&1024:
+            pos=len(file)
         if not flags&3 or pos+c>32*1024*1024: return -9
         if pos>len(file): file.extend(bytes(pos-len(file)))
         file[pos:pos+c]=cpu.mem_read(b,c)
-        self.fd[a][1]+=c
+        self.fd[a][1]=pos+c
         return c
 
 def guest(binary,args,files,out):

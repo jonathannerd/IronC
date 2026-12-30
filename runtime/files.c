@@ -75,26 +75,51 @@ int setvbuf(FILE *f, char *buf, int mode, size_t n) {
     return 0;
 }
 
+static int open_flags(const char *mode) {
+    char access = *mode++;
+    if (access != 'r' && access != 'w' && access != 'a')
+        return -1;
+    int update = 0, binary = 0, exclusive = 0;
+    for (; *mode; ++mode) {
+        if (*mode == '+' && !update)
+            update = 1;
+        else if (*mode == 'b' && !binary)
+            binary = 1;
+        else if (*mode == 'x' && access == 'w' && !mode[1])
+            exclusive = 1;
+        else
+            return -1;
+    }
+    int flags = update ? O_RDWR : access == 'r' ? O_RDONLY : O_WRONLY;
+    if (access == 'a')
+        flags |= O_CREAT | O_APPEND;
+    if (access == 'w')
+        flags |= O_CREAT | O_TRUNC;
+    return flags | (exclusive ? O_EXCL : 0);
+}
+static FILE *stream(int fd, int flags) {
+    FILE *f = calloc(1, sizeof(FILE));
+    if (f) {
+        f->fd = fd;
+        f->writable = (flags & (O_WRONLY | O_RDWR)) != 0;
+        f->append = (flags & O_APPEND) != 0;
+    }
+    return f;
+}
 FILE *fopen(const char *path, const char *mode) {
-    int flags;
-    if (!strcmp(mode, "rb") || !strcmp(mode, "r"))
-        flags = O_RDONLY;
-    else if (!strcmp(mode, "wb") || !strcmp(mode, "w"))
-        flags = O_WRONLY | O_CREAT | O_TRUNC;
-    else
+    int flags = open_flags(mode);
+    if (flags < 0) {
+        errno = EINVAL;
         return NULL;
+    }
     int fd = open(path, flags, 0666);
     if (fd < 0) {
         errno = -fd;
         return NULL;
     }
-    FILE *f = calloc(1, sizeof(FILE));
-    if (!f) {
+    FILE *f = stream(fd, flags);
+    if (!f)
         close(fd);
-        return NULL;
-    }
-    f->fd = fd;
-    f->writable = *mode == 'w';
     return f;
 }
 FILE *freopen(const char *path, const char *mode, FILE *f) {
@@ -204,6 +229,10 @@ size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
     if (!size || !n || n > SIZE_MAX / size)
         return 0;
     const char *src = ptr;
+    // The kernel enforces O_APPEND on actual writes. Account for a
+    // pending buffered append in ftell even after an intervening seek.
+    if (f->append && f->output && !f->used)
+        lseek(f->fd, 0, SEEK_END);
     size_t bytes = size * n, done = 0;
     if (!f->output)
         return write_bytes(f, src, bytes) / size;
@@ -296,14 +325,28 @@ char *realpath(const char *path, char *buffer) {
     return out;
 }
 FILE *fdopen(int fd, const char *mode) {
-    if (fd < 0 ||
-        (strcmp(mode, "wb") && strcmp(mode, "w") && strcmp(mode, "rb") && strcmp(mode, "r")))
+    int flags = open_flags(mode);
+    // Changing an existing descriptor's append flag requires fcntl.
+    if (fd < 0 || flags < 0 || (flags & (O_APPEND | O_EXCL)))
         return NULL;
-    FILE *f = calloc(1, sizeof(FILE));
-    if (f) {
-        f->fd = fd;
-        f->writable = *mode == 'w';
+    return stream(fd, flags);
+}
+FILE *tmpfile(void) {
+    char name[] = "/tmp/iron.XXXXXX";
+    int fd = mkstemp(name);
+    if (fd < 0)
+        return NULL;
+    // Remove the directory entry immediately. The descriptor owns the
+    // file until the last close, including abnormal process termination.
+    int rc = unlink(name);
+    if (rc < 0) {
+        close(fd);
+        errno = -rc;
+        return NULL;
     }
+    FILE *f = fdopen(fd, "w+b");
+    if (!f)
+        close(fd);
     return f;
 }
 

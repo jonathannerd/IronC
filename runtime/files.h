@@ -6,7 +6,7 @@ struct _FILE {
     int fd;
     int failed, eof;
     int start, end;
-    int writable;
+    int writable, append;
     char *output;
     size_t used, capacity;
     FILE *next;

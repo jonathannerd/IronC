@@ -22,6 +22,9 @@ Supply one or more .c, .o or .a files to link, or one .c file for a compile-only
 | Option | Result |
 |---|---|
 | `-E` | Preprocessed tokens with spaces for inspection |
+| `-M`, `-MM` | Print a Make rule after preprocessing. The second form omits system headers. |
+| `-MD`, `-MMD` | Also write a dependency file when compiling with `-c` or `-S`. The second form omits system headers. |
+| `-MF path`, `-MT text`, `-MQ name`, `-MP` | Choose the rule file, add a literal or Make-quoted target, or add empty rules for headers. |
 | `--emit-ast` | Typed function bodies |
 | `--emit-ir` | IronIR at the selected optimization level |
 | `--emit-ssa` | SSA snapshot before sparse constant propagation |
@@ -38,6 +41,17 @@ Supply one or more .c, .o or .a files to link, or one .c file for a compile-only
 | `-fcommon`, `-fno-common` | On ELF, merge external tentative definitions or give each its own storage (default). Explicit initializers, internal definitions and TLS retain ordinary storage. |
 | `-ffreestanding` | Set __STDC_HOSTED__ to zero, as in --linux-static and the compile-only ELF compiler. |
 | `-mlong-double-64` | Use binary64 for long double. This changes the ABI. Avoid calls requiring the normal x86 extended type. |
+
+`build/ironc -MMD -MP -fintegrated-as -c src/elf.c -o build/elf.o` creates build/elf.o and build/elf.d. Add `-include build/elf.d` to a Makefile to track the active headers. The driver stages both outputs and attempts to restore the previous rule if installing the object fails. An interruption between the two renames can leave an inconsistent pair.
+
+For a hosted build with IronC itself, use a separate build directory. The toolchain file enables integrated assembly, verification, optimization and dependency generation. CMake can report an unknown compiler ID. The ABI probe still compiles and links with IronC. On Darwin this route selects x86-64 and passes the two supported Darwin linker flags through to the platform driver. Other architectures are rejected.
+
+```sh
+cmake -S . -B build-iron -G "Unix Makefiles" \
+  -DCMAKE_TOOLCHAIN_FILE="$PWD/cmake/IronC.cmake" -DCMAKE_C_COMPILER="$PWD/build/ironc"
+cmake --build build-iron -j4
+ctest --test-dir build-iron -j4 --output-on-failure
+```
 
 ## Independent ELF path
 

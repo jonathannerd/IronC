@@ -246,8 +246,10 @@ int main(int argc, char **argv) {
 #endif
     atexit(cleanup);
     Dependencies deps = {0};
-    int mode = 0, count = 0, standalone = 0, libm = 0;
+    int mode = 0, count = 0, standalone = 0, libm = 0, mac_arch = 0;
     char *ld = NULL;
+    int nmac = 0;
+    char *mac_link[8];
     char *input[512], *dest = NULL;
     for (int i = 1; i < argc; i++) {
         char *a = argv[i];
@@ -255,7 +257,16 @@ int main(int argc, char **argv) {
             continue;
         if (!strcmp(a, "-v"))
             verbose = 1;
-        else if (!strcmp(a, "--linux-static")) {
+        else if (!strcmp(a, "-arch")) {
+            if (++i == argc || strcmp(argv[i], "x86_64"))
+                fail("only -arch x86_64 is supported");
+            mac_arch = 1;
+        } else if (!strcmp(a, "-Wl,-search_paths_first") ||
+                   !strcmp(a, "-Wl,-headerpad_max_install_names")) {
+            if (nmac == 8)
+                fail("too many Darwin linker options");
+            mac_link[nmac++] = a;
+        } else if (!strcmp(a, "--linux-static")) {
             standalone = 1;
             freestanding = 1;
             darwin = 0;
@@ -338,6 +349,10 @@ int main(int argc, char **argv) {
     if (!mode)
         fail("freestanding build requires a compile-only mode such as -c or -S");
 #endif
+    if (nmac && (!darwin || mode))
+        fail("Darwin linker options require a Darwin link");
+    if (mac_arch && !darwin)
+        fail("-arch requires the Darwin target");
     if (common_symbols && darwin)
         fail("-fcommon requires ELF output");
     if (libm && (mode || standalone))
@@ -364,6 +379,8 @@ int main(int argc, char **argv) {
         link[n++] = startup();
     } else
         n = prefix(link);
+    for (int i = 0; i < nmac; i++)
+        link[n++] = mac_link[i];
     char *target = NULL;
     if (mode == 7 || (!dest && (mode == 1 || mode == 3))) {
         char *p = strrchr(input[0], '/');

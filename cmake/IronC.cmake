@@ -1,0 +1,12 @@
+# Hosted x86-64 only. Keep CMake's compiler and ABI checks enabled.
+list(APPEND CMAKE_TRY_COMPILE_PLATFORM_VARIABLES CMAKE_C_COMPILER)
+if(NOT DEFINED CMAKE_C_COMPILER)
+  message(FATAL_ERROR "Pass -DCMAKE_C_COMPILER=/absolute/path/to/ironc")
+endif()
+if(CMAKE_HOST_APPLE)
+  set(CMAKE_OSX_ARCHITECTURES x86_64 CACHE STRING "IronC target architecture")
+endif()
+set(CMAKE_C_FLAGS_INIT "-fintegrated-as -O1 --verify-each")
+set(CMAKE_DEPFILE_FLAGS_C "-MD -MT <DEP_TARGET> -MF <DEP_FILE>")
+set(CMAKE_C_DEPFILE_FORMAT gcc)
+set(CMAKE_C_DEPENDS_USE_COMPILER TRUE)

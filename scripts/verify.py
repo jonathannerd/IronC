@@ -28,6 +28,7 @@ def suite(job):
 jobs=[]
 for index,stage in enumerate(stages):
     candidate=stage/'ironc'
+    jobs.append((index,'directives',[sys.executable,root/'tests/directives.py',candidate,ref]))
     jobs.append((index,'dependencies',[sys.executable,root/'tests/dependencies.py',candidate]))
     jobs.append((index,'bit-fields',[sys.executable,root/'tests/bitfields.py',candidate,ref]))
     jobs.append((index,'initializers',[sys.executable,root/'tests/initializers.py',candidate,ref]))

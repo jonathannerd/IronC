@@ -360,7 +360,7 @@ static Token *scan(char *name, char *raw, int source) {
     l = 0;
     Token head = {0};
     Token *last = &head;
-    int line = 1, lastline = 0;
+    int line = 1, lastline = 0, directive = 0;
     char *end = p;
     for (;;) {
         if (*p == '\n') {
@@ -389,11 +389,10 @@ static Token *scan(char *name, char *raw, int source) {
         t->bol = lastline != line;
         if (!strncmp(p, "/*", 2)) {
             p += 2;
-            while (*p && strncmp(p, "*/", 2)) {
-                if (*p++ == '\n') {
-                    line++;
-                }
-            }
+            // A comment contributes a single space, even across physical
+            // lines. Source positions still come from the line-start table.
+            while (*p && strncmp(p, "*/", 2))
+                p++;
             if (!*p)
                 error(t, "unterminated comment");
             p += 2;
@@ -404,6 +403,22 @@ static Token *scan(char *name, char *raw, int source) {
         if (!*p) {
             t->s = "";
             return head.next;
+        }
+        if (directive == 2 && !t->bol && (*p == '<' || *p == '"')) {
+            // Direct #include operands are a single preprocessing token.
+            // Keep spaces, punctuation and identifiers in the path verbatim.
+            char close = *p++ == '<' ? '>' : '"';
+            while (*p && *p != close && *p != '\n')
+                p++;
+            if (*p != close || p == s + 1)
+                error(t, "invalid header name");
+            p++;
+            t->kind = HEADER_NAME;
+            t->s = slice(s, p - s);
+            directive = 0;
+            lastline = line;
+            end = p;
+            continue;
         }
         if ((*p == 'L' || *p == 'u' || *p == 'U') && (p[1] == '"' || p[1] == '\''))
             p++;
@@ -452,6 +467,12 @@ static Token *scan(char *name, char *raw, int source) {
         }
         if (!t->s)
             t->s = slice(s, p - s);
+        if (source) {
+            if (t->bol)
+                directive = !strcmp(t->s, "#");
+            else
+                directive = directive == 1 && !strcmp(t->s, "include") ? 2 : 0;
+        }
         lastline = line;
         end = p;
     }

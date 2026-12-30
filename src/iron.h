@@ -12,7 +12,7 @@ typedef struct Node Node;
 typedef struct Symbol Symbol;
 typedef struct Inst Inst;
 typedef struct Function Function;
-enum { END, IDENT, NUMBER, STR, CHARACTER, PUNCT };
+enum { END, IDENT, NUMBER, STR, CHARACTER, PUNCT, HEADER_NAME };
 struct Token {
     int kind, line, col, space, bol, alternative;
     char *file, *s;

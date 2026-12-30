@@ -89,6 +89,7 @@ static void undefine(char *s) {
     if (*p)
         *p = (*p)->next;
 }
+static int parameter(Macro *m, Token *t);
 static void define(Token *at, Token *t) {
     if (!t || t->kind != IDENT)
         error(at, "missing macro name");
@@ -106,6 +107,8 @@ static void define(Token *at, Token *t) {
         while (!same(t, ")")) {
             if (!t || (t->kind != IDENT && !same(t, "...")))
                 error(at, "invalid macro parameter");
+            if (same(t, "__VA_ARGS__") || parameter(m, t) >= 0)
+                error(t, "invalid or duplicate macro parameter");
             *p = copy(t);
             m->count++;
             if (same(t, "...")) {
@@ -119,10 +122,20 @@ static void define(Token *at, Token *t) {
             if (!same(t, ",") || m->variadic)
                 error(at, "expected ',' or ')'");
             t = t->next;
+            if (same(t, ")"))
+                error(t, "missing parameter after ','");
         }
         t = t->next;
     }
     m->body = t;
+    for (; t; t = t->next) {
+        if (same(t, "##") && (t == m->body || !t->next))
+            error(t, "invalid token paste");
+        if (m->function && same(t, "#") && parameter(m, t->next) < 0)
+            error(t, "expected macro parameter after #");
+        if (!m->variadic && same(t, "__VA_ARGS__"))
+            error(t, "__VA_ARGS__ requires a variadic macro");
+    }
 }
 static int parameter(Macro *m, Token *t) {
     int i = 0;
@@ -426,19 +439,21 @@ static void dependency(char *path, int system) {
 }
 static Token *process(Token *list, int depth, int system);
 static Token *include_file(Token *at, Token *args, int depth, char *physical, int parent_system) {
-    Token *a = expand(args);
+    Token *a = args && args->kind == HEADER_NAME ? args : expand(args);
     char *name = NULL;
-    int quote = a && a->kind == STR && a->s[0] == '"';
-    if (quote && !a->next)
+    int quote = a && a->s[0] == '"';
+    if (a && (a->kind == HEADER_NAME || (quote && a->kind == STR)) && !a->next)
         name = slice(a->s + 1, strlen(a->s) - 2);
     else if (same(a, "<")) {
         name = "";
         for (a = a->next; a && !same(a, ">"); a = a->next)
-            name = fmt("%s%s", name, a->s);
+            name = fmt("%s%s%s", name, a->space ? " " : "", spelling(a));
         if (!a || a->next)
             error(at, "invalid #include");
     } else
         error(at, "expected include path");
+    if (!*name)
+        error(at, "empty include path");
     if (depth >= 100)
         error(at, "include nesting too deep");
     for (int i = quote ? -1 : 0; i <= ndirs; i++) {
@@ -519,25 +534,32 @@ static Token *process(Token *list, int depth, int system) {
             frame->outer = active;
             frame->prev = state;
             state = frame;
-            if (!arg)
+            if (active && !arg)
                 error(at, "missing condition");
             if (active) {
                 if (same(key, "if"))
                     active = test_line(at, arg);
-                else
+                else {
+                    if (arg->kind != IDENT || arg->next)
+                        error(arg, "expected one macro name");
                     active = is_defined(arg->s) != same(key, "ifndef");
+                }
             }
             state->done = active;
         } else if (same(key, "elif") || same(key, "else")) {
             if (!state || state->other)
                 error(at, "misplaced conditional directive");
             state->other = same(key, "else");
+            if (state->outer && state->other && arg)
+                error(arg, "extra tokens after #else");
             active = state->outer && !state->done && (state->other || test_line(at, arg));
             if (active)
                 state->done = 1;
         } else if (same(key, "endif")) {
             if (!state)
                 error(at, "unmatched #endif");
+            if (state->outer && arg)
+                error(arg, "extra tokens after #endif");
             active = state->outer;
             state = state->prev;
         } else if (active) {
@@ -560,9 +582,11 @@ static Token *process(Token *list, int depth, int system) {
                 }
             } else if (same(key, "define"))
                 define(at, arg);
-            else if (same(key, "undef") && arg)
+            else if (same(key, "undef")) {
+                if (!arg || arg->kind != IDENT || arg->next)
+                    error(at, "expected one macro name");
                 undefine(arg->s);
-            else if (same(key, "include"))
+            } else if (same(key, "include"))
                 tail = append(tail, include_file(at, arg, depth, physical, system));
             else if (same(key, "pragma"))
                 pragma(at, arg);

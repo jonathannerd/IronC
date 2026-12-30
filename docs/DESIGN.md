@@ -229,3 +229,15 @@ For `iron-ld -r a.o b.o -o pair.o`, keep each input section separate. Offsets an
 If a.o calls f and b.o defines f, both symbol indexes become the same output index. Choosing that index on first reference made the partially linked compiler's GOT order differ from a direct link. Restoring definition order made both 827,608-byte files identical for the 2e4ab92 sources. The bootstrap now compares direct and partial links for all three tools. Expected time and space are linear in the input bytes, sections, symbols and relocations with ordinary hash-table behavior. Retaining duplicate section names costs more section headers, so the partial linker rejects section counts requiring extended indexes.
 
 The accepted inputs are ordinary x86-64 ELF relocatables. There is no archive selection in -r mode, COMDAT group support or general section metadata rewriting. Clang's excluded address-significance table refers to the old symbol numbering. Dropping this optimization hint conservatively preserves distinct addresses. Unsupported metadata is diagnosed.
+
+## Literal reuse
+
+At -O1 a translation-unit hash table maps the element type, length and complete encoded bytes of a literal to its storage. For example, "a" and "\x61" may share an object. "a\0b" and "a\0c" differ after the embedded zero, so strcmp would give the wrong result. The hash narrows the candidates and a byte comparison checks equality even on a collision. A writable array initializer still gets its own copy. Retention follows the live references even if the first appearance of the literal was in a discarded inline function. Space and expected lookup work scale with the total literal bytes, with longer chains as the fixed table fills.
+
+Using the same 16 compiler units at 7bd7db0 with -O1, integrated ELF assembly and verification, reuse reduced total relocatable bytes from 882,192 to 862,216 with 492 repeated uses. The .text total held at 669,950. For SQLite 3.46.1 with FTS5 and R*Tree, 525 reuses reduced the object from 5,037,016 to 5,015,544 bytes with 4,600,390 text bytes in each. This comparison measures object size only.
+
+## Dependency generation
+
+Store physical input paths in first-seen order and index them by their spelling. A logical name supplied by #line belongs in diagnostics only. A symlink and its target both belong in a rule even when #pragma once suppresses the second body. Retargeting the symlink could otherwise leave a stale object. Collecting paths costs expected linear time in the total path bytes and space proportional to the unique names. Skipped conditional groups add no dependencies.
+
+The lexer treats the literal operand of #include as one token. Defining a macro named stddef cannot change the path in <stddef.h>. A computed operand still passes through macro expansion. A multiline comment contributes one space without breaking a directive, while the physical line table preserves the next token's line and column.

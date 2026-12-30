@@ -55,3 +55,4 @@ set_tests_properties(integer_conversion PROPERTIES DEPENDS runtime SKIP_RETURN_C
 add_test(NAME pragmas COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/pragmas.py $<TARGET_FILE:ironc>)
 add_test(NAME process_runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/process.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(process_runtime PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
+add_test(NAME indexed_addressing COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/addressing.py $<TARGET_FILE:ironc>)

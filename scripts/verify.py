@@ -30,6 +30,7 @@ for index,stage in enumerate(stages):
     candidate=stage/'ironc'
     jobs.append((index,'pragmas',[sys.executable,root/'tests/pragmas.py',candidate]))
     jobs.append((index,'predefined',[sys.executable,root/'tests/predefined.py',candidate]))
+    jobs.append((index,'addressing',[sys.executable,root/'tests/addressing.py',candidate]))
     jobs.append((index,'conditions',[sys.executable,root/'tests/conditions.py',candidate]))
     jobs.append((index,'switches',[sys.executable,root/'tests/switches.py',candidate,ref]))
     jobs.append((index,'cx16',[sys.executable,root/'tests/cx16.py',candidate]))

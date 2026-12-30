@@ -616,6 +616,67 @@ static Inst *compare_branch(Inst *first, int *uses) {
     branch_flags(i->next, i->op, i->from->uns);
     return i->next;
 }
+// Consume only single-use intermediates adjacent to their users. No
+// object access can move across a store, a call or a control-flow edge.
+static Inst *scalar_read(Inst *address, int *uses) {
+    Inst *read = address->next;
+    if (!read || read->op != LOAD || read->x != address->dst || uses[address->dst / 8] != 1)
+        return NULL;
+    Type *t = read->type;
+    return !t->atomic && t->kind != RECORD && t->size <= 8 ? read : NULL;
+}
+static char *address_register(int slot, char *scratch) {
+    char *src = home(slot);
+    if (*src == '%')
+        return src;
+    line("  movq %s, %s", src, scratch);
+    return scratch;
+}
+static Inst *address_mode(Inst *first, int *uses) {
+    Inst *last;
+    char *address;
+    if (first->op == ADDR && first->sym->local) {
+        last = scalar_read(first, uses);
+        if (!last)
+            return NULL;
+        address = fmt("-%d(%%rbp)", first->sym->offset);
+    } else {
+        Inst *add = first;
+        int scale = 1, index = 0;
+        if (first->op == NUM && first->type->kind == INT) {
+            Inst *shift = first->next;
+            if (!shift || shift->op != SHL || shift->y != first->dst || uses[first->dst / 8] != 1 ||
+                shift->type->size != 8 || uses[shift->dst / 8] != 1)
+                return NULL;
+            long bits = normalize(first->type, first->val);
+            add = shift->next;
+            if (bits < 1 || bits > 3 || !add || add->y != shift->dst)
+                return NULL;
+            index = shift->x;
+            scale = 1 << bits;
+        }
+        if (add->op != '+' || add->type->size != 8 ||
+            (add->type->kind != PTR && add->type->kind != INT))
+            return NULL;
+        last = scalar_read(add, uses);
+        if (!last && !index)
+            return NULL;
+        char *base = address_register(add->x, "%rax");
+        char *offset = address_register(index ? index : add->y, "%rcx");
+        address = fmt("(%s,%s,%d)", base, offset, scale);
+        if (!last) {
+            line("  leaq %s, %%rax", address);
+            line("  movq %%rax, %s", home(add->dst));
+            return add;
+        }
+    }
+    line("  mov %s, %s", address, reg(last->type->size));
+    if (last->type->boolean)
+        line("  movzbq %%al, %%rax");
+    widen(last->type);
+    line("  movq %%rax, %s", home(last->dst));
+    return last;
+}
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
@@ -832,9 +893,11 @@ void assembly(Function *f) {
         mark_arena(&scratch);
         int *uses = opt ? operand_uses(f) : NULL;
         for (Inst *i = f->first; i; i = i->next) {
-            Inst *br = opt ? compare_branch(i, uses) : NULL;
-            if (br)
-                i = br;
+            Inst *last = opt ? compare_branch(i, uses) : NULL;
+            if (opt && !last)
+                last = address_mode(i, uses);
+            if (last)
+                i = last;
             else
                 instruction(i);
         }

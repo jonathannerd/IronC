@@ -19,7 +19,7 @@ from unicorn.x86_const import (UC_X86_INS_SYSCALL, UC_X86_REG_RAX, UC_X86_REG_RD
 # The full LZ4 high-compression test at -O0 exceeds the SQLite cap.
 LARGE_FILE_BUDGET = 4_000_000_000
 
-def emulate(file, arguments, budget=100_000_000, fs=None, env=None):
+def emulate(file, arguments, budget=100_000_000, fs=None, env=None, large_build=False, stats=None):
     image=file.read_bytes()
     if image[:7]!=b'\x7fELF\x02\x01\x01' or image[16:20]!=b'\x02\0>\0':
         raise ValueError('expected x86-64 ELF executable')
@@ -62,9 +62,11 @@ def emulate(file, arguments, budget=100_000_000, fs=None, env=None):
     status=None
     next_mapping=0x100000000
     mappings={}
+    mapped=0
+    max_bytes=(640 if large_build else 64)*1024*1024
     actions={}
     def syscall(uc,_):
-        nonlocal status,next_mapping
+        nonlocal status,next_mapping,mapped
         number=uc.reg_read(UC_X86_REG_RAX)
         arg=uc.reg_read(UC_X86_REG_RDI)
         if number in (60,231):
@@ -94,11 +96,15 @@ def emulate(file, arguments, budget=100_000_000, fs=None, env=None):
             opts=tuple(uc.reg_read(reg) for reg in (UC_X86_REG_RDX,UC_X86_REG_R10,UC_X86_REG_R8,UC_X86_REG_R9))
             if arg or opts!=(3,34,0xffffffffffffffff,0) or size%4096 or not size:
                 raise RuntimeError("expected private anonymous RW pages")
-            if sum(mappings.values())+size>64*1024*1024:
+            if mapped+size>max_bytes:
                 uc.reg_write(UC_X86_REG_RAX, -12)
                 return
             uc.mem_map(next_mapping,size,3)
             mappings[next_mapping]=size
+            mapped+=size
+            if stats is not None:
+                stats["maps"]=stats.get("maps",0)+1
+                stats["peak_bytes"]=max(mapped,stats.get("peak_bytes",0))
             uc.reg_write(UC_X86_REG_RAX,next_mapping)
             next_mapping+=size+4096
         elif number==11:
@@ -106,6 +112,7 @@ def emulate(file, arguments, budget=100_000_000, fs=None, env=None):
             if mappings.pop(arg,None)!=size:
                 raise RuntimeError("unexpected munmap")
             uc.mem_unmap(arg,size)
+            mapped-=size
             uc.reg_write(UC_X86_REG_RAX,0)
         elif number == 228:  # CLOCK_REALTIME and CLOCK_PROCESS_CPUTIME_ID
             if arg not in (0, 2):
@@ -130,12 +137,14 @@ def emulate(file, arguments, budget=100_000_000, fs=None, env=None):
     cpu.hook_add(UC_HOOK_INSN,syscall,None,1,0,UC_X86_INS_SYSCALL)
     # The large SQLite workload retains its instruction cap and gets a
     # separate wall-clock allowance for heavily loaded emulation hosts.
-    seconds = 90 if fs is not None else 180 if budget > 100_000_000 else 12
+    seconds = 600 if large_build else 90 if fs is not None else 180 if budget > 100_000_000 else 12
     cpu.emu_start(entry,0,timeout=seconds*1_000_000,count=budget)
     if status is None:
         if cpu.query(UC_QUERY_TIMEOUT):
             raise RuntimeError(f'{file.name} timed out after {seconds} seconds')
         raise RuntimeError(f'{file.name} stopped without exit (instruction cap {budget})')
+    if stats is not None:
+        stats["remaining"]=mapped
     return status
 
 if __name__=='__main__':

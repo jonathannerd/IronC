@@ -27,8 +27,9 @@ static int left;
 typedef struct Chunk Chunk;
 struct Chunk {
     Chunk *prev;
-    char *data;
+    int capacity;
 };
+_Static_assert(sizeof(Chunk) % 16 == 0, "arena header must preserve payload alignment");
 static Chunk *chunks;
 void mark_arena(ArenaMark *mark) {
     mark->chunk = chunks;
@@ -40,7 +41,6 @@ void rewind_arena(ArenaMark *mark) {
     while (chunks != mark->chunk) {
         Chunk *chunk = chunks;
         chunks = chunk->prev;
-        free(chunk->data);
         free(chunk);
     }
     pool = mark->pool;
@@ -65,15 +65,20 @@ void *alloc(int n) {
     if (!n)
         n = 16;
     if (left < n) {
-        left = n > 65536 ? n : 65536;
-        pool = calloc(1, left);
-        if (!pool)
-            fail("out of memory");
-        Chunk *chunk = malloc(sizeof(Chunk));
+        // A separate allocation for each link doubles the mapping count
+        // under the Linux runtime. Store it in front of the aligned bytes.
+        // Grow regular blocks geometrically. One large array must not
+        // permanently raise the block size for subsequent small objects.
+        int capacity = chunks ? chunks->capacity : 65536;
+        if (chunks && capacity < 1048576 && n <= capacity)
+            capacity *= 2;
+        left = n > capacity ? n : capacity;
+        Chunk *chunk = calloc(1, sizeof(Chunk) + left);
         if (!chunk)
             fail("out of memory");
         chunk->prev = chunks;
-        chunk->data = pool;
+        chunk->capacity = capacity;
+        pool = (char *)(chunk + 1);
         chunks = chunk;
     }
     void *p = pool;

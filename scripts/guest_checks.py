@@ -77,3 +77,26 @@ for epoch,expected in [("0", b"Jan  1 1970"), ("2147483648", b"Jan 19 2038"), ("
     else:
         assert rc==1 and b"SOURCE_DATE_EPOCH" in fs.stderr and result==b"original"
 print("ELF compiler SOURCE_DATE_EPOCH passed two dates and one rejection")
+
+# The freestanding driver must stage both outputs and release
+# every handle, including when replacing a pre-existing dependency file.
+dep_inputs={**headers,'src/a.c':b'#include "item.h"\n#include <stddef.h>\nint main(void){return ITEM;}\n',
+            'src/item.h':b'#pragma once\n#define ITEM 42\n'}
+expected=b'unit.o: src/a.c src/item.h\nsrc/item.h:\n'
+assert guest(compiler,['-MM','-MP','-MT','unit.o','-MF','rule.d','src/a.c'],
+             dep_inputs,'rule.d')==expected
+obj=guest(compiler,['-c','-O1','src/a.c','-o','unit.o'],dep_inputs,'unit.o')
+for previous in ({},{'unit.o':b'old object','unit.d':b'old rule'}):
+    fs=VirtualFiles({**dep_inputs,**previous})
+    rc=emulate(compiler,['ironc','-O1','-c','-MMD','-MP','src/a.c','-o','unit.o'],fs=fs)
+    assert not rc and not fs.stdout and not fs.stderr,(rc,fs.stderr)
+    assert not fs.fd and not fs.dirs
+    final=VirtualFiles({**dep_inputs,'unit.o':obj,'unit.d':expected})
+    assert fs.files==final.files,fs.files.keys()
+fs=VirtualFiles({**dep_inputs,'unit.o':b'old object','unit.d':b'old rule',
+                 'src/item.h':b'#define ITEM !!!\n'})
+before={k:bytes(v) for k,v in fs.files.items()}
+rc=emulate(compiler,['ironc','-c','-MD','src/a.c','-o','unit.o'],fs=fs)
+assert rc==1 and fs.stderr and not fs.stdout
+assert fs.files==before and not fs.fd and not fs.dirs
+print("ELF Make rules, fresh and replaced dependency pairs and failed compilation passed")

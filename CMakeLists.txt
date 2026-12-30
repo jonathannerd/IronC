@@ -70,3 +70,5 @@ add_test(NAME initializers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_
 add_test(NAME elf_common COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/common.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(elf_common PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME dependencies COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/dependencies.py $<TARGET_FILE:ironc>)
+add_test(NAME incremental_self_build COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/incremental.py ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(incremental_self_build PROPERTIES SKIP_RETURN_CODE 77)

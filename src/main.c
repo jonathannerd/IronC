@@ -106,8 +106,11 @@ typedef struct {
 } Dependencies;
 
 static int dependency_option(Dependencies *d, char *a, int *index, int argc, char **argv) {
-    if (!strcmp(a, "-M") || !strcmp(a, "-MM")) {
-        d->mode = 1;
+    if (!strcmp(a, "-M") || !strcmp(a, "-MM") || !strcmp(a, "-MD") || !strcmp(a, "-MMD")) {
+        int mode = a[strlen(a) - 1] == 'D' ? 2 : 1;
+        if (d->mode && d->mode != mode)
+            fail("incompatible dependency modes");
+        d->mode = mode;
         d->user_only = a[2] == 'M';
     } else if (!strcmp(a, "-MP"))
         d->phony = 1;
@@ -188,6 +191,52 @@ static int same_path(char *a, char *b) {
     free(x);
     free(y);
     return same;
+}
+
+static char *output_name(char *path) {
+    // A not-yet-created output has no realpath. Resolve its parent to
+    // catch "a.o" and "dir/../a.o" naming the same destination.
+    char *slash = strrchr(path, '/');
+    char *base = slash ? slash + 1 : path;
+    char *dir = slash ? (slash == path ? "/" : slice(path, slash - path)) : ".";
+    char *parent = realpath(dir, NULL);
+    char *name = fmt("%s/%s", parent ? parent : dir, base);
+    free(parent);
+    return name;
+}
+
+static char *dependency_name(char *dest) {
+    char *slash = strrchr(dest, '/');
+    char *base = slash ? slash + 1 : dest;
+    char *dot = strrchr(base, '.');
+    return fmt("%s.d", dot && dot != base ? slice(dest, dot - dest) : dest);
+}
+
+// Both files have been fully written and closed before this commit.
+// If installing the main result fails, restore the previous dependency
+// file. The backup is a unique regular file in the same directory.
+static void install_pair(char *obj, char *dest, char *dep, char *path) {
+    char *backup = temp(path);
+    int saved = rename(path, backup);
+#ifdef IRON_COMPILE_ONLY
+    int absent = saved == -ENOENT;
+#else
+    int absent = saved && errno == ENOENT;
+#endif
+    if (saved && !absent)
+        fail("cannot replace %s", path);
+    int installed = !rename(dep, path);
+    if (installed && !rename(obj, dest))
+        return;
+    if (!saved) {
+        if (rename(backup, path)) {
+            // Leave the original in place for recovery.
+            ntemp--;
+            fail("cannot restore %s, original saved at %s", path, backup);
+        }
+    } else if (installed && unlink(path))
+        fail("cannot remove incomplete output %s", path);
+    fail("cannot install %s", installed ? dest : path);
 }
 
 int main(int argc, char **argv) {
@@ -276,6 +325,11 @@ int main(int argc, char **argv) {
             dest = deps.file;
         if (dest && !strcmp(dest, "-"))
             dest = NULL;
+    } else if (deps.mode == 2) {
+        if (mode != 1 && mode != 3)
+            fail("-MD and -MMD require -c or -S");
+        if (deps.file && !strcmp(deps.file, "-"))
+            fail("dependency side output requires a file");
     } else if (!deps.mode && (deps.file || deps.count || deps.phony))
         fail("missing dependency generation option");
 #ifdef IRON_COMPILE_ONLY
@@ -324,6 +378,14 @@ int main(int argc, char **argv) {
         for (int i = 0; i < count; i++)
             if (same_path(input[i], dest))
                 fail("output matches input");
+    char *side = NULL;
+    if (deps.mode == 2) {
+        if (!deps.file)
+            deps.file = dependency_name(dest);
+        if (same_path(dest, deps.file) || !strcmp(output_name(dest), output_name(deps.file)))
+            fail("dependency output matches primary output");
+        side = temp(deps.file);
+    }
     char *final = NULL;
     if (dest) {
         char *slash = strrchr(dest, '/');
@@ -352,8 +414,17 @@ int main(int argc, char **argv) {
         Token *tokens = preprocess(file, deps.mode ? &files : NULL);
         if (dest)
             for (Dependency *f = files; f; f = f->next)
-                if (same_path(dest, f->path))
+                if (same_path(dest, f->path) || (side && same_path(deps.file, f->path)))
                     fail("output matches input %s", f->path);
+        if (side) {
+            FILE *dep = fopen(side, "w");
+            if (!dep)
+                fail("cannot open dependency output");
+            emit_dependencies(dep, &deps, files, dest);
+            int failed = ferror(dep);
+            if (fclose(dep) || failed)
+                fail("dependency write failed");
+        }
         out = path ? fopen(path, "w") : stdout;
         if (!out)
             fail("cannot open output");
@@ -409,7 +480,9 @@ int main(int argc, char **argv) {
         link[n] = NULL;
         run(link);
     }
-    if (final && rename(final, dest))
+    if (side)
+        install_pair(final, dest, side, deps.file);
+    else if (final && rename(final, dest))
         fail("cannot install %s", dest);
 #ifdef IRON_COMPILE_ONLY
     exit(0);

@@ -82,6 +82,27 @@ int main(void) {return FIRST + SECOND_VALUE + EXTRA + partner();}
     reject('-MM','-MFpeer.d','-o','out','src/peer.c')
     reject('-MM','src/unit.c','src/peer.c')
     print('Physical includes, aliases, quoted targets and ten preserved-output diagnostics passed')
+    compile_flags=['-c','-O1','-fintegrated-as','--verify-each',*flags]
+    run(cc,*compile_flags,'src/unit.c','-o','plain.o')
+    run(cc,*compile_flags,'-MMD','src/unit.c','-o','copy one.o')
+    assert (work/'copy one.o').read_bytes()==(work/'plain.o').read_bytes()
+    assert (work/'copy one.d').read_bytes()==b'copy\\ one.o: '+prerequisites+b'\n'
+    run(cc,*flags,'-S','-MD','-MFfull.d','-MT','asm','src/unit.c','-o','unit.s')
+    assert (work/'full.d').read_bytes()==full.replace(b'unit.o:',b'asm:',1)
+    run(cc,*compile_flags,'-MMD','-MF','full.d','-MQ','new target.o','src/unit.c','-o','plain.o')
+    assert (work/'full.d').read_bytes()==b'new\\ target.o: '+prerequisites+b'\n'
+    # Include a failure after committing the .d file. A directory cannot
+    # be replaced by the object, and the first rename must be rolled back.
+    (work/'blocked').mkdir()
+    for obj,dep in [('blocked','full.d'),('blocked','new.d'),('plain.o','blocked'),
+                    ('plain.o','src/nested.h'),('plain.o','src/unit.c'),
+                    ('plain.o','src/../plain.o'),('fresh.o','src/../fresh.o'),
+                    ('plain.o','absent/file.d')]:
+        reject(*compile_flags,'-MMD','-MF',dep,'src/unit.c','-o',obj)
+    reject(*compile_flags,'-MMD','-MFfull.d','src/invalid.c','-o','plain.o')
+    reject(*compile_flags,'-MM','-MD','src/unit.c')
+    reject('-MMD','src/peer.c')
+    print('Dependency side outputs matched standalone compilation, 11 pair failures preserved files')
     if make:
         (work/'Makefile').write_text('''all: program
 include unit.d peer.d
@@ -89,7 +110,7 @@ program: unit.o peer.o
 \t@"$(CC)" unit.o peer.o -o program
 unit.o peer.o:
 \t@echo "$@"
-\t@"$(CC)" -O1 --verify-each -fintegrated-as "-Iheader files" -DENABLED=1 -c src/$*.c -o "$@"
+\t@"$(CC)" -O1 --verify-each -fintegrated-as "-Iheader files" -DENABLED=1 -MMD -MP -c src/$*.c -o "$@"
 ''')
         def build(*args):
             return run(make,'-s','CC='+str(cc),*args,quiet=False).splitlines()
@@ -100,6 +121,12 @@ unit.o peer.o:
         assert build('-W','src/nested.h')==[b'unit.o']
         assert build('-W','header files/cost$#1.h')==[b'unit.o']
         assert build('-W','src/peer.h')==[b'peer.o']
+        (src/'peer.h').write_text('#include "later.h"\n')
+        (src/'later.h').write_text('#define VALUE 12\n')
+        assert build('-W','src/peer.h')==[b'peer.o']
+        assert b'src/later.h' in (work/'peer.d').read_bytes()
+        assert build('-W','src/later.h')==[b'peer.o']
+        assert build()==[]
         print('Make linked status 42, skipped a clean rebuild and rebuilt just the affected objects')
     else:
         print('Make execution unavailable')

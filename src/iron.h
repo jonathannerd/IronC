@@ -106,16 +106,17 @@ enum {
 struct Symbol {
     char *name;
     Type *type;
-    int offset, local, defined, internal, escapes;
+    int offset, local, defined, internal, escapes, reg;
     char *bytes;
     Reloc *relocs;
     Symbol *next, *param, *outer_vla;
-    int saved_stack, promotion, external_definition, tls, no_return;
+    int saved_stack, promotion, external_definition, tls, no_return, alignment;
     Token *inline_declaration;
     Symbol *owner;
 };
 struct Node {
     int op;
+    unsigned char reg_object, temporary_member;
     Type *type;
     Token *at;
     Node *a, *b, *c, *d, *next;

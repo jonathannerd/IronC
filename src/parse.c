@@ -534,6 +534,7 @@ static Type *suffix(Type *base) {
             p->symbol->name = p->name->s;
             p->symbol->type = p->type;
             p->symbol->local = 1;
+            p->symbol->reg = modifiers.reg;
             bind(p->name)->sym = p->symbol;
         }
         *tail = p;
@@ -624,6 +625,7 @@ static Node *num(long val, Type *t) {
 }
 static Node *var(Symbol *s) {
     Node *x = node(VAR, s->type, NULL, NULL);
+    x->reg_object = s->reg;
     x->sym = s;
     return x;
 }
@@ -646,6 +648,8 @@ static Node *cast(Node *x, Type *t) {
     return node(CAST, t, x, NULL);
 }
 static Node *decay(Node *x) {
+    if (x->reg_object && x->type->kind == ARRAY)
+        error(x->at, "register array cannot decay to a pointer");
     Type *t = decaytype(x->type);
     return t == x->type ? x : node(ADDR, t, x, NULL);
 }
@@ -684,7 +688,7 @@ static Node *deref(Node *x) {
     return node(DEREF, x->type->base, x, NULL);
 }
 static int lvalue(Node *x) {
-    return x->op == VAR || x->op == DEREF || x->op == LITERAL;
+    return !x->temporary_member && (x->op == VAR || x->op == DEREF || x->op == LITERAL);
 }
 static int has_const(Type *t) {
     if (t->ro)
@@ -1241,7 +1245,12 @@ static Field *field(Type *t, Token *name) {
 }
 static Node *offset_node(Node *base, Type *t, int offset) {
     Node *p = node(ADDR, ptr(base->type), base, NULL);
-    return deref(node('+', ptr(t), p, num(offset, tlong)));
+    Node *x = deref(node('+', ptr(t), p, num(offset, tlong)));
+    // A member inherits the value category and storage restrictions
+    // of its containing object despite the implicit address arithmetic.
+    x->reg_object = base->reg_object;
+    x->temporary_member = !lvalue(base);
+    return x;
 }
 static Node *postfix(Node *x) {
     for (;;) {
@@ -1460,11 +1469,17 @@ static Node *unary(void) {
         Type *t = typename_paren();
         if (is("{"))
             return postfix(literal(t));
-        return cast(decay(unary()), t);
+        Node *value = decay(unary());
+        if (t->kind == ARRAY || t->kind == FUNC || (t->kind == RECORD && !t->is_complex))
+            error(tok, "cast requires scalar or void type");
+        // An explicit cast never yields a C lvalue, even at equal types.
+        if (value->type == t && lvalue(value))
+            return node(CAST, t, value, NULL);
+        return cast(value, t);
     }
     if (take("&")) {
         Node *x = unary();
-        if (!lvalue(x) || x->type->bits)
+        if (!lvalue(x) || x->type->bits || x->reg_object)
             error(tok, "expected addressable lvalue");
         return node(ADDR, ptr(x->type), x, NULL);
     }
@@ -1862,7 +1877,8 @@ static void alias_type(Token *name, Type *t) {
 }
 // Lexical visibility ends at the closing brace. Objects and functions with
 // linkage must still resolve to the same symbol on a later declaration.
-static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext, int tls) {
+static Symbol *linked_symbol(Token *name, Type *t, Specifiers *d) {
+    int internal = d->internal, ext = d->ext, tls = d->tls;
     unsigned k = name_bucket(name->s);
     Binding *entry = linked[k];
     while (entry && strcmp(entry->name, name->s))
@@ -1889,6 +1905,18 @@ static Symbol *linked_symbol(Token *name, Type *t, int internal, int ext, int tl
     if ((t->kind == FUNC && s->type->unspecified && !t->unspecified) ||
         (t->kind == ARRAY && !s->type->len && t->len))
         s->type = t;
+    if (t->kind != FUNC) {
+        // Type compatibility ignores alignment. Keep the strongest valid
+        // requirement even if an earlier declaration supplied the bound.
+        if (d->has_alignment) {
+            if ((s->alignment || s->defined) && s->alignment != t->align)
+                error(name, "inconsistent alignment of %s", name->s);
+            s->alignment = t->align;
+        } else if (s->alignment && (!ext || is("=")))
+            error(name, "missing alignment on definition of %s", name->s);
+        if (s->alignment > s->type->align)
+            s->type = aligned_type(s->type, s->alignment);
+    }
     return s;
 }
 // Store a byte extent per dynamic dimension. Evaluate each bound once,
@@ -1930,7 +1958,7 @@ static Node *declaration(void) {
     Node *x = node(BLOCK, tvoid, NULL, NULL);
     if (d.tls && !internal && !ext)
         error(tok, "block thread storage requires static or extern");
-    if (d.tag && !d.inlined && !d.tls && !d.no_return && take(";"))
+    if (d.tag && !d.alias && !d.inlined && !d.tls && !d.no_return && take(";"))
         return x;
     Node **tail = &x->a;
     do {
@@ -1969,7 +1997,7 @@ static Node *declaration(void) {
         } else if (ext || t->kind == FUNC) {
             if (internal || is("="))
                 error(name, "invalid block linkage declaration");
-            Symbol *s = linked_symbol(name, t, 0, 1, d.tls);
+            Symbol *s = linked_symbol(name, t, &d);
             if (d.no_return)
                 s->no_return = 1;
             if (d.inlined)
@@ -1990,6 +2018,7 @@ static Node *declaration(void) {
                 error(name, "incomplete static local");
         } else {
             Symbol *s = bind_local(name, t, NULL);
+            s->reg = d.reg;
             if (t->bound) {
                 if (is("="))
                     error(tok, "variable length array cannot have an initializer");
@@ -2297,10 +2326,10 @@ Function *parse(Token *tokens) {
         }
         Specifiers d = {0};
         Type *base = declaration_type(&d);
-        int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
+        int ext = d.ext, alias = d.alias, align = d.align;
         if (d.reg || d.automatic)
             error(tok, "invalid storage class at file scope");
-        if (!d.inlined && !d.tls && !d.no_return && take(";"))
+        if (d.tag && !d.alias && !d.inlined && !d.tls && !d.no_return && take(";"))
             continue;
         int definition = 0;
         do {
@@ -2315,7 +2344,7 @@ Function *parse(Token *tokens) {
             }
             if (t->kind == VOID)
                 error(name, "object has void type");
-            Symbol *s = linked_symbol(name, t, internal, ext, d.tls);
+            Symbol *s = linked_symbol(name, t, &d);
             if (t->kind != FUNC) {
                 if (!ext)
                     s->defined = 1;
@@ -2402,7 +2431,7 @@ Function *parse(Token *tokens) {
             continue;
         if (s->type->kind != ARRAY || s->internal || s->bytes)
             error(tok, "incomplete definition of %s", s->name);
-        s->type = array(s->type->base, 1);
+        s->type = aligned_type(array(s->type->base, 1), s->alignment);
     }
     return result;
 }

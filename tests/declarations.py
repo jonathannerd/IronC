@@ -22,6 +22,16 @@ for j,(canonical,spelling) in enumerate(spellings):
     source.append(f'_Static_assert(_Generic((T{j} *)0, {canonical} *: 1, default: 0), "T{j}");')
 source.append('''
 #include <stddef.h>
+extern int first_global;
+_Alignas(16) int first_global;
+extern int another[4];
+_Alignas(16) int another[];
+extern int another[];
+static int access(register int *p) {
+    register struct {int x; int *ptr;} r = {40,p};
+    int *q = &*r.ptr;
+    return r.x + *q;
+}
 struct Later;
 static struct Later (*forward);
 struct Later {int value;};
@@ -53,7 +63,9 @@ static int inspect(int n) {
     Sequence a={42}, b={6,7,8};
     int (v[2])[n++];
     v[1][2]=40;
-    return n!=4 || sizeof(v)!=24 || v[1][2]!=40 || sizeof(a)!=4 || sizeof(b)!=12 ||
+    another[3]=2;
+    return access(&another[3])!=42 || (unsigned long)&first_global%16 ||
+        (unsigned long)another%16 || sizeof(another)!=16 || n!=4 || sizeof(v)!=24 || v[1][2]!=40 || sizeof(a)!=4 || sizeof(b)!=12 ||
         b[1]!=7 || invoke(twice,grid[2][1])!=10 || two[1]!=5 || (unsigned long)&c%8 || (unsigned long)&x%4 ||
         sizeof(*top.next)!=sizeof(top) || top.next->tail!=42;
 }
@@ -97,6 +109,15 @@ cases += ['_Alignas(void) int x;', '_Alignas(int[]) int x;', '_Alignas(int(void)
 
 cases += ['typedef int A[]; A x={1}; _Static_assert(sizeof(A)==4,"complete");',
           'int (bad[3])(void);', 'struct F; struct F (invalid[2]);', 'void (invalid[2]);']
+
+cases += ['int;', 'typedef struct S;', 'int f(void){typedef struct T;return 0;}',
+          'int f(register int x){return *&x;}', 'int f(void){register int x=1;return *&x;}',
+          'int f(void){register struct {int a;} x={1};return *&x.a;}',
+          'int f(void){register int a[1]={1};return a[0];}', 'int f(int x){return *&(int)x;}',
+          'int f(int x){(int)x=2;return x;}', 'struct T{int a;}; struct T g(void); int *f(void){return &g().a;}',
+          'struct T{int a;}; struct T g(void); void f(void){g().a=2;}',
+          '_Alignas(8) extern int x; int x;', '_Alignas(8) int a; _Alignas(16) extern int a;',
+          '_Alignas(0) extern int a; int a;', 'int x=0; _Alignas(16) extern int x;']
 
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)

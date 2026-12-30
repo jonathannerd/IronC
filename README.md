@@ -22,6 +22,10 @@ Supply one or more .c, .o or .a files to link, or one .c file for a compile-only
 | Option | Result |
 |---|---|
 | `-E` | Preprocessed tokens with spaces for inspection |
+| `-Dname=value`, `-Uname` | Define or remove macros in command-line order. Omit `=value` to define a macro as 1. |
+| `-iquote dir`, `-I dir`, `-isystem dir` | Search quoted-only, ordinary and system paths in that order. Quoted names start in the including file's directory. |
+| `-nostdinc` | Omit the bundled include directory. Explicit directories still apply. |
+| `-imacros file`, `-include file` | Read macro-only files, then forced headers for each source file. Both groups follow command-line macro definitions and start lookup in the working directory. |
 | `-M`, `-MM` | Print a Make rule after preprocessing. The second form omits system headers. |
 | `-MD`, `-MMD` | Also write a dependency file when compiling with `-c` or `-S`. The second form omits system headers. |
 | `-MF path`, `-MT text`, `-MQ name`, `-MP` | Choose the rule file, add a literal or Make-quoted target, or add empty rules for headers. |

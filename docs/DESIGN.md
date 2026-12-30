@@ -241,3 +241,9 @@ Using the same 16 compiler units at 7bd7db0 with -O1, integrated ELF assembly an
 Store physical input paths in first-seen order and index them by their spelling. A logical name supplied by #line belongs in diagnostics only. A symlink and its target both belong in a rule even when #pragma once suppresses the second body. Retargeting the symlink could otherwise leave a stale object. Collecting paths costs expected linear time in the total path bytes and space proportional to the unique names. Skipped conditional groups add no dependencies.
 
 The lexer treats the literal operand of #include as one token. Defining a macro named stddef cannot change the path in <stddef.h>. A computed operand still passes through macro expansion. A multiline comment contributes one space without breaking a directive, while the physical line table preserves the next token's line and column.
+
+## Rescanning across a macro boundary
+
+With `#define X Y` and `#define Y(x) X + x`, the input `X(35)` first produces `Y(35)`. The Y token carries a suppression for X. The closing parenthesis came from the caller and carries none. Intersect the suppression sets at both ends and add Y while rescanning its body. Now X can expand to Y, giving `Y + 35`. Carrying every suppression from the name left a spurious X in the result. Pasted tokens likewise inherit only the suppressions common to both operands.
+
+The sets are immutable linked lists. Most tokens share the entire list of their invocation. Lookup is linear in the number of suppressed macros and the worst-case cost to intersect two lists is the product of their lengths. tests/rescan.c covers the boundary above, self-reference, mutual recursion, token pasting and matching redefinitions.

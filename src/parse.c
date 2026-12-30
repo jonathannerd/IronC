@@ -654,7 +654,19 @@ static Node *decay(Node *x) {
     return t == x->type ? x : node(ADDR, t, x, NULL);
 }
 static Type *promote(Type *t) {
-    return t->kind == INT && (t->size < 4 || (t->bits && t->bits < 32)) ? tint : t;
+    if (t->kind != INT)
+        return t;
+    if (t->size < 4 || (t->bits && t->bits < 32))
+        return tint;
+    if (!t->bits)
+        return t;
+    if (t->bits == 32)
+        return t->uns ? tuint : tint;
+    // Extended bit-fields keep their declared rank above int width,
+    // but arithmetic results are ordinary integers, not bit-fields.
+    if (t->flavor == 2)
+        return t->uns ? tull : tll;
+    return t->uns ? tulong : tlong;
 }
 static Type *common(Type *a, Type *b) {
     if (a->is_complex || b->is_complex)
@@ -1182,10 +1194,13 @@ static Type *record(void) {
             if (take(":")) {
                 if (field.has_alignment || ft->atomic)
                     error(tok, "invalid bit-field type or alignment");
-                if (ft->kind != INT || (ft->size != 4 && !ft->boolean))
-                    error(tok, "unsupported bit-field base");
+                if (ft->kind != INT)
+                    error(tok, "expected integer bit-field base");
                 int unit = ft->size * 8;
-                long width = constant_expr(expr(2));
+                Node *count = expr(2);
+                if (count->type->kind != INT)
+                    error(tok, "expected integer bit-field width");
+                long width = constant_expr(count);
                 if (width < 0 || width > (ft->boolean ? 1 : unit) || (!width && id))
                     error(tok, "invalid bit-field width");
                 if (un)
@@ -1838,7 +1853,7 @@ static void static_init(Symbol *s) {
                 unsigned long old = 0;
                 for (int j = 0; j < i->type->size; j++)
                     old |= (unsigned long)(unsigned char)s->bytes[i->offset + j] << (8 * j);
-                unsigned long mask = ((1UL << i->type->bits) - 1) << i->type->shift;
+                unsigned long mask = field_mask(i->type);
                 v = (old & ~mask) | ((v << i->type->shift) & mask);
             }
             for (int j = 0; j < i->type->size; j++)

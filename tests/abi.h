@@ -74,3 +74,18 @@ typedef struct {
     int a, b;
 } AtomPair;
 AtomPair change_pair(_Atomic(AtomPair) *shared, AtomPair next);
+
+typedef struct {
+    unsigned char a : 3;
+    signed short b : 9;
+    unsigned long long c : 42;
+    unsigned long d : 10;
+    double z;
+} BitPair;
+typedef struct {
+    signed long long a : 64;
+    unsigned long long b : 64;
+    unsigned short c : 16;
+} BitStack;
+BitPair alter_bits(BitPair value);
+BitStack alter_stack(BitStack value);

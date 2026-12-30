@@ -184,6 +184,7 @@ Token *tokenize(char *name, char *p);
 Token *preprocess(char *file);
 void option(char *s, char *arg);
 Function *parse(Token *tokens);
+unsigned long field_mask(Type *t);
 long normalize(Type *t, unsigned long x);
 int evaluate(int op, Type *from, long a, long b, long *result);
 typedef struct {

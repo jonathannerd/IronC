@@ -109,7 +109,7 @@ static Type *storage(Type *t) {
     return word;
 }
 static int store_bits(Type *t, int addr_id, int val) {
-    unsigned long mask = ((1UL << t->bits) - 1) << t->shift;
+    unsigned long mask = field_mask(t);
     int raw = value(LOAD, storage(t), addr_id, 0)->dst;
     int keep = word_op('&', raw, constant(tulong, ~mask), tulong);
     int put = word_op(SHL, val, constant(tint, t->shift), tulong);

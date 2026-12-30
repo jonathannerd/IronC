@@ -93,5 +93,15 @@ int main(void) {
     AtomPair updated = shared;
     if (previous.a != 17 || previous.b != 42 || updated.a != -11 || updated.b != 73)
         return 24;
+    BitPair bp = {5, -201, 0x3000000000fULL, 999, 3.125};
+    BitPair br = alter_bits(bp);
+    if (br.a != 2 || br.b != -212 || br.c != 0x30000000073ULL || br.d != 1000 || br.z != 6.25 ||
+        bp.b != -201 || bp.d != 999)
+        return 25;
+    BitStack bs = {-9000000000000000000LL, 0xffffffffffffffffULL, 65535};
+    BitStack changed = alter_stack(bs);
+    if (changed.a != -8999999999999999958LL || changed.b != 0x00ff00ff00ff00ffULL ||
+        changed.c != 65534 || bs.c != 65535)
+        return 26;
     return 0;
 }

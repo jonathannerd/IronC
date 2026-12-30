@@ -142,3 +142,18 @@ int (*get_increment(void))(int) {
 AtomPair change_pair(_Atomic(AtomPair) *shared, AtomPair next) {
     return atomic_exchange(shared, next);
 }
+
+BitPair alter_bits(BitPair value) {
+    value.a ^= 7;
+    value.b -= 11;
+    value.c += 100;
+    value.d++;
+    value.z *= 2;
+    return value;
+}
+BitStack alter_stack(BitStack value) {
+    value.a += 42;
+    value.b ^= 0xff00ff00ff00ff00ULL;
+    value.c--;
+    return value;
+}

@@ -1,4 +1,9 @@
 #include "iron.h"
+// A field may use the whole 64-bit allocation unit. Start with all bits
+// set so even a full-width mask never shifts by the word size.
+unsigned long field_mask(Type *t) {
+    return (~0UL >> (64 - t->bits)) << t->shift;
+}
 // Arithmetic is performed on unsigned bits, then normalized to target width.
 long normalize(Type *t, unsigned long x) {
     if (t->boolean)

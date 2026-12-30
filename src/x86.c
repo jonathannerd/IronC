@@ -859,6 +859,23 @@ static int zero_data(Symbol *s) {
             return 0;
     return 1;
 }
+// Emit each byte and relocation once. Coalesce holes in sparse tables
+// instead of expanding every zero into a separate assembly directive.
+static void data_bytes(char *bytes, int begin, int end) {
+    while (begin < end) {
+        if (!bytes[begin]) {
+            int start = begin++;
+            while (begin < end && !bytes[begin])
+                begin++;
+            line("  .zero %d", begin - start);
+        } else {
+            fprintf(out, "  .byte %d", (unsigned char)bytes[begin++]);
+            for (int n = 1; n < 16 && begin < end && bytes[begin]; n++)
+                fprintf(out, ",%d", (unsigned char)bytes[begin++]);
+            fputc('\n', out);
+        }
+    }
+}
 void assembly(Function *f) {
     enum { REGULAR, THREAD, ZERO_FILL };
     int section = REGULAR;
@@ -878,19 +895,17 @@ void assembly(Function *f) {
             line(".globl %s", mangle(s));
         line(".balign %d", s->type->align);
         line("%s:", mangle(s));
-        if (!zero) {
-            for (int j = 0; j < s->type->size; j++) {
-                Reloc *r = s->relocs;
-                while (r && r->offset != j)
-                    r = r->next;
-                if (r) {
-                    line("  .quad %s%+ld", mangle(r->sym), r->addend);
-                    j += 7;
-                } else
-                    line("  .byte %d", (unsigned char)s->bytes[j]);
-            }
-        } else
+        if (zero) {
             line("  .zero %d", s->type->size);
+            continue;
+        }
+        int start = 0;
+        for (Reloc *r = s->relocs; r; r = r->next) {
+            data_bytes(s->bytes, start, r->offset);
+            line("  .quad %s%+ld", mangle(r->sym), r->addend);
+            start = r->offset + 8;
+        }
+        data_bytes(s->bytes, start, s->type->size);
     }
     line(".text");
     for (; f; f = f->next) {

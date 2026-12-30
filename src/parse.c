@@ -1686,7 +1686,7 @@ static Node *test(void) {
 typedef struct Init Init;
 struct Init {
     Type *type;
-    int offset;
+    int offset, end;
     Node *value;
     Init *next;
 };
@@ -1694,6 +1694,7 @@ static Init *leaf(Init *tail, Type *t, int offset, Node *value) {
     Init *i = alloc(sizeof(Init));
     i->type = t;
     i->offset = offset;
+    i->end = offset + t->size > tail->end ? offset + t->size : tail->end;
     i->value = value;
     tail->next = i;
     return i;
@@ -1760,6 +1761,10 @@ static Init *designated(Init *tail, Type *t, int off) {
         }
     }
     need("=");
+    // A replacement list starts a fresh aggregate, including zeroes for
+    // all omitted children. A leaf designator preserves its siblings.
+    if (off < tail->end && (t->kind == ARRAY || (t->kind == RECORD && !t->is_complex)))
+        tail = leaf(tail, t, off, NULL);
     return element(tail, t, off, NULL);
 }
 static Init *initializer(Init *tail, Type *t, int off) {
@@ -1867,9 +1872,24 @@ static void static_init(Symbol *s) {
     initializer(&head, s->type, 0);
     s->defined = 1;
     s->bytes = alloc(s->type->size);
+    Reloc **cursor = &s->relocs;
+    int previous = 0;
     for (Init *i = head.next; i; i = i->next) {
         if (i->offset < 0 || i->type->size > s->type->size - i->offset)
             error(tok, "invalid static initializer");
+        // Maintain an ordered list of surviving addresses. A later write
+        // can replace an address with data, another address or null.
+        if (i->offset < previous)
+            cursor = &s->relocs;
+        previous = i->offset;
+        while (*cursor && (*cursor)->offset + 8 <= i->offset)
+            cursor = &(*cursor)->next;
+        while (*cursor && (*cursor)->offset < i->offset + i->type->size)
+            *cursor = (*cursor)->next;
+        if (!i->value) {
+            memset(s->bytes + i->offset, 0, i->type->size);
+            continue;
+        }
         if (i->type->is_complex) {
             store_complex(i->value, s->bytes + i->offset);
             continue;
@@ -1890,8 +1910,8 @@ static void static_init(Symbol *s) {
             r->offset = i->offset;
             r->addend = v;
             r->sym = sym;
-            r->next = s->relocs;
-            s->relocs = r;
+            r->next = *cursor;
+            *cursor = r;
         } else {
             if (i->type->bits) {
                 unsigned long old = 0;
@@ -1922,7 +1942,7 @@ static Node *auto_init(Symbol *s) {
         Node *dst = var(s);
         if (i->type != t || i->offset)
             dst = offset_node(dst, i->type, i->offset);
-        *tail = node('=', i->type, dst, i->value);
+        *tail = node(i->value ? '=' : ZERO, i->type, dst, i->value);
         tail = &(*tail)->next;
     }
     return x;

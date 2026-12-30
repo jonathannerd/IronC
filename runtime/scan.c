@@ -1,10 +1,12 @@
 // Narrow C-locale formatted input. A one-byte lookahead suffices even
 // for non-seekable streams. Leave the first unmatched byte for the caller.
 #include <ctype.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 
 enum { EMPTY = -2, BYTE = -2, SHORT = -1, LONG = 1, LLONG = 2, EXTENDED = 3 };
 typedef struct {
@@ -255,7 +257,7 @@ static int scan(Input *in, const char *fmt, va_list ap) {
                 return assignments;
             width = 10 * width + d;
         }
-        int length = 0;
+        int length = 0, wide = *fmt == 'l';
         if (*fmt == 'h' || *fmt == 'l') {
             int c = *fmt++;
             length = c == 'h' ? SHORT : LONG;
@@ -287,7 +289,7 @@ static int scan(Input *in, const char *fmt, va_list ap) {
             in->left = width;
         if (spec == 's' || spec == 'c' || spec == '[') {
             unsigned char table[256];
-            if (length)
+            if (length && !(wide && length == LONG))
                 break;
             if (spec == '[') {
                 fmt = scanset(fmt, table);
@@ -296,12 +298,22 @@ static int scan(Input *in, const char *fmt, va_list ap) {
             }
             if (spec == 'c' && !width)
                 in->left = 1;
-            char *dst = skip ? NULL : va_arg(ap, char *);
+            char *dst = skip || wide ? NULL : va_arg(ap, char *);
+            wchar_t *wdst = skip || !wide ? NULL : va_arg(ap, wchar_t *);
             size_t n = 0;
             for (;;) {
                 int c = peek(in);
                 if (c == EOF || (spec == 's' && isspace(c)) || (spec == '[' && !table[c]))
                     break;
+                if (wide) {
+                    wint_t wc = btowc(c);
+                    if (wc == WEOF) {
+                        errno = EILSEQ;
+                        return completed ? assignments : EOF;
+                    }
+                    if (wdst)
+                        wdst[n] = wc;
+                }
                 if (dst)
                     dst[n] = c;
                 n++;
@@ -313,6 +325,8 @@ static int scan(Input *in, const char *fmt, va_list ap) {
                 break;
             if (dst && spec != 'c')
                 dst[n] = 0;
+            if (wdst && spec != 'c')
+                wdst[n] = 0;
         } else if (strchr("aAeEfFgG", spec) && (!length || length == LONG || length == EXTENDED)) {
             if (!real(in, length, skip, ap))
                 break;

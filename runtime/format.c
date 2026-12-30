@@ -1,9 +1,11 @@
 // A freestanding subset for diagnostics and simple data output.
-// C locale only. No wide characters or positional arguments.
+// C locale only. No positional arguments.
+#include <errno.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
+#include <wchar.h>
 
 #include "files.h"
 static FILE standard[3] = {{0}, {.fd = 1, .writable = 1}, {.fd = 2, .writable = 1}};
@@ -297,6 +299,12 @@ static void print_real(Output *p, Format *f, int code, int ext, va_list ap) {
         repeat(p, ' ', padding);
 }
 
+static int encoding_error(Output *p) {
+    if (p->stream)
+        flush(p);
+    errno = EILSEQ;
+    return -1;
+}
 static int format(Output *p, const char *s, va_list ap) {
     while (*s && !p->failed) {
         if (*s != '%') {
@@ -350,7 +358,7 @@ static int format(Output *p, const char *s, va_list ap) {
                     return -1;
             }
         }
-        int length = 0;
+        int length = 0, wide = *s == 'l';
         if (*s == 'L') {
             length = 3;
             s++;
@@ -373,6 +381,7 @@ static int format(Output *p, const char *s, va_list ap) {
             }
         }
         char code = *s++;
+        wide = wide && length == 1;
         if (!code)
             return -1;
         if (strchr("efgEFGaA", code)) {
@@ -381,23 +390,46 @@ static int format(Output *p, const char *s, va_list ap) {
             f.width = width;
             f.precision = precision;
             print_real(p, &f, code, length == 3, ap);
-        } else if (code == 's' && !length) {
-            const char *t = va_arg(ap, const char *);
-            int n = 0;
-            while ((precision < 0 || n < precision) && t[n])
+        } else if (code == 's' && (!length || wide)) {
+            const char *t = wide ? NULL : va_arg(ap, const char *);
+            const wchar_t *w = wide ? va_arg(ap, const wchar_t *) : NULL;
+            // Precision limits output bytes, one per character in the C
+            // locale. Never inspect a code unit beyond the precision.
+            long n = 0;
+            while ((precision < 0 || n < precision) && (wide ? w[n] : t[n])) {
+                if (wide && wctob(w[n]) == EOF)
+                    return encoding_error(p);
                 n++;
+            }
             if (!left)
                 repeat(p, ' ', width - n);
-            for (int i = 0; i < n; i++)
-                add(p, t[i]);
+            for (long i = 0; i < n; i++)
+                add(p, wide ? (char)w[i] : t[i]);
             if (left)
                 repeat(p, ' ', width - n);
-        } else if (code == 'c' && !length) {
+        } else if (code == 'c' && (!length || wide)) {
+            int c = wide ? wctob(va_arg(ap, wint_t)) : va_arg(ap, int);
+            if (wide && c == EOF)
+                return encoding_error(p);
             if (!left)
                 repeat(p, ' ', width - 1);
-            add(p, va_arg(ap, int));
+            add(p, c);
             if (left)
                 repeat(p, ' ', width - 1);
+        } else if (code == 'n') {
+            if (length == 3 || width || precision >= 0 || left || f.plus || f.zero || f.space ||
+                f.alt)
+                return -1;
+            if (length == -2)
+                *va_arg(ap, signed char *) = p->count;
+            else if (length == -1)
+                *va_arg(ap, short *) = p->count;
+            else if (length == 1)
+                *va_arg(ap, long *) = p->count;
+            else if (length == 2)
+                *va_arg(ap, long long *) = p->count;
+            else
+                *va_arg(ap, int *) = p->count;
         } else {
             if (length == 3)
                 return -1;

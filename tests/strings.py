@@ -35,9 +35,10 @@ def compare(actual):
 
 with tempfile.TemporaryDirectory(dir=build) as folder:
     work = Path(folder)
-    for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12), ('multibyte',0)):
+    for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12),
+                      ('multibyte',0), ('wide_format',4)):
         source=root/'tests'/(name+'.c')
-        reporting = ['-DREPORT'] if name=='wide_class' else []
+        reporting = ['-DREPORT'] if name in ('wide_class','wide_format') else []
         run(ref,'-std=c17','-fno-builtin',*reporting,source,'-o','reference')
         expected=run(work/'reference',output=True)
         assert len(expected)==size
@@ -55,10 +56,19 @@ with tempfile.TemporaryDirectory(dir=build) as folder:
                 assert row==(mask,ord(c.upper()),ord(c.lower())),(i,row)
         for opt in ('-O0','-O1'):
             flags=[cc,'--verify-each','-fintegrated-as',opt,*reporting,source]
-            host=[] if name in ('wide_class','multibyte') else [root/'runtime/string.c']
-            target={'wide_class':['-DTARGET_ASCII'], 'multibyte':['-DTEST_UCHAR']}.get(name,[])
+            host=[root/'runtime/string.c'] if name.startswith('string_') else []
+            target={'wide_class':['-DTARGET_ASCII'], 'multibyte':['-DTEST_UCHAR'],
+                    'wide_format':['-DTEST_ASCII']}.get(name,[])
             run(*flags,*host,'-o','host')
             compare(run(work/'host',output=True))
             run(*flags,*target,'--linux-static','--ld='+str(build/'iron-ld'),build/'libiron.a','-o','linux')
-            compare(run(*prefix,work/'linux',output=True))
+            elf=run(*prefix,work/'linux',output=True)
+            if name=='wide_format':
+                # Darwin reports 16 after the wide scanset in this example.
+                # Both readers leave 'c' next, after 13 actual input bytes.
+                assert elf==struct.pack('<i',13),elf
+                print(opt,'wide formatting passed, hosted reference and ELF counts',
+                      struct.unpack('<i',expected)[0],13)
+                continue
+            compare(elf)
             print(opt,name,len(expected),'bytes matched hosted and ELF with platform reference')

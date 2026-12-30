@@ -668,6 +668,9 @@ static Type *promote(Type *t) {
         return t->uns ? tull : tll;
     return t->uns ? tulong : tlong;
 }
+static Type *default_argument(Type *t) {
+    return t->kind == REAL && t->size == 4 ? tdouble : promote(t);
+}
 static Type *common(Type *a, Type *b) {
     if (a->is_complex || b->is_complex)
         return complex_type(common(a->is_complex ? a->base : a, b->is_complex ? b->base : b));
@@ -740,6 +743,13 @@ static int same_declaration(Type *a, Type *b) {
 static int compatible_pointees(Type *a, Type *b) {
     return a->atomic == b->atomic && compatible(a, b);
 }
+static int void_null(Node *x) {
+    return x->op == CAST && x->type->kind == PTR && x->type->base == tvoid &&
+           x->a->type->kind == INT && fixed_bound(x->a) && !constant_expr(x->a);
+}
+static int object_void_pair(Type *a, Type *b) {
+    return (a->kind == VOID && b->kind != FUNC) || (b->kind == VOID && a->kind != FUNC);
+}
 static Node *binary(int op, Node *a, Node *b) {
     a = decay(a);
     b = decay(b);
@@ -778,7 +788,7 @@ static Node *binary(int op, Node *a, Node *b) {
         int equality = op == EQ || op == NE;
         if (u->kind == PTR && v->kind == PTR) {
             if (!compatible_pointees(u->base, v->base) &&
-                !(equality && (u->base->kind == VOID || v->base->kind == VOID)))
+                !(equality && (object_void_pair(u->base, v->base) || void_null(a) || void_null(b))))
                 error(tok, "incompatible pointers in comparison");
             if (!equality && u->base->kind == FUNC)
                 error(tok, "ordered function pointer comparison");
@@ -827,8 +837,17 @@ static int compatible(Type *a, Type *b) {
     if (a->kind == FUNC) {
         if (!compatible(a->base, b->base))
             return 0;
-        if (a->unspecified || b->unspecified)
+        if (a->unspecified || b->unspecified) {
+            // A call without a prototype applies the default promotions.
+            // A later prototype must accept precisely that ABI.
+            Type *prototype = a->unspecified ? b : a;
+            if (prototype->variadic)
+                return 0;
+            for (Param *p = prototype->params; p; p = p->next)
+                if (default_argument(p->type) != p->type)
+                    return 0;
             return 1;
+        }
         if (a->variadic != b->variadic)
             return 0;
         Param *p = a->params, *q = b->params;
@@ -849,7 +868,7 @@ static Node *convert(Node *x, Type *t) {
         Type *a = t->base, *b = from->base;
         if ((!a->ro && b->ro) || (!a->vol && b->vol) || (!a->restricted && b->restricted))
             error(tok, "conversion discards qualifiers");
-        if (a->kind != VOID && b->kind != VOID && !compatible_pointees(a, b))
+        if (!object_void_pair(a, b) && !compatible_pointees(a, b) && !void_null(x))
             error(tok, "incompatible pointer types");
     } else if (t->kind == PTR) {
         if (from->kind != INT || constant_expr(x) != 0)
@@ -1285,10 +1304,7 @@ static Node *postfix(Node *x) {
                     Node *arg = decay(expr(2));
                     if (!p && !ft->variadic && !ft->unspecified)
                         error(tok, "too many arguments");
-                    *tail = convert(arg, p ? p->type
-                                         : arg->type->kind == REAL && arg->type->size == 4
-                                             ? tdouble
-                                             : promote(arg->type));
+                    *tail = convert(arg, p ? p->type : default_argument(arg->type));
                     tail = &(*tail)->next;
                     if (p)
                         p = p->next;
@@ -1542,10 +1558,6 @@ static Node *scalar_condition(Node *x) {
         error(x->at, "expected scalar condition");
     return x;
 }
-static int void_null(Node *x) {
-    return x->op == CAST && x->type->kind == PTR && x->type->base->kind == VOID &&
-           x->a->op == NUM && !x->a->val;
-}
 static Type *conditional_type(Node *a, Node *b) {
     Type *u = a->type, *v = b->type;
     if (u->kind == VOID || v->kind == VOID) {
@@ -1559,9 +1571,9 @@ static Type *conditional_type(Node *a, Node *b) {
         if (void_null(b))
             return u;
         Type *p = u->base, *q = v->base;
-        if (!compatible_pointees(p, q) && p->kind != VOID && q->kind != VOID)
+        if (!compatible_pointees(p, q) && !object_void_pair(p, q))
             error(tok, "incompatible conditional pointers");
-        Type *base = q->kind == VOID ? q : p;
+        Type *base = q->kind == VOID || (p->kind == FUNC && p->unspecified) ? q : p;
         if (base->kind != VOID && (p->restricted || q->restricted))
             base = restrict_pointer(base);
         return ptr(qualify(base, p->ro || q->ro, p->vol || q->vol));
@@ -1910,6 +1922,9 @@ static Symbol *linked_symbol(Token *name, Type *t, Specifiers *d) {
     Symbol *s = entry->sym;
     if (s->tls != tls || !same_declaration(s->type, t))
         error(name, "conflicting declaration of %s", name->s);
+    if (t->kind == FUNC && ((t->unspecified && is("{") && s->type->params) ||
+                            (s->type->unspecified && s->defined && t->params)))
+        error(name, "empty parameter list in definition of %s conflicts with prototype", name->s);
     if ((internal && !s->internal) || (s->internal && !internal && !ext && t->kind != FUNC))
         error(name, "conflicting linkage of %s", name->s);
     Binding *b = lookup(name->s);
@@ -2380,6 +2395,8 @@ Function *parse(Token *tokens) {
                 continue;
             if (s->defined)
                 error(name, "function redefinition");
+            if (t->unspecified && !s->type->unspecified)
+                t = s->type;
             s->type = t;
             s->defined = definition = 1;
             fn = alloc(sizeof(Function));

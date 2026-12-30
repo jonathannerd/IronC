@@ -76,11 +76,17 @@ static Line data = {40, 2};
 static Line *row(Nothing) {return &data;}
 static int answer(Nothing) {return (*row())[0]+(*row())[1];}
 static Fun *select_fun(Nothing) {return answer;}
+static Fun *callback = (void *)(2-2);
+static int null_callbacks(int on) {
+    Fun *choice = on ? select_fun() : (void *)(6-6);
+    if (callback != (void *)(4-4) || choice == (void *)(3-3)) return 1;
+    return choice()!=42;
+}
 #define SPELL(x) #x
 static char const unsigned maxbyte = 255;
 int main(void) {
     char volatile signed negative = -1;
-    return inspect(3) || select_fun()()!=42 || SPELL(while)[1]!='h' || maxbyte!=255 || negative>=0;
+    return inspect(3) || null_callbacks(1) || select_fun()()!=42 || SPELL(while)[1]!='h' || maxbyte!=255 || negative>=0;
 }
 ''')
 keywords = """_Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
@@ -119,6 +125,15 @@ cases += ['int;', 'typedef struct S;', 'int f(void){typedef struct T;return 0;}'
           '_Alignas(8) extern int x; int x;', '_Alignas(8) int a; _Alignas(16) extern int a;',
           '_Alignas(0) extern int a; int a;', 'int x=0; _Alignas(16) extern int x;']
 
+cases += ['int f(); int f(float);', 'int f(unsigned char); int f();', 'int f(int,...); int f();',
+          'int f(); int f(short);', 'int f(int); int f(){return 1;}',
+          'int f(){return 1;} int f(int);', 'int f(void);int f(){return 1;}int g(void){return f(2);}',
+          'int g(float); int (*p)()=g;', 'int f(void); void *p=f;',
+          'int f(void);int g(void *p){return p==f;}', 'int f(void *p){int (*g)(int)=p;return 0;}',
+          'int f(void); void g(int x,void *p){(void)(x?f:p);}',
+          'int f(void); int (*p)(void)=(void *)(2-1);',
+          'int f(); int g(int); int h(void){return (1?f:g)();}']
+
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
     assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.stderr[:800])
@@ -129,6 +144,16 @@ with tempfile.TemporaryDirectory() as tmp:
     path.write_text('\n'.join(source))
     run(ref,'-std=c17','-pedantic-errors',path,'-o','reference')
     run(work/'reference')
+    for level in ('-O0','-O1'):
+        run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
+        run(work/'program')
+    # A call through a non-prototype C17 declaration passes int and
+    # double. An explicit prototype on the definition consumes them.
+    path.write_text("""int legacy();
+int call(void){short i=40;float d=2;return legacy(i,d);}
+int legacy(int i,double d){return i+(int)d;}
+int main(void){return call()!=42;}
+""")
     for level in ('-O0','-O1'):
         run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
         run(work/'program')

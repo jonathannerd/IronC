@@ -35,10 +35,46 @@ static void need(char *s) {
     if (!take(s))
         error(tok, "expected '%s', got '%s'", s, tok->s);
 }
+// A preprocessing identifier may name a keyword macro. Reserve C17
+// keywords only when the resulting token is used as a C identifier.
+static int keyword(char *s) {
+    static char *words[] = {"_Alignas",      "_Alignof",  "_Atomic",
+                            "_Bool",         "_Complex",  "_Generic",
+                            "_Imaginary",    "_Noreturn", "_Static_assert",
+                            "_Thread_local", "auto",      "break",
+                            "case",          "char",      "const",
+                            "continue",      "default",   "do",
+                            "double",        "else",      "enum",
+                            "extern",        "float",     "for",
+                            "goto",          "if",        "inline",
+                            "int",           "long",      "register",
+                            "restrict",      "return",    "short",
+                            "signed",        "sizeof",    "static",
+                            "struct",        "switch",    "typedef",
+                            "union",         "unsigned",  "void",
+                            "volatile",      "while",     NULL};
+    static char *table[128];
+    static int ready;
+    if (!ready) {
+        for (int i = 0; words[i]; i++) {
+            unsigned k = name_bucket(words[i]) % 128;
+            while (table[k])
+                k = (k + 1) % 128;
+            table[k] = words[i];
+        }
+        ready = 1;
+    }
+    for (unsigned k = name_bucket(s) % 128; table[k]; k = (k + 1) % 128)
+        if (!strcmp(s, table[k]))
+            return 1;
+    return 0;
+}
 static Token *ident(void) {
     Token *t = tok;
     if (t->kind != IDENT)
         error(t, "expected identifier");
+    if (keyword(t->s))
+        error(t, "keyword '%s' cannot be an identifier", t->s);
     tok = tok->next;
     return t;
 }
@@ -209,7 +245,7 @@ static int alignment(void);
 static Type *spec(void);
 static Type *declaration_type(Specifiers *d) {
     Type *t = NULL;
-    int restricted = 0;
+    int restricted = 0, character = 0, floating = 0;
     int imaginary = 0, ro = 0, vol = 0, atomic = 0, u = 0, sg = 0, n = 0, sh = 0, l = 0;
     for (;;) {
         if (d && take("inline"))
@@ -251,8 +287,12 @@ static Type *declaration_type(Specifiers *d) {
                     error(tok, "qualified atomic type name");
                 need(")");
             }
-        } else if (t == tdouble && take("long"))
+        } else if (floating && t == tdouble && take("long"))
             l++;
+        else if (character && take("signed"))
+            sg++;
+        else if (character && take("unsigned"))
+            u++;
         else if (t)
             break;
         else if (take("unsigned"))
@@ -265,15 +305,16 @@ static Type *declaration_type(Specifiers *d) {
             sh++;
         else if (take("long"))
             l++;
-        else if (take("double"))
-            t = tdouble;
-        else if (take("float"))
-            t = tfloat;
-        else if (take("_Bool"))
+        else if (is("double") || is("float")) {
+            floating = 1;
+            t = is("double") ? tdouble : tfloat;
+            tok = tok->next;
+        } else if (take("_Bool"))
             t = tbool;
-        else if (take("char"))
-            t = u ? tuchar : sg ? tschar : tchar;
-        else if (take("void"))
+        else if (take("char")) {
+            character = 1;
+            t = tchar;
+        } else if (take("void"))
             t = tvoid;
         else if (is("struct") || is("union") || is("enum")) {
             if (d)
@@ -298,12 +339,19 @@ static Type *declaration_type(Specifiers *d) {
         if (d->align && (d->alias || d->reg))
             error(tok, "invalid alignment on typedef or register");
     }
-    if (t && t->kind == REAL) {
+    // Check the spelling before typedefs erase the distinction between a
+    // built-in type specifier and a typedef denoting that same type.
+    if (character) {
+        if (n || sh || l)
+            error(tok, "invalid character type specifiers");
+        t = u ? tuchar : sg ? tschar : tchar;
+    } else if (floating) {
         if (u || sg || n || sh || l > 1 || (l && t != tdouble))
             error(tok, "invalid floating type specifiers");
         if (l)
             t = tld;
-    }
+    } else if (t && (u || sg || n || sh || l || imaginary))
+        error(tok, "invalid type combination");
     if (u + sg > 1 || n > 1 || sh > 1 || l > 2 || (sh && l))
         error(tok, "invalid type combination");
     if (!t && !u && !sg && !n && !sh && !l)
@@ -460,8 +508,11 @@ static Type *suffix(Type *base) {
         p->declared = declarator(param_base, &p->name);
         local_bound = allow;
         Type *written = p->declared;
-        if (written->kind == VOID)
+        if (written->kind == VOID) {
+            if (written == tvoid && !p->name && !t->params && !modifiers.reg && is(")"))
+                break;
             error(tok, "invalid void parameter");
+        }
         for (Type *q = written->base; q && (q->kind == PTR || q->kind == ARRAY); q = q->base)
             if (q->param_flags)
                 error(tok, "array qualifiers require outer parameter dimension");
@@ -516,9 +567,12 @@ static Type *declarator(Type *base, Token **name) {
     // In (*restrict f)(void) the pointee is unknown until the suffix
     // fills the placeholder for the parenthesized declarator.
     for (Type *p = result; p && (p->kind == PTR || p->kind == ARRAY || p->kind == FUNC);
-         p = p->base)
+         p = p->base) {
         if (p->restricted && p->base->kind == FUNC)
             error(tok, "restrict cannot qualify a function pointer");
+        if (p->kind == FUNC && (p->base->kind == ARRAY || p->base->kind == FUNC))
+            error(tok, "function cannot return an array or function");
+    }
     return result;
 }
 

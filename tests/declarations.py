@@ -1,0 +1,80 @@
+"""C17 type specifier permutations, typedef constraints and reserved names."""
+from itertools import permutations
+from pathlib import Path
+import re
+import subprocess
+import sys
+import tempfile
+
+cc = Path(sys.argv[1]).resolve()
+ref = sys.argv[2]
+types = [
+    "signed char", "unsigned char", "signed short int", "unsigned short int",
+    "signed int", "unsigned int", "signed long int", "unsigned long int",
+    "signed long long int", "unsigned long long int", "long double",
+    "float _Complex", "double _Complex", "long double _Complex",
+]
+spellings = [(canonical, ' '.join(ordered)) for canonical in types
+             for ordered in sorted(set(permutations(canonical.split())))]
+source = []
+for j,(canonical,spelling) in enumerate(spellings):
+    source.append(f'typedef {spelling} T{j};')
+    source.append(f'_Static_assert(_Generic((T{j} *)0, {canonical} *: 1, default: 0), "T{j}");')
+source.append('''
+typedef void Nothing;
+typedef int Fun(Nothing);
+typedef int Line[2];
+static Line data = {40, 2};
+static Line *row(Nothing) {return &data;}
+static int answer(Nothing) {return (*row())[0]+(*row())[1];}
+static Fun *select_fun(Nothing) {return answer;}
+#define SPELL(x) #x
+static char const unsigned maxbyte = 255;
+int main(void) {
+    char volatile signed negative = -1;
+    return select_fun()()!=42 || SPELL(while)[1]!='h' || maxbyte!=255 || negative>=0;
+}
+''')
+keywords = """_Alignas _Alignof _Atomic _Bool _Complex _Generic _Imaginary _Noreturn
+_Static_assert _Thread_local auto break case char const continue default do double else enum
+extern float for goto if inline int long register restrict return short signed sizeof static
+struct switch typedef union unsigned void volatile while""".split()
+cases = [f'enum E {{ {word} = 1 }};' for word in keywords]
+cases += [f'typedef {bad} Wrong;' for bad in
+          ['long char','unsigned void','int _Bool','short struct S {int x;}',
+           'unsigned _Bool','signed _Bool','int char','unsigned enum E {abc}',
+           'char unsigned signed','double unsigned','long float','unsigned double',
+           'long long double','float int','_Bool short','int _Complex','long long long']]
+cases += ['typedef int A[2]; A f(void);', 'typedef int Fn(void); Fn f(void);',
+          'typedef void V; int f(V v);', 'typedef void V; int f(V,int);',
+          'typedef void V; int f(V); int g(void){return f(1);}',
+          'typedef double D; D long x;', 'typedef double D; D _Complex x;',
+          'int goto;', 'int main(void){int break;return 0;}', 'struct S {int for;};']
+
+def run(*cmd):
+    p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
+    assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.stderr[:800])
+
+with tempfile.TemporaryDirectory() as tmp:
+    work = Path(tmp)
+    path = work/'types.c'
+    path.write_text('\n'.join(source))
+    run(ref,'-std=c17','-pedantic-errors',path,'-o','reference')
+    run(work/'reference')
+    for level in ('-O0','-O1'):
+        run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
+        run(work/'program')
+    # Clang treats a macro named after a keyword as a pedantic extension.
+    # Exercise preprocessing independently of the strict reference fixture.
+    path.write_text('#define while name\nint while=42;\n#undef while\nint main(void){return name!=42;}\n')
+    run(cc,'-O1','-fintegrated-as',path,'-o','program')
+    run(work/'program')
+    old = (work/'program').read_bytes()
+    for text in cases:
+        path.write_text(text+'\n')
+        r = subprocess.run([cc,'-O1','-fintegrated-as','--verify-each','-c',path,'-o','program'],
+                           cwd=work,timeout=15,capture_output=True)
+        assert r.returncode==1 and not r.stdout and re.search(rb'types.c:1:\d+: error:',r.stderr),(text,r)
+        assert (work/'program').read_bytes()==old and not list(work.glob('.ironc.*'))
+    print(len(spellings),'type orderings passed at both levels and with reference,',
+          len(cases),'diagnostics preserved output')

@@ -130,6 +130,7 @@ def build(name, base, mode):
         embedded = compile_unit(tests/"embedded.c")
         run(compiler, embedded, *(objects[src/(part+".c")] for part in lua_parts),
             "-lm", "-o", work/"embedded")
+        verify_lua(path,work/"luac",work,[])
         assert run(work/"embedded") == lua_output
         assert run(work/"embedded", "print(6*7)") == b"42\n"
         script = tests/"queens.lua"
@@ -180,7 +181,10 @@ def elf_workloads(base, in_guest):
             yield "lz4", flags, files, "lz4.c", output
     if "lua" in selected:
         src = directory("lua")
-        files = [src/(part+".c") for part in lua_parts]
+        # Share the library objects across the embedded host and both upstream programs.
+        files = sorted(p.relative_to(base) for p in (base/src).glob("*.c")
+                       if p.stem not in ("lua","luac"))
+        assert len(files) + 2 == projects["lua"][1]
         yield "lua", ["-I",str(src)], files, "embedded.c", lua_output
     if "sqlite" in selected:
         if in_guest:
@@ -192,6 +196,35 @@ def elf_workloads(base, in_guest):
                   b"2|200|100100\n3|200|100300\n4|200|100500\n"
                   b"2000-02-29 00:00:00|2038-01-19 03:14:08\nIronC|3.46.1\nok\n")
         yield "sqlite", flags, [db/"sqlite3.c"], "sql.c", output
+
+def verify_lua(lua,luac,base,prefix):
+    """Run the original interpreter on source and on its companion compiler's bytecode."""
+    source = (tests/"standalone.lua").read_bytes()
+    expected = b"Lua 5.4\tio\t2000-02-29\tdebug\tpackage\t42\n"
+    commands = [(lua,["-E","demo.lua"],expected),
+                (luac,["-o","demo.luac","demo.lua"],b""),
+                (lua,["-E","demo.luac"],expected)]
+    if prefix is None:
+        from elf_runner import emulate
+        from virtual_files import VirtualFiles
+        fs = VirtualFiles({"demo.lua":source})
+        for exe,argv,want in commands:
+            fs.stdout.clear()
+            rc = emulate(exe,[exe.name,*argv],budget=1_500_000_000,fs=fs)
+            assert (rc,fs.stdout,fs.stderr)==(0,want,b""),(exe,rc,fs.stdout,fs.stderr)
+            assert not fs.fd and not fs.dirs
+        assert set(fs.files)=={"/work/demo.lua","/work/demo.luac"}
+        data = fs.files["/work/demo.luac"]
+    else:
+        with tempfile.TemporaryDirectory(dir=base) as tmp:
+            work = Path(tmp)
+            (work/"demo.lua").write_bytes(source)
+            for exe,argv,want in commands:
+                p = subprocess.run([*prefix,exe,*argv],cwd=work,capture_output=True,timeout=90)
+                assert (p.returncode,p.stdout,p.stderr)==(0,want,b""),(exe,p)
+            data = (work/"demo.luac").read_bytes()
+    assert data.startswith(b"\x1bLua\x54") and len(data)>100
+    print(lua.name, "source and luac bytecode passed", len(data), "bytes", flush=True)
 
 def freestanding():
     cc = args.compiler.resolve()
@@ -237,6 +270,20 @@ def freestanding():
                     objects.append(obj)
                 run(cc,"--linux-static","--ld="+str(tools/"iron-ld"),"-fintegrated-as",
                     *objects,tools/"libiron.a","-o",exe)
+                if name == "lua":
+                    programs = []
+                    for command in ("lua","luac"):
+                        unit = files[0].parent/(command+".c")
+                        path = base/(command+"-cli"+mode)
+                        run(cc,*opts,*flags,"-c",unit,"-o",command+".o")
+                        run(cc,"--linux-static","--ld="+str(tools/"iron-ld"),"-fintegrated-as",
+                            command+".o",*objects[:-1],tools/"libiron.a","-o",path)
+                        programs.append(path)
+                    if prefix is not None:
+                        verify_lua(*programs,base,None if "--large" in prefix else prefix)
+                    if mode == "-O1":
+                        os.replace(programs[0],args.out/"lua-cli-linux")
+                        os.replace(programs[1],args.out/"luac-linux")
                 if prefix is None:
                     print(name,mode,"linked, execution blocked")
                 else:
@@ -254,6 +301,8 @@ def guest_workloads(stage):
         base = Path(tmp)
         for name, flags, sources, driver, expected in elf_workloads(base,True):
             (base/"runner.c").write_bytes((tests/driver).read_bytes())
+            if name == "lua":
+                sources += [sources[0].parent/unit for unit in ("lua.c","luac.c")]
             guest_project(base,stage,name,flags,[*sources,Path("runner.c")],expected)
 
 def guest_project(base,stage,name,options,sources,expected):
@@ -283,10 +332,25 @@ def guest_project(base,stage,name,options,sources,expected):
             print(mode,source,"ELF object matched",flush=True)
         # Exercise the guest archive index, member selection and archive order.
         main = objects.pop("runner.o")
+        programs = {}
+        if name == "lua":
+            programs = {"lua-cli":objects.pop("lua.o"), "luac":objects.pop("luac.o")}
         lib = guest(stage/"iron-ld",["--archive",*objects,"-o","libwork.a"],
                     objects,"libwork.a")
         parts = {"start.o":(stage/"start.o").read_bytes(),"runner.o":main,
                  "libwork.a":lib,"libiron.a":(stage/"libiron.a").read_bytes()}
+        if programs:
+            paths = []
+            for command,driver in programs.items():
+                inputs = {**parts,"runner.o":driver}
+                binary = guest(stage/"iron-ld",[*inputs,"-o",command],inputs,command)
+                path = base/command
+                path.write_bytes(binary)
+                path.chmod(0o755)
+                paths.append(path)
+            verify_lua(*paths,base,None)
+            for path in paths:
+                os.replace(path,args.out/(path.name+"-guest"+mode))
         output = guest(stage/"iron-ld",[*parts,"-o",name],parts,name)
         exe = base/name
         exe.write_bytes(output)

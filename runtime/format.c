@@ -499,3 +499,17 @@ int printf(const char *fmt, ...) {
     va_end(ap);
     return result;
 }
+
+int vsprintf(char *dst, const char *fmt, va_list ap) {
+    return vsnprintf(dst, (size_t)-1, fmt, ap);
+}
+int sprintf(char *dst, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vsprintf(dst, fmt, ap);
+    va_end(ap);
+    return result;
+}
+int vprintf(const char *fmt, va_list ap) {
+    return vfprintf(stdout, fmt, ap);
+}

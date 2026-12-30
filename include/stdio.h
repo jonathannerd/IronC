@@ -70,6 +70,8 @@ FILE *freopen(const char *, const char *, FILE *);
 FILE *tmpfile(void);
 char *tmpnam(char *);
 int sprintf(char *, const char *, ...);
+int vsprintf(char *, const char *, va_list);
+int vprintf(const char *, va_list);
 int sscanf(const char *, const char *, ...);
 int fscanf(FILE *, const char *, ...);
 #endif

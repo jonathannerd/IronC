@@ -3,6 +3,20 @@
 #include <limits.h>
 #include <math.h>
 
+static int check(char *dst, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsprintf(dst, fmt, ap);
+    va_end(ap);
+    return n;
+}
+static int output(const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vprintf(fmt, ap);
+    va_end(ap);
+    return n;
+}
 int main(void) {
     char buf[128];
     int n = snprintf(buf, sizeof buf, "%08x:%03d:%lld:%zu:%.*s:%c:%%", 0xdead, -3, LLONG_MIN,
@@ -25,5 +39,9 @@ int main(void) {
     if (snprintf(buf, sizeof buf, "%.20Lg", 1.0L + 0x1p-63L) != 21 ||
         strcmp(buf, "1.0000000000000000001"))
         return 8;
+    if (sprintf(buf, "%d/%s/%.3f", -1, "ok", 2.5) != 11 || strcmp(buf, "-1/ok/2.500"))
+        return 9;
+    if (check(buf, "%02d:%02d", 0, 59) != 5 || strcmp(buf, "00:59") || output("%.0s", "x"))
+        return 10;
     return 0;
 }

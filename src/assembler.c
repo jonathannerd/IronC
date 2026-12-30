@@ -555,8 +555,26 @@ static void directive(char *op) {
         select_bss();
     else if (eq(op, ".globl"))
         intern(word())->global = 1;
-    else if (eq(op, ".weak")) {
+    else if (eq(op, ".comm")) {
         Name *n = intern(word());
+        if (n->section || n->weak || !eat(','))
+            bad("invalid common declaration");
+        long size = integer();
+        if (size < 0 || size > 100000000)
+            bad("invalid common size");
+        long align = 1;
+        if (eat(','))
+            align = integer();
+        if (align < 1 || align > 4096 || (align & (align - 1)))
+            bad("invalid common alignment");
+        n->section = SHN_COMMON;
+        n->global = 1;
+        n->offset = align;
+        n->common_size = size;
+    } else if (eq(op, ".weak")) {
+        Name *n = intern(word());
+        if (n->section == SHN_COMMON)
+            bad("common symbol cannot be weak");
         n->global = n->weak = 1;
     } else if (eq(op, ".balign")) {
         long a = integer();
@@ -785,9 +803,12 @@ void assemble_object(char *input, char *output, int mac) {
     if (obj->uses_tls && mac)
         fail("TLS assembly requires ELF output");
     if (mac)
-        for (Name *n = obj->names; n; n = n->next)
+        for (Name *n = obj->names; n; n = n->next) {
             if (n->weak)
                 fail("weak symbols require ELF output");
+            if (n->section == SHN_COMMON)
+                fail("common symbols require ELF output");
+        }
     if (mac)
         write_macho(obj, output);
     else

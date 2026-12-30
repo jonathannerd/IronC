@@ -6,7 +6,7 @@
 #include <sys/wait.h>
 #include <errno.h>
 
-int darwin, verbose, void_return, long_double64, cx16, freestanding;
+int darwin, verbose, void_return, long_double64, cx16, freestanding, common_symbols;
 FILE *out;
 static char *temps[1024];
 static int ntemp, integrated;
@@ -121,6 +121,10 @@ int main(int argc, char **argv) {
             ld = a + 5;
         else if (!strcmp(a, "-fintegrated-as"))
             integrated = 1;
+        else if (!strcmp(a, "-fcommon"))
+            common_symbols = 1;
+        else if (!strcmp(a, "-fno-common"))
+            common_symbols = 0;
         else if (!strcmp(a, "-ffreestanding"))
             freestanding = 1;
         else if (!strcmp(a, "-E"))
@@ -177,6 +181,8 @@ int main(int argc, char **argv) {
     if (!mode)
         fail("freestanding build requires a compile-only mode such as -c or -S");
 #endif
+    if (common_symbols && darwin)
+        fail("-fcommon requires ELF output");
     if (libm && (mode || standalone))
         fail("-lm requires a hosted link");
     if (!count || (mode && count != 1))

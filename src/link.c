@@ -27,7 +27,7 @@ struct Entry {
     char *name;
     long addr, got, symbol;
     Input *file;
-    int weak, needed, tls;
+    int weak, needed, tls, common_align, common_size;
     Entry *next;
 };
 static Entry *defined[1024];
@@ -217,18 +217,36 @@ static void collect(Input *f) {
     for (int j = 1; j < f->nsyms; j++) {
         long p = f->symtab->start + j * 24;
         int sec = get(f, p + 6, 2), binding = get(f, p + 4, 1) >> 4;
-        if (!sec || !binding)
+        if (!sec || (!binding && sec != SHN_COMMON))
             continue;
         char *name = symbol_name(f, p);
-        if (binding > 2 || sec == 0xfff2)
+        if (binding > 2)
             fail("%s: unsupported symbol %s", f->path, name);
-        Entry *e = lookup(name, 0);
-        if (e && binding == 2)
+        Entry *e = lookup(name, 1);
+        // A regular definition wins over common storage. Common wins over
+        // weak definitions and merges size and alignment independently.
+        if (sec == SHN_COMMON) {
+            unsigned long align = get(f, p + 8, 8), size = get(f, p + 16, 8);
+            int kind = get(f, p + 4, 1) & 15;
+            if (binding != 1 || (kind != 1 && kind != 5) || !align || align > PAGE ||
+                (align & (align - 1)) || size > 100000000)
+                fail("%s: invalid common symbol %s", f->path, name);
+            if (e->file && !e->weak && !e->common_align)
+                continue;
+            if (align > (unsigned long)e->common_align)
+                e->common_align = align;
+            if (size > (unsigned long)e->common_size)
+                e->common_size = size;
+            e->file = f;
+            e->symbol = p;
+            e->tls = e->weak = 0;
             continue;
-        if (e && !e->weak)
+        }
+        if (e->file && binding == 2)
+            continue;
+        if (e->file && !e->weak && !e->common_align)
             fail("%s: duplicate definition of %s", f->path, name);
-        if (!e)
-            e = lookup(name, 1);
+        e->common_align = 0;
         // GOT space must be reserved before BSS addresses are final.
         if (sec != 0xfff1)
             check_index(f, sec);
@@ -241,8 +259,16 @@ static void collect(Input *f) {
 static void bind_addresses(void) {
     for (int j = 0; j < 1024; j++)
         for (Entry *e = defined[j]; e; e = e->next) {
-            int section = get(e->file, e->symbol + 6, 2);
-            e->addr = address(e->file, e->symbol, section);
+            if (e->common_align) {
+                int at = align_up(memory_end, e->common_align);
+                if (e->common_size > 120000000 - at)
+                    fail("common storage exceeds size limit at %s", e->name);
+                e->addr = BASE + at;
+                memory_end = at + e->common_size;
+            } else {
+                int section = get(e->file, e->symbol + 6, 2);
+                e->addr = address(e->file, e->symbol, section);
+            }
         }
 }
 static long resolve(Input *f, unsigned long index) {

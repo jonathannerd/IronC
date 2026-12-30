@@ -57,13 +57,15 @@ def verify(stage):
            ('tests/sorting.c',0,b''), ('tests/qualifiers.c',0,b''), ('tests/calendar.c',0,b''),
            ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''),
            ('tests/update_stream.c',0,b''), ('tests/alignment.c',0,b''),
-           ('tests/compound.c',0,b''), ('tests/designators.c',0,b''), ('tests/overrides.c',0,b''), ('tests/legacy.c',0,b''), ('tests/legacy_bool.c',0,b''), ('tests/zero_storage.c',42,b''), ('tests/private_names.c',42,b''), ('tests/scan.c',0,b''), ('tests/line_stream.c',0,b'one!2\ntail')]
+           ('tests/common.c',42,b''), ('tests/compound.c',0,b''), ('tests/designators.c',0,b''), ('tests/overrides.c',0,b''), ('tests/legacy.c',0,b''), ('tests/legacy_bool.c',0,b''), ('tests/zero_storage.c',42,b''), ('tests/private_names.c',42,b''), ('tests/scan.c',0,b''), ('tests/line_stream.c',0,b'one!2\ntail')]
     for path,want,output in cases:
         src=root/path
         path=src.relative_to(root).as_posix()
         for opt in ('-O0','-O1'):
             cmd=[opt,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:src.read_bytes()}
+            if path=='tests/common.c':
+                cmd.insert(0,'-fcommon')
             if path=='tests/once.c':
                 inputs['tests/once.h']=(root/'tests/once.h').read_bytes()
             if path=='tests/atomic_pair.c':

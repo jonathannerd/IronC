@@ -67,3 +67,5 @@ add_test(NAME bit_fields COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DI
 add_test(NAME elf_bss COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/bss.py ${CMAKE_CURRENT_BINARY_DIR})
 set_tests_properties(elf_bss PROPERTIES SKIP_RETURN_CODE 77)
 add_test(NAME initializers COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/initializers.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME elf_common COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/common.py ${CMAKE_CURRENT_BINARY_DIR})
+set_tests_properties(elf_common PROPERTIES SKIP_RETURN_CODE 77)

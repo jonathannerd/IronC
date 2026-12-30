@@ -13,6 +13,7 @@ struct Buffer {
 struct Name {
     char *s;
     int section, offset, global, index, stroff, tls, weak, referenced;
+    int common_size;
     Name *next, *hash_next;
 };
 struct Fix {
@@ -32,6 +33,7 @@ enum {
     DATA = 2,
     TDATA = 3,
     BSS = 4,
+    SHN_COMMON = 0xfff2,
     ABS64 = 1,
     PC32 = 2,
     PLT32 = 4,

@@ -883,6 +883,12 @@ void assembly(Function *f) {
     for (Symbol *s = globals; s; s = s->next) {
         if (!s->defined || s->type->kind == FUNC)
             continue;
+        // Only tentative, externally linked non-TLS objects are common.
+        // An explicit initializer, including =0, remains a definition.
+        if (common_symbols && !s->internal && !s->tls && !s->bytes) {
+            line(".comm %s,%d,%d", mangle(s), s->type->size, s->type->align);
+            continue;
+        }
         int zero = zero_data(s);
         int target = s->tls ? THREAD : zero && !darwin ? ZERO_FILL : REGULAR;
         if (section != target) {

@@ -55,7 +55,8 @@ static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index) {
     if (sym->tls && sym->section && sym->section != TDATA)
         fail("TLS reference to ordinary symbol %s", sym->s);
     int binding = sym->weak ? 2 : global;
-    write_le(b, (binding << 4) | (sym->tls ? 6 : 0), 1);
+    int kind = sym->tls ? 6 : sym->section == SHN_COMMON ? 1 : 0;
+    write_le(b, (binding << 4) | kind, 1);
     write_le(b, 0, 1);
     write_le(b,
              sym->section == TDATA ? TLS_SECTION
@@ -63,7 +64,7 @@ static void symbol_entry(Buffer *b, Name *sym, int global, int bss_index) {
                                    : sym->section,
              2);
     write_le(b, sym->offset, 8);
-    write_le(b, 0, 8);
+    write_le(b, sym->common_size, 8);
 }
 static void section(Buffer *b, int name, int type, int flags, int off, int size, int link, int info,
                     int align, int entsize) {

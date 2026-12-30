@@ -20,4 +20,7 @@ char *strpbrk(const char *, const char *);
 void *memchr(const void *, int, size_t);
 char *strncpy(char *, const char *, size_t);
 char *strcat(char *, const char *);
+char *strncat(char *, const char *, size_t);
+char *strtok(char *, const char *);
+size_t strxfrm(char *, const char *, size_t);
 #endif

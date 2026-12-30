@@ -55,7 +55,7 @@ def verify(stage):
            ('tests/atomic_records.c',0,b''), ('tests/atomic_real.c',0,b''), ('tests/noreturn.c',42,b''),
            ('tests/termination.c',42,b'first\nmiddle\nlast\n'), ('tests/atomic_pair.c',0,b''),
            ('tests/sorting.c',0,b''), ('tests/qualifiers.c',0,b''), ('tests/calendar.c',0,b''),
-           ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''), ('tests/rescan.c',0,b''),
+           ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''), ('tests/rescan.c',0,b''), ('tests/string_ops.c',0,b''),
            ('tests/update_stream.c',0,b''), ('tests/alignment.c',0,b''),
            ('tests/common.c',42,b''), ('tests/string_pool.c',0,b''), ('tests/compound.c',0,b''), ('tests/designators.c',0,b''), ('tests/overrides.c',0,b''), ('tests/legacy.c',0,b''), ('tests/legacy_bool.c',0,b''), ('tests/zero_storage.c',42,b''), ('tests/private_names.c',42,b''), ('tests/scan.c',0,b''), ('tests/line_stream.c',0,b'one!2\ntail')]
     for path,want,output in cases:

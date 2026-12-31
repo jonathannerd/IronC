@@ -423,8 +423,11 @@ static int lower_node(Node *n) {
         mark(join);
         return dst;
     }
+    // Boolean arithmetic promotes before converting its result to 0 or
+    // 1. A byte fetch-add would store 2 for true += 1 and cannot perform
+    // the required normalization as part of the same atomic operation.
     if (op == UPDATE && t->atomic &&
-        (n->arithmetic->kind == REAL ||
+        (t->boolean || n->arithmetic->kind == REAL ||
          (n->val != '+' && n->val != '-' && n->val != '&' && n->val != '|' && n->val != '^')))
         return atomic_update(n);
     if (op == EXCHANGE || op == COMPARE || (op == UPDATE && t->atomic)) {

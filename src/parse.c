@@ -880,7 +880,7 @@ static Node *binary(int op, Node *a, Node *b) {
 }
 static Node *update(Node *x, int op, Node *y, int post) {
     writable(x);
-    if (x->type->atomic && (x->type->boolean || y->type->is_complex))
+    if (x->type->atomic && y->type->is_complex)
         error(tok, "unsupported atomic update");
     Node *m = binary(op, x, y);
     if (x->type->kind == PTR && m->type->kind != PTR)

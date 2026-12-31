@@ -257,13 +257,12 @@ long extended_operand(Node *x) {
             return narrow_real(x, a);
         if (t->boolean)
             return a.sig != 0;
-        if (t->kind != INT || a.exp >= 64)
+        if (t->kind != INT)
             error(x->at, "invalid extended conversion");
-        Word v = a.exp < 0 ? 0 : a.sig >> (63 - a.exp);
-        Word limit = 1UL << (8 * t->size - 1);
-        if (t->uns ? (v > limit * 2 - 1 || (a.sign && v)) : v > limit - 1 + a.sign)
+        if (a.exp >= 64)
             error(x->at, "integer constant out of range");
-        return normalize(t, a.sign ? 0UL - v : v);
+        Word v = a.exp < 0 ? 0 : a.sig >> (63 - a.exp);
+        return integer_from_real(x, a.sign, v);
     }
     if (!x->b)
         error(x->at, "invalid extended expression");

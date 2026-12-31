@@ -20,7 +20,20 @@ _Static_assert(sizeof(INT_MIN / -1) == sizeof(int), "unevaluated operand");
 #if (2147483647 + 1 != 2147483648) || (0xffffffffffffffffULL + 1 != 0)
 #error preprocessor integer width
 #endif
+// Truncate first, then check whether the integer part is representable.
+static const signed char low = (signed char)-128.875f;
+static const unsigned char high = (unsigned char)255.75;
+static const unsigned short zero = (unsigned short)-0.999999999999999999L;
+static const int lower = (int)-2147483648.5;
+static const unsigned upper = (unsigned)4294967295.75;
+static const long bottom = (long)-0x1p63;
+static const unsigned long top = (unsigned long)0x1.fffffffffffffffep63L;
+static const _Bool truth = (_Bool)0x1p100;
 int main(void) {
+    if (low != SCHAR_MIN || high != UCHAR_MAX || zero || !truth)
+        return 1;
+    if (lower != INT_MIN || upper != UINT_MAX || bottom != LONG_MIN || top != ULONG_MAX)
+        return 2;
     volatile int x = -8;
     volatile unsigned long shift = 2;
     x >>= shift;

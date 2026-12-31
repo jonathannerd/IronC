@@ -204,6 +204,7 @@ Parts components(Token *at, int op, Type *to, Parts a, Parts b);
 Node *constant_real_part(Node *x);
 void store_complex(Node *x, char *p);
 long constant_expr(Node *x);
+long integer_from_real(Node *x, int negative, unsigned long value);
 void store_extended(Node *x, char *p);
 int constant_truth(Node *x);
 long extended_operand(Node *x);

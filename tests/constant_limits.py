@@ -58,6 +58,15 @@ invalid.extend(['enum { X = 2147483647 + 1 };',
                 'int x = 1U << 32;', 'int x = 1u >> -1;', 'int x = 1UL >> 64;',
                 '#if 9223372036854775807 + 1\n#endif',
                 '#if 1 << 64\n#endif'])
+for name,width in [('char',8),('short',16),('int',32),('long',64)]:
+    for suffix in ('f','','L'):
+        invalid.extend([f'signed {name} x = 0x1p{width-1}{suffix};',
+                        f'signed {name} x = -0x1p{width}{suffix};',
+                        f'unsigned {name} x = 0x1p{width}{suffix};',
+                        f'unsigned {name} x = -1.0{suffix};'])
+invalid.extend(['signed char x = -129.0;', 'int x = -2147483649.0;',
+                'unsigned x = -1.01;', 'short x = 32768.25;',
+                '_Static_assert((signed char)128.0 < 0,"narrowed");'])
 invalid = list(dict.fromkeys(invalid))
 
 def run(*cmd):
@@ -81,6 +90,6 @@ with tempfile.TemporaryDirectory() as tmp:
         source.write_text(text+'\n')
         r = subprocess.run([*flags,'-c',source,'-o',exe],timeout=15,capture_output=True)
         assert r.returncode == 1 and not r.stdout,(text,r)
-        assert re.search(rb'limits_test.c:\d+:\d+: error: (signed overflow|invalid shift count)',r.stderr),(text,r.stderr)
+        assert re.search(rb'limits_test.c:\d+:\d+: error: (signed overflow|invalid shift count|integer constant out of range)',r.stderr),(text,r.stderr)
         assert exe.read_bytes()==original and not list(work.glob('.ironc.*'))
     print(len(invalid),'invalid constant expressions diagnosed with preserved output')

@@ -81,6 +81,16 @@ static double unpack_real(Type *t, long bits) {
     memcpy(&d, &bits, 8);
     return d;
 }
+// After truncation toward zero, test the magnitude against the actual
+// destination width. Negative fractions above -1 convert to unsigned zero.
+long integer_from_real(Node *x, int negative, unsigned long value) {
+    Type *t = x->type;
+    unsigned long high = 1UL << (8 * t->size - 1);
+    unsigned long limit = t->uns ? high * 2 - 1 : high - 1 + negative;
+    if (value > limit || (t->uns && negative && value))
+        error(x->at, "integer constant out of range");
+    return normalize(t, negative ? 0UL - value : value);
+}
 static long pack_real(Node *x, double d) {
     Type *t = x->type;
     long bits = 0;
@@ -104,14 +114,10 @@ static long pack_real(Node *x, double d) {
         return d != 0.0;
     if (t->kind != INT)
         error(x->at, "invalid conversion of floating constant");
-    if (t->uns) {
-        if (!(d > -1.0 && d < 18446744073709551616.0))
-            error(x->at, "unsigned constant out of range");
-        return normalize(t, (unsigned long)d);
-    }
-    if (!(d >= -9223372036854775808.0 && d < 9223372036854775808.0))
+    // Never use an out-of-range host cast, even for NaNs or infinities.
+    if (!(d > -0x1p64 && d < 0x1p64))
         error(x->at, "integer constant out of range");
-    return normalize(t, (long)d);
+    return integer_from_real(x, d < 0, (unsigned long)(d < 0 ? -d : d));
 }
 static long real_op(Node *x, long a, long b) {
     double l = unpack_real(x->a->type, a);

@@ -1,7 +1,7 @@
 #include "iron.h"
 
 int opt, verify_each, report, emit_ssa, phi_count, promoted;
-int hoisted;
+int hoisted, forwarded, cycles, transfers;
 static int folded, simplified, reduced, branches, unreachable, dead;
 
 static int terminal(int op) {
@@ -334,6 +334,7 @@ static void eliminate(Function *f) {
 }
 void optimize(Function *f) {
     long before = 0, after = 0;
+    forwarded = cycles = transfers = 0;
     hoisted = assigned = spills = 0;
     propagated = numbered = promoted = phi_count = 0;
     folded = simplified = reduced = branches = unreachable = dead = 0;
@@ -375,9 +376,11 @@ void optimize(Function *f) {
                 "O%d: folded %d, simplified %d, reduced %d, branches %d, unreachable blocks %d, "
                 "dead values "
                 "%d, promoted %d, phis %d, propagated %d, reused %d, hoisted %d, register values "
-                "%d, spills %d, fixed frames %ld -> %ld bytes\n",
+                "%d, spills %d, fixed frames %ld -> %ld bytes, forwarded %d, phi transfers %d, "
+                "cycle saves %d\n",
                 opt, folded, simplified, reduced, branches, unreachable, dead, promoted, phi_count,
-                propagated, numbered, hoisted, assigned, spills, before, after);
+                propagated, numbered, hoisted, assigned, spills, before, after, forwarded,
+                transfers, cycles);
 }
 // A reference may come from an instruction or a static initializer.
 // Enqueue each definition once, including mutually recursive functions

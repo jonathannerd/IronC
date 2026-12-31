@@ -360,13 +360,100 @@ static void promote(Graph *g) {
     rename_tree(&p, 0);
     verify_ssa(g);
 }
-// Preserve simultaneous semantics by staging every incoming value before
-// writing any destination. Split conditional edges to keep copies edge-local.
-static void copies(Graph *g, int j, int p) {
+// Replace plain, same-type scalar moves by their original SSA value.
+// Cross-block forwarding is safe before destruction because every source
+// dominates its uses. Neither conversions nor bit-field narrowing qualify.
+static int original(int *parent, int value) {
+    int k = value / 8;
+    while (parent[k]) {
+        int next = parent[k] / 8;
+        if (parent[next])
+            parent[k] = parent[next];
+        k = next;
+    }
+    return k * 8;
+}
+static void forward_moves(Graph *g) {
+    ArenaMark scratch;
+    mark_arena(&scratch);
+    int n = g->fn->slots / 8 + 1;
+    Type **type = alloc(n * sizeof(Type *));
+    int *parent = alloc(n * sizeof(int));
+    for (Inst *i = g->fn->first; i; i = i->next)
+        if (i->dst)
+            type[i->dst / 8] = i->type;
+    for (Inst *i = g->fn->first; i; i = i->next) {
+        Type *t = i->type;
+        if (i->op == MOVE && i->dst && type[i->x / 8] == t && !t->bits &&
+            (t->kind == INT || t->kind == PTR || (t->kind == REAL && !extended(t))))
+            parent[i->dst / 8] = i->x;
+    }
+    // Collect all aliases before rewriting. Loop phis can name a value
+    // defined later in the instruction list.
+    for (Inst **link = &g->fn->first; *link;) {
+        Inst *i = *link;
+        if (parent[i->dst / 8]) {
+            *link = i->next;
+            forwarded++;
+            continue;
+        }
+        i->x = original(parent, i->x);
+        i->y = original(parent, i->y);
+        for (int k = 0; k < i->argc; k++)
+            i->args[k] = original(parent, i->args[k]);
+        link = &i->next;
+    }
+    rewind_arena(&scratch);
+}
+
+typedef struct Copy Copy;
+struct Copy {
+    Inst *phi;
+    Copy *next;
+    int src, readers, value;
+};
+
+// Replay the emitted moves as symbolic assignments. Each initial value
+// is its original SSA number. A saved value lasts for exactly one cycle.
+static void verify_copies(Copy **writer, Inst *first, int p, Inst *move, Inst *end, int limit) {
+    for (Inst *i = first; i->op == PHI; i = i->next)
+        writer[i->dst / 8]->value = i->dst;
+    int temp = 0, saved = 0;
+    for (; move != end; move = move->next) {
+        int src = move->x;
+        if (src > limit) {
+            if (temp != src)
+                fail("SSA: stale cycle temporary");
+            src = saved;
+            temp = 0;
+        } else if (writer[src / 8])
+            src = writer[src / 8]->value;
+        if (move->dst > limit) {
+            if (temp)
+                fail("SSA: overlapping cycle temporaries");
+            temp = move->dst;
+            saved = src;
+        } else
+            writer[move->dst / 8]->value = src;
+    }
+    for (Inst *i = first; i->op == PHI; i = i->next)
+        if (writer[i->dst / 8]->value != i->args[p])
+            fail("SSA: parallel copy changed v%d", i->dst);
+}
+
+static void copies(Graph *g, int j, int p, Copy **writer) {
     Block *to = &g->blocks[j], *from = &g->blocks[to->pred[p]];
     Inst *first = to->start->next;
-    if (first->op != PHI)
+    int pending = 0;
+    for (Inst *i = first; i->op == PHI; i = i->next) {
+        Copy *c = writer[i->dst / 8];
+        c->readers = 0;
+        c->src = i->args[p] == i->dst ? 0 : i->args[p];
+        pending += c->src != 0;
+    }
+    if (!pending)
         return;
+    int limit = g->fn->slots;
     Inst *before = from->start;
     while (before->next != from->end)
         before = before->next;
@@ -386,24 +473,79 @@ static void copies(Graph *g, int j, int p) {
         after->yes = to->start->yes;
         g->fn->last = after;
     }
+    Inst *anchor = before;
+    // A destination can be overwritten once all reads of its old value
+    // have executed. Schedule leaves first, including fan-out consumers.
+    Copy *ready = NULL;
     for (Inst *i = first; i->op == PHI; i = i->next) {
-        i->result = slot(g->fn, 8, 8);
-        before = before->next = make(MOVE, i->type, i->result, i->args[p]);
+        Copy *source = writer[writer[i->dst / 8]->src / 8];
+        if (source)
+            source->readers++;
     }
-    for (Inst *i = first; i->op == PHI; i = i->next)
-        before = before->next = make(MOVE, i->type, i->dst, i->result);
+    for (Inst *i = first; i->op == PHI; i = i->next) {
+        Copy *c = writer[i->dst / 8];
+        if (c->src && !c->readers) {
+            c->next = ready;
+            ready = c;
+        }
+    }
+    while (ready) {
+        Copy *c = ready;
+        ready = c->next;
+        before = before->next = make(MOVE, c->phi->type, c->phi->dst, c->src);
+        Copy *source = writer[c->src / 8];
+        c->src = 0;
+        if (source && !--source->readers && source->src) {
+            source->next = ready;
+            ready = source;
+        }
+    }
+    // Each remaining destination is read exactly once. Rotate each
+    // disjoint cycle with a single saved value.
+    for (Inst *i = first; i->op == PHI; i = i->next) {
+        Copy *c = writer[i->dst / 8];
+        if (!c->src)
+            continue;
+        int temp = slot(g->fn, 8, 8);
+        before = before->next = make(MOVE, i->type, temp, i->dst);
+        cycles++;
+        for (;;) {
+            int src = c->src;
+            c->src = 0;
+            before = before->next =
+                make(MOVE, c->phi->type, c->phi->dst, src == i->dst ? temp : src);
+            if (src == i->dst)
+                break;
+            c = writer[src / 8];
+            if (!c || !c->src)
+                fail("SSA: broken copy cycle");
+        }
+    }
     before->next = after;
+    transfers += pending;
+    if (verify_each)
+        verify_copies(writer, first, p, anchor->next, after, limit);
 }
 static void destroy(Graph *g) {
+    Copy **writer = NULL;
     for (int j = 0; j < g->n; j++) {
         Block *b = &g->blocks[j];
+        Inst *start = b->start;
+        if (start->next->op != PHI)
+            continue;
+        if (!writer)
+            writer = alloc((g->fn->slots / 8 + 1) * sizeof(Copy *));
+        for (Inst *i = start->next; i->op == PHI; i = i->next) {
+            Copy *c = alloc(sizeof(Copy));
+            c->phi = i;
+            writer[i->dst / 8] = c;
+        }
         for (int p = 0; p < b->npred; p++)
-            copies(g, j, p);
-    }
-    for (int j = 0; j < g->n; j++) {
-        Inst *start = g->blocks[j].start;
-        while (start->next->op == PHI)
+            copies(g, j, p, writer);
+        while (start->next->op == PHI) {
+            writer[start->next->dst / 8] = NULL;
             start->next = start->next->next;
+        }
     }
 }
 // Find natural loops by their backedges and hoist non-trapping operations
@@ -497,6 +639,9 @@ void ssa(Function *f) {
     promote(g);
     if (!emit_ssa) {
         propagate(g);
+        if (verify_each)
+            verify_ssa(g);
+        forward_moves(g);
         if (verify_each)
             verify_ssa(g);
         number_values(g);

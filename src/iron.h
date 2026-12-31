@@ -224,6 +224,7 @@ struct Graph {
 };
 Graph *graph(Function *f);
 extern int opt, verify_each, report, emit_ssa, phi_count, promoted;
+extern int forwarded, cycles, transfers;
 extern int propagated, numbered, hoisted, assigned, spills;
 void allocate_registers(Function *f);
 int *operand_uses(Function *f);

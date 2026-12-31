@@ -1,26 +1,26 @@
 # IronC verified state
 
-The end-to-end release checkpoint at 194b502 was built on Apple M4 with Apple Clang 21 and CMake. Hosted output is Darwin x86-64 via Rosetta. ELF output is Linux x86-64 tested with Unicorn 2.1.4 and bounded syscall hooks. Native Linux, Linux system libc, GCC and a Linux kernel were unavailable.
+The end-to-end release checkpoint at 8b6fba1 was built on Apple M4 with Apple Clang 21 and CMake. Hosted output is Darwin x86-64 via Rosetta. ELF output is Linux x86-64 tested with Unicorn 2.1.4 and bounded syscall hooks. Native Linux, Linux system libc, GCC and a Linux kernel were unavailable.
 
 IronC builds its compiler, assembler, linker and runtime through three generations. Its Linux tools have compiled and run the Lua interpreter and bytecode compiler, the zlib example, LZ4 file operations and SQLite queries. At 6dbad56 the compiler also rebuilt itself with Make. A simulated change to object.h rebuilt three units and a change to iron.h rebuilt all 16. Clean builds ran no recipes. Outputs were identical and the rebuilt compiler passed N-queens. At 115dd19, literal include names and multiline comments passed 42/42 suites in build-direct. See [design notes](DESIGN.md) for implementation details and measurements.
 
-At 194b502, Release, Debug and ASan/UBSan each passed all 50 suites with no skips. The hosted Stage 3 compiler matched the reference output for Lua 5.4.8, zlib 1.3.1, LZ4 1.10.0 and SQLite 3.46.1 at both levels, 55 upstream objects per level. Both SQLite Session and the two-process FTS5 and R*Tree test passed at both levels, including the 57,344-byte database round trip. The Gumbo test passed with 17 library objects, a driver, a demo and 64 trees per level. All 256 four-way copy patterns matched Python and Clang across 2,304 outputs. The [design notes](DESIGN.md) record code size changes.
+At 8b6fba1, Release, Debug and ASan/UBSan each passed all 51 suites with no skips. The hosted Stage 3 compiler matched the reference output for Lua 5.4.8, zlib 1.3.1, LZ4 1.10.0 and SQLite 3.46.1 at both levels, 55 upstream objects per level. Both SQLite Session and the two-process FTS5 and R*Tree test passed at both levels, including the 57,344-byte database round trip. The Gumbo test passed with 17 library objects, a driver, a demo and 64 trees per level. All 256 four-way copy patterns matched Python and Clang across 2,304 outputs. The [design notes](DESIGN.md) record code size changes.
 
 ## Rebuild and demo
 
 ```sh
-cmake -S . -B build-acplx -DCMAKE_BUILD_TYPE=Release
-cmake --build build-acplx -j4 && ctest --test-dir build-acplx -j4 --output-on-failure
-build-acplx/ironc -v acceptance/01_pipeline/answer.c -o build-acplx/answer
-build-acplx/answer; echo $?    # 42
-build-acplx/ironc -O1 --verify-each -fintegrated-as examples/queens.c -o build-acplx/queens-demo
-build-acplx/queens-demo         # 1 0 0 2 10 4 40 92
-python3 scripts/explore.py --compiler build-acplx/ironc -o build-acplx/explorer.html
-BUILD=build-acplx scripts/verify-bootstrap.sh >build-acplx/boot.log
-stage=$(tail -1 build-acplx/boot.log)/stage3/ironc
-python3 scripts/upstream.py "$stage" --out build-acplx/upstream
-build-acplx/upstream/sqlite
-build-acplx/upstream/lua -E tests/upstream/queens.lua
+cmake -S . -B build-same -DCMAKE_BUILD_TYPE=Release
+cmake --build build-same -j4 && ctest --test-dir build-same -j4 --output-on-failure
+build-same/ironc -v acceptance/01_pipeline/answer.c -o build-same/answer
+build-same/answer; echo $?    # 42
+build-same/ironc -O1 --verify-each -fintegrated-as examples/queens.c -o build-same/queens-demo
+build-same/queens-demo         # 1 0 0 2 10 4 40 92
+python3 scripts/explore.py --compiler build-same/ironc -o build-same/explorer.html
+BUILD=build-same scripts/verify-bootstrap.sh >build-same/boot.log
+stage=$(tail -1 build-same/boot.log)/stage3/ironc
+python3 scripts/upstream.py "$stage" --out build-same/apps
+build-same/apps/sqlite
+build-same/apps/lua -E tests/upstream/queens.lua
 ```
 
 Add `--fetch` to the upstream command if the four archives are absent from build/vendor. Source URLs and verified digests are in scripts/upstream.py. Third-party project source stays in ignored build directories. The in-memory SQL demo creates a table and index, rolls back a deletion, runs an aggregate and a self-join, extracts JSON and checks database integrity.
@@ -43,26 +43,26 @@ Unicorn is optional and installed only in build/emulator. The guest filesystem i
 ```sh
 # Only when the local emulator is absent
 python3.12 -m pip --isolated install --no-deps --only-binary=:all: --target "$PWD/build/emulator" unicorn==2.1.4
-python3.12 scripts/linux_bootstrap.py build-acplx >build-acplx/elf-boot.log
-python3.12 scripts/guest_checks.py "$(head -1 build-acplx/elf-boot.log)/stage3"
-python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-acplx/elf-boot.log)/stage3" --out build-acplx/upstream
-python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-acplx/elf-boot.log)/stage3" --project sqlite --out build-acplx/upstream
-python3.12 scripts/upstream.py "$stage" --linux --tools build-acplx --out build-acplx/upstream
-python3.12 scripts/elf_runner.py --large build-acplx/upstream/sqlite-guest-O1
-python3.12 scripts/elf_runner.py --large --files build-acplx/upstream/lz4-guest-O1
-python3.12 scripts/elf_runner.py --large --files build-acplx/upstream/lua-cli-guest-O1 -E -e " $(cat tests/upstream/standalone.lua)"
-python3.12 scripts/elf_runner.py build-acplx/upstream/compress-linux
-python3.12 scripts/elf_runner.py --large build-acplx/upstream/lua-guest-O1
-python3.12 scripts/elf_runner.py build-acplx/upstream/lua-linux 'print(math.sqrt(1764))'
+python3.12 scripts/linux_bootstrap.py build-same >build-same/elf-boot.log
+python3.12 scripts/guest_checks.py "$(head -1 build-same/elf-boot.log)/stage3"
+python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-same/elf-boot.log)/stage3" --out build-same/apps
+python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-same/elf-boot.log)/stage3" --project sqlite --out build-same/apps
+python3.12 scripts/upstream.py "$stage" --linux --tools build-same --out build-same/apps
+python3.12 scripts/elf_runner.py --large build-same/apps/sqlite-guest-O1
+python3.12 scripts/elf_runner.py --large --files build-same/apps/lz4-guest-O1
+python3.12 scripts/elf_runner.py --large --files build-same/apps/lua-cli-guest-O1 -E -e " $(cat tests/upstream/standalone.lua)"
+python3.12 scripts/elf_runner.py build-same/apps/compress-linux
+python3.12 scripts/elf_runner.py --large build-same/apps/lua-guest-O1
+python3.12 scripts/elf_runner.py build-same/apps/lua-linux 'print(math.sqrt(1764))'
 ```
 
-The larger demo enables FTS5 and R*Tree. The saved guest programs in build-data/upstream were generated with the hosted and ELF Stage 3 compilers at c9f4f27. Run either guest binary without arguments to build the database and query it in memory. The workload script exercises save and read in separate processes.
+The larger demo enables FTS5 and R*Tree. The saved guest programs in build-acplx/upstream were generated with the hosted and ELF Stage 3 compilers at 194b502. Run either guest binary without arguments to build the database and query it in memory. The workload script exercises save and read in separate processes.
 
 ```sh
-python3.12 scripts/elf_runner.py --large --files build-data/upstream/indexes-guest-O1
-python3 scripts/upstream.py "$stage" --sqlite-indexes --out build-acplx/upstream
-python3.12 scripts/upstream.py "$stage" --linux --tools build-acplx --sqlite-indexes --out build-acplx/upstream
-python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-acplx/elf-boot.log)/stage3" --sqlite-indexes --out build-acplx/upstream
+python3.12 scripts/elf_runner.py --large --files build-acplx/upstream/indexes-guest-O1
+python3 scripts/upstream.py "$stage" --sqlite-indexes --out build-same/apps
+python3.12 scripts/upstream.py "$stage" --linux --tools build-same --sqlite-indexes --out build-same/apps
+python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-same/elf-boot.log)/stage3" --sqlite-indexes --check-partial --out build-same/upstream
 ```
 
 ```text
@@ -78,7 +78,7 @@ ok
 ok
 ```
 
-The saved SQLite demo in build-arena/upstream/sqlite-guest-O1 includes the UTC date row shown under workload boundaries. The Lua CLI, luac and LZ4 guest artifacts from c9f4f27 are in build-data/upstream. The commands above create a new set in build-acplx/upstream. The optional SQLite compilation is substantially larger than the other guest builds. It gets a separate 640 MiB heap, 96 MiB per file and a ten-minute watchdog for the amalgamation.
+The saved SQLite demo in build-arena/upstream/sqlite-guest-O1 includes the UTC date row shown under workload boundaries. The Lua CLI, luac and LZ4 guest artifacts from c9f4f27 are in build-data/upstream. The commands above create a new set in build-same/apps. The optional SQLite compilation is substantially larger than the other guest builds. It gets a separate 640 MiB heap, 96 MiB per file and a ten-minute watchdog for the amalgamation.
 
 The guest-built Lua program runs N-queens, table sorting, error recovery, UTF-8, floating math, collection and a coroutine. It prints the following lines.
 
@@ -94,9 +94,9 @@ Using the 654fcb6 Linux Stage 3 binaries and tests/upstream/changes.c, the Sessi
 
 ```sh
 python3.12 scripts/elf_runner.py --large build-moves/upstream/changes-guest-O1
-python3 scripts/upstream.py "$stage" --sqlite-changes --out build-moves/upstream
-python3.12 scripts/upstream.py "$stage" --linux --tools build-moves --sqlite-changes --out build-moves/upstream
-python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-moves/elf-boot.log)/stage3" --sqlite-changes --check-partial --out build-moves/upstream
+python3 scripts/upstream.py "$stage" --sqlite-changes --out build-same/apps
+python3.12 scripts/upstream.py "$stage" --linux --tools build-same --sqlite-changes --out build-same/apps
+python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-same/elf-boot.log)/stage3" --sqlite-changes --check-partial --out build-same/apps
 ```
 
 ```text
@@ -110,9 +110,9 @@ ok
 
 ## Bootstrap evidence
 
-At 194b502 in build-acplx, all 16 compiler objects and the executable matched byte for byte across hosted Stages 2 and 3. The compiler digest in Stages 1–3 was 494256989abb07e8b54df170c687453a455b20fe7abad86676df18e3820b9d39. All four generations passed the three acceptance configurations and 259 independent checks per configuration. Each also passed 200 declaration diagnostics, ten enum rejections and the boolean and complex atomic suites.
+At 8b6fba1 in build-same, all 16 compiler objects and the executable matched byte for byte across hosted Stages 2 and 3. The compiler digest in Stages 1–3 was ef6ded3f1f68a0e4fcb9aec14fa92ae7b16c65ecf2779eb64de5db14f159e105. All four generations passed the three acceptance configurations and 259 independent checks per configuration. Each also passed 226 declaration diagnostics, the signed power-of-two tests and the boolean and complex atomic suites.
 
-The ELF compiler digest was 46013d407dbc7467a28c2134ea2cb21e5e3070a15699e960bcd80fe0f3832aec. The three generations matched across 44 artifacts. Each passed 120 guest compile, link and execution checks covering 60 fixtures at two optimization levels and one preserved-output rejection. Guest Stage 3 passed another 19 runs and four rejections per level plus IR, timestamp, header and dependency checks.
+The ELF compiler digest was 21cf078ad2b31d4889c4d54152762a540d5cbb5ec32cd10f3f991b8904a05977. The three generations matched across 44 artifacts. Each passed 126 guest compile, link and execution checks covering 63 fixtures at two optimization levels and one preserved-output rejection. Guest Stage 3 passed another 19 runs and four rejections per level plus IR, timestamp, header and dependency checks.
 
 At 654fcb6 in build-moves all 16 hosted objects and the executable were identical in Stages 2 and 3. Stages 1–3 shared SHA-256 8745646c10de7b5d2199b92675907784776484d85a7af163bb403e8d5fe47be4. All four hosted generations passed the three acceptance and independent configurations below. Each also passed the new parallel transfer tests, 154 declaration rejections, 25 directive rejections, 22 header option rejections and four hosted and four ELF read-only literal checks.
 
@@ -134,9 +134,9 @@ At e9d3c4f the hosted and ELF bootstraps also passed in build-reloc. Hosted stag
 
 | Check | Result |
 |---|---|
-| CTest at 194b502 | 50/50 each for Debug, Release and ASan/UBSan, zero failures or skips. The ELF ABI test now includes 28 mixed Clang runs. |
-| Damaged inputs at 194b502 | Under ASan/UBSan, 4,096 mutations from seed 74152 gave 3,818 diagnostics and 278 accepted inputs. Another 2,048 from seed 76624 in advanced mode gave 1,946 diagnostics and 102 accepted inputs. No crashes, timeouts or sanitizer failures. |
-| Differential at 27fb302 | Hosted Stage 3 matched Clang for 1,000 distinct programs at -O1, 6,000 inputs starting at seed 22000, plus 128 two-unit programs at both levels starting at seed 99048. |
+| CTest at 8b6fba1 | 51/51 each for Debug, Release and ASan/UBSan, zero failures or skips. The ELF ABI test now includes 28 mixed Clang runs. |
+| Damaged inputs at 8b6fba1 | Under ASan/UBSan, 4,096 mutations from seed 78248 gave 3,810 diagnostics and 286 accepted inputs. Another 2,048 from seed 78672 in advanced mode gave 1,938 diagnostics and 110 accepted inputs. No crashes, timeouts or sanitizer failures. |
+| Differential at 8b6fba1 | Hosted Stage 3 matched Clang for 1,000 distinct programs at -O1, 6,000 inputs starting at seed 24000, plus 128 two-unit programs at both levels starting at seed 99304. |
 | Unchanged acceptance suite on each hosted generation | 28/28 default -O0, 24/24 through level 5 at -O1, 28/28 integrated -O1. The four level 6 cases explicitly select their own flags. |
 | Independent hosted tests | 259 checks each at -O0, -O1 and integrated -O1 per generation, including threaded atomics and bidirectional Clang ABI |
 | Additional hosted checks per generation | 2,220 switch results and 3,924 integer condition bytes at each level. CX16 passed ten executions including four-thread updates, register preservation and bidirectional Clang calls, plus three rejections. Five predefined macro executions, four pragma executions and 17 related diagnostics passed. The declaration suite checked 68 type orderings and 135 rejections at 2e4ab92, increased to 148 at 3af0767. Each level also matched 384 mixed-width bit-fields before and after updates across 48 record layouts and rejected seven invalid fields. Each level checked 1,028 indexed reads and 3,072 arithmetic results plus a spill case. Each precision mode and level matched 27 signed classification results and 2,430 relational predicates with the same Clang long double configuration. |
@@ -145,7 +145,7 @@ At e9d3c4f the hosted and ELF bootstraps also passed in build-reloc. Hosted stag
 | Complex arithmetic and TLS | Per hosted generation, 2,560 complex results per level and 12 TLS diagnostics plus four TLS object checks. Stage 0 passed 20 Linux TLS executions and two cross-unit storage mismatch rejections. |
 | Numeric runtime | 3,484 math results per level. Exact bit comparisons for splitting, scaling, rounding, remainder and square root. Largest sampled transcendental error was two ulps. All 258 string conversions and end positions per level matched, plus 14,837 bytes of formatted output. For subnormal %a, the test computes the Linux spelling independently of Darwin. |
 | Damaged inputs under sanitizers at 6dbad56 | 4,096 mutations from seed 57768, 3,834 diagnosed and 262 accepted. Another 2,048 advanced mutations from seed 68432 yielded 1,950 diagnostics and 98 successful compilations. No crashes, timeouts or sanitizer findings. Some mutations remain valid. |
-| Object encoders | At 56c214c, 317,322 decoded instructions and branch targets matched Clang across 122 objects. 44 branch layouts passed. At e9d3c4f standalone tools passed 54 rejection checks plus archive, weak symbol and image comparisons. |
+| Object encoders | At 8b6fba1, 310,942 decoded instructions and branch targets matched Clang across 126 objects. 44 branch layouts passed. At e9d3c4f standalone tools passed 54 rejection checks plus archive, weak symbol and image comparisons. |
 | Linux execution under emulation | 16 mixed Clang ELF runs in both ABI directions, ten runtime ELF tests, 24 stream and termination runs, 1,218 UTC dates per level. Each level also covered 51 aligned allocations and a nested arena test. At 2e4ab92, 18 programs × 2 levels × 4 assembler/linker combinations passed and 72 iron-ld image payloads matched LLD. |
 | Formatted input | 14 string and file checks at both levels. All 256 generated records per level matched Clang with read sizes 1, 37 and 4,096. The three chunk sizes reuse the same inputs. Integer conversion separately checked 534 inputs across four narrow and wide functions per level. |
 | Hosted Stage 3 real projects at 6dbad56 | 55/55 unmodified C units at each level, outputs matched Clang. Gumbo at 7b1e861 added 17/17 library objects per level and matched 64 trees plus demo. |
@@ -160,8 +160,8 @@ At e9d3c4f the hosted and ELF bootstraps also passed in build-reloc. Hosted stag
 | Stage 3 ELF SQLite at 60085e5 | The original guest attempt at 7a27e44 timed out in the compiler after 600 seconds. The new arena completed -O1 in 200.90 seconds, peaking at 338,132,992 mapped bytes. The -O0 build took 295.38 seconds and peaked at 282,341,376 bytes. The -O1 and -O0 objects of 5,408,392 and 9,507,328 bytes and both drivers matched hosted cross-compilation. The guest archive, link, SQL results and integrity check passed at both levels. |
 
 ```sh
-python3 scripts/compare.py "$stage" --flag=-O1 --flag=--verify-each --flag=-fintegrated-as --seed 18000 --count 1000 --jobs 4
-python3 tests/differential.py "$stage" --count 128 --seed 98536 --jobs 4
+python3 scripts/compare.py "$stage" --flag=-O1 --flag=--verify-each --flag=-fintegrated-as --seed 24000 --count 1000 --jobs 3
+python3 tests/differential.py "$stage" --count 128 --seed 99304 --jobs 3
 python3 tests/tools.py build-tbss "$stage"
 python3.12 tests/elf_abi.py build-tbss "$stage"
 python3.12 tests/tls.py build-tbss "$stage"
@@ -188,8 +188,8 @@ python3.12 scripts/linux.py build-tbss --integrated --native-link
 # Repeat the last command dropping either or both switches for the other three combinations
 cmake -S . -B build-san -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-omit-frame-pointer -g -fno-sanitize-recover=all"
 cmake --build build-san -j4 && ctest --test-dir build-san -j3 --output-on-failure
-python3 tests/malformed.py build-san/ironc 4096 --seed 45480 --jobs 3
-python3 tests/malformed.py build-san/ironc 2048 --advanced --seed 62288 --jobs 3
+python3 tests/malformed.py build-san/ironc 4096 --seed 78248 --jobs 3
+python3 tests/malformed.py build-san/ironc 2048 --advanced --seed 78672 --jobs 3
 ```
 
 The Linux comparison uses installed NDK LLD 21 and Apple Clang as independent tools. Object comparisons use llvm-objdump. The mixed ABI, reference, sanitizer and stage-0 builds are the only C compilations delegated to a host compiler. Generated candidate C always goes through IronC.
@@ -202,6 +202,13 @@ The Linux comparison uses installed NDK LLD 21 and Apple Clang as independent to
 - Local Nokogiri 1.13.8 Gumbo fork from the Command Line Tools SDK. IronC used -fvoid-return. Clang emitted two upstream pointer-to-enum warnings. The demo prints `greeting: A & B (2 items)`.
 
 ## Recent implementation changes
+
+- At 11b16e6, all 52 Release suites passed in build-limit. The constant checks now include 158 rejections. All four Linux assembler and linker combinations passed 18 programs at each level for 144 executions. The 72 iron-ld payloads matched LLD and 72 partial links matched direct links. The programs ran under Unicorn.
+
+- At ea362ff, required constant expressions reject signed overflow, division of a signed minimum by −1 and shifts outside the promoted width. The test covers 176 generated assertions and 105 preserved-output diagnostics.
+- At 33db073 the freestanding archive supplies sinh, cosh, tanh, their inverses, expm1 and log1p. The 5,328 comparisons per level against Clang with the system library and 100-digit Decimal formulas showed a maximum difference of one ulp. This is a sampled result.
+- At 8b6fba1, repeated typedefs require identical types. Ordinary declarations can still refine compatible prototypes and array bounds. Array parameter qualifiers apply to the adjusted pointer. Apple Clang 21 discarded _Atomic inside array brackets in a probe, so tests/array_qualifiers.c uses its explicit pointer spelling for the reference.
+- At cab844d, signed power-of-two division and remainder passed 83,282 result pairs per level across 190 divisors against Python and Clang. The optimized test emitted no idivq. At 64f6ebd and b3530b6, wide floating conversion matched 258 values and offsets per level, and wide calendar formatting matched 1,218 UTC dates per level.
 
 - At 194b502, atomic float complex and opt-in double complex matched Clang in both caller directions on Darwin and Linux ELF. Each precision and level passed 24,000 updates from four threads. Compare-exchange distinguishes signed zero components. Complex operands also work on scalar atomic objects.
 - At 70c9c42, each level passed 6,144 modeled atomic boolean updates and 24,000 contended toggles. Apple Clang 21 produced zero for a true atomic boolean plus one. IronC normalizes the promoted sum to true. The independent checks compare Python and ordinary C boolean operations.
@@ -246,14 +253,11 @@ python3.12 tests/numeric_runtime.py build-tbss "$PWD/scripts/clang-x86" "$stage"
 
 ## Known limits and next steps
 
-At 194b502, the wide floating conversion functions are missing. The example below returns 42 with Clang. IronC rejects the undeclared wcstod. Share the exact integer-ratio parser with wcstof, wcstod and wcstold. Preserve the position of the first unmatched wide character and test boundary values at each precision.
+At 11b16e6, the following non-integer operands are accepted in an integer constant expression. Apple Clang 21 diagnoses the expression with -std=c17 -pedantic-errors. Check the allowed operands separately from evaluating the selected branches. Preserve immediate floating-to-integer casts and valid uint wraparound.
 
 ```sh
-cat >build-acplx/wide-number.c <<'EOF'
-#include <wchar.h>
-int main(void){wchar_t *p; double n=wcstod(L"0x1.5p+5!",&p); return *p=='!' ? (int)n : 1;}
-EOF
-build-acplx/ironc -O1 --verify-each -fintegrated-as -c build-acplx/wide-number.c -o build-acplx/wide-number.o
+echo '_Static_assert(1.0 < 2.0, "floating operands");' >build-limit/ice.c
+build-limit/ironc -O1 --verify-each -fintegrated-as -c build-limit/ice.c -o build-limit/ice.o
 ```
 
 At 69ecdc7 the legacy declaration tests cover 135 rejections and bidirectional Clang calls at both levels. Clang 21 compiled the minimal C17 definition `int f(int); int f(i) _Bool i; {return i;}` with a low-bit mask, giving zero on f(4). IronC converts the nonzero incoming integer to one. tests/legacy_bool.c preserves the isolated case. The mixed ABI checks use boolean inputs in the common range.

@@ -9,6 +9,7 @@ import struct
 import subprocess
 import sys
 import tempfile
+from root_oracle import root_checks
 
 root = Path(__file__).resolve().parents[1]
 build = Path(sys.argv[1]).resolve()
@@ -49,6 +50,23 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
         for offset,(a,b) in enumerate(zip(actual,expected)):
             assert a==b,(level,'adjacent sample',offset//198,'byte',offset%198,a,b)
         print(level,256*9*3,'bit-exact results in three formats plus range and binary64 checks')
+
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    edge = root/'tests/roots.c'
+    exe = Path(tmp)/'reference'
+    assert not run(ref,'-std=c17','-fno-builtin','-DDUMP_ROOTS',edge,'-lm','-o',exe)
+    expected = run(exe)
+    root_checks(expected)
+    for level in ('-O0','-O1'):
+        flags=[candidate,level,'--verify-each','-fintegrated-as','-DTEST_ERRNO']
+        binary64=Path(tmp)/('narrow'+level)
+        assert not run(*flags,'-mlong-double-64',edge,root/'runtime/math.c','-o',binary64)
+        assert not run(binary64)
+        linux=Path(tmp)/('roots'+level)
+        assert not run(*flags,'-DDUMP_ROOTS','--linux-static','--ld='+str(build/'iron-ld'),
+                       edge,root/'runtime/math.c',build/'libiron.a','-o',linux)
+        errors=root_checks(run(*prefix,linux),expected)
+        print(level,768*3*3,'sqrt, hypot and cabs results, maximum ulps',*errors)
 
 rng = random.Random(15748)
 cases = [(0.0, -3.0), (-0.0, 3.0), (1.0, 0.0), (-7.5, 2.5), (-1.5, -3.0),

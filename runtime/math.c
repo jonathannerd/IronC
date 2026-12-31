@@ -1,4 +1,5 @@
 #include <math.h>
+#include <complex.h>
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
@@ -455,6 +456,102 @@ double sqrt(double x) {
     if (rem > root)
         root++;
     return ldexp((double)root, e / 2 - 52);
+}
+
+float sqrtf(float x) {
+    // 53 bits suffice to distinguish every binary32 square root from
+    // a rounding midpoint. Squaring such a midpoint takes at most 50.
+    return (float)sqrt(x);
+}
+
+long double sqrtl(long double x) {
+#ifdef __LONG_DOUBLE_64__
+    return sqrt(x);
+#else
+    if (x < 0)
+        return domain();
+    if (x == 0 || !isfinite(x))
+        return x;
+    Extended a = {x};
+    int e = a.parts.se - 16383;
+    uint64_t sig = a.parts.sig;
+    if (!a.parts.se) {
+        e++;
+        while (!(sig & SIGN)) {
+            sig <<= 1;
+            e--;
+        }
+    }
+    // For odd e, form sig << 64 and reduce e by one. For even e the
+    // radicand is sig << 63. Both give a 64-bit normalized root.
+    int odd = e % 2 != 0;
+    uint64_t high = odd ? sig : sig >> 1, low = odd ? 0 : sig << 63;
+    e = (e - odd) / 2;
+    uint64_t r = 0, rem = 0, carry = 0;
+    for (int i = 0; i < 64; i++) {
+        // The unshifted remainder is at most 2*r, so only the last
+        // iteration can leave a high word. Keep the trial's carry too.
+        carry = rem >> 62;
+        rem = (rem << 2) | (high >> 62);
+        high = (high << 2) | (low >> 62);
+        low <<= 2;
+        uint64_t trial = (r << 2) | 1, top = r >> 62;
+        r <<= 1;
+        if (carry > top || (carry == top && rem >= trial)) {
+            carry -= top + (rem < trial);
+            rem -= trial;
+            r++;
+        }
+    }
+    // The exact midpoint square is r*r+r+1/4. The remainder is integral.
+    if ((carry || rem > r) && ++r == 0) {
+        r = SIGN;
+        e++;
+    }
+    a.parts.sig = r;
+    a.parts.se = e + 16383;
+    return a.value;
+#endif
+}
+
+// Scale by the larger coordinate before squaring. When the ratio is
+// below 2^-34 its square cannot affect the rounded extended result.
+long double hypotl(long double x, long double y) {
+    if (isinf(x) || isinf(y))
+        return INFINITY;
+    if (isnan(x) || isnan(y))
+        return x + y;
+    x = fabsl(x);
+    y = fabsl(y);
+    long double a = fmaxl(x, y), b = fminl(x, y);
+    if (!b || b < a * 0x1p-34L)
+        return a;
+    long double q = b / a;
+    long double result = a * sqrtl(1 + q * q);
+    if (isinf(result))
+        errno = ERANGE;
+    return result;
+}
+double hypot(double x, double y) {
+    double result = (double)hypotl(x, y);
+    if (isinf(result) && isfinite(x) && isfinite(y))
+        errno = ERANGE;
+    return result;
+}
+float hypotf(float x, float y) {
+    float result = (float)hypotl(x, y);
+    if (isinf(result) && isfinite(x) && isfinite(y))
+        errno = ERANGE;
+    return result;
+}
+float cabsf(float complex x) {
+    return hypotf(crealf(x), cimagf(x));
+}
+double cabs(double complex x) {
+    return hypot(creal(x), cimag(x));
+}
+long double cabsl(long double complex x) {
+    return hypotl(creall(x), cimagl(x));
 }
 
 static const long double pi = 3.141592653589793238462643383279502884L;

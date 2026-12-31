@@ -448,28 +448,37 @@ static Type *decaytype(Type *t) {
         return ptr(t);
     return t;
 }
-// Distinguish dynamic bounds before calling the diagnostic constant evaluator.
-// A constant conditional or short circuit need not evaluate the other arm.
-static int fixed_bound(Node *x) {
+// Check the operands of an integer constant expression even on paths
+// whose values are not needed. A skipped 1/0 is fine, but a variable
+// there still makes the bound nonconstant. sizeof and _Alignof of fixed
+// types have already become integer literals.
+static int integer_form(Node *x, int evaluated) {
+    if (x->type->kind != INT)
+        return 0;
     if (x->op == NUM)
         return 1;
-    if (x->op == CAST || x->op == FNEG || x->op == REAL_PART || x->op == IMAG_PART ||
-        x->op == CONJUGATE)
-        return fixed_bound(x->a);
+    if (x->op == CAST)
+        return (x->a->op == NUM && x->a->type->kind == REAL) || integer_form(x->a, evaluated);
     if (x->op == COND || x->op == LAND || x->op == LOR) {
-        if (!fixed_bound(x->a))
+        if (!integer_form(x->a, evaluated))
             return 0;
-        int v = constant_truth(x->a);
+        int test = evaluated && constant_truth(x->a);
         if (x->op == COND)
-            return fixed_bound(v ? x->b : x->c);
-        if ((x->op == LAND && !v) || (x->op == LOR && v))
-            return 1;
-        return fixed_bound(x->b);
+            return integer_form(x->b, test) && integer_form(x->c, evaluated && !test);
+        return integer_form(x->b, evaluated && (x->op == LAND ? test : !test));
     }
-    if (x->op == PAIR || (x->op < 256 && strchr("+-*/%&|^<>", x->op)) ||
+    if ((!evaluated && x->op == ',') || (x->op < 256 && strchr("+-*/%&|^<>", x->op)) ||
         (x->op >= EQ && x->op <= SHR))
-        return fixed_bound(x->a) && fixed_bound(x->b);
+        return integer_form(x->a, evaluated) && integer_form(x->b, evaluated);
     return 0;
+}
+static long integer_constant(Node *value) {
+    if (!integer_form(value, 1))
+        error(value->at, "expected integer constant expression");
+    return constant_expr(value);
+}
+static int integer_zero(Node *x) {
+    return integer_form(x, 1) && constant_expr(x) == 0;
 }
 static Type *array_suffix(Type *inner, Node *length, int n, int flags, int star) {
     if ((!inner->size && !inner->bound && !inner->star) || inner->flexible)
@@ -555,12 +564,13 @@ static Type *suffix(Type *base) {
             local_bound = allow;
             if (length->type->kind != INT)
                 error(tok, "expected integer array bound");
-            if (!allow || fixed_bound(length)) {
+            if (integer_form(length, 1)) {
                 long size = constant_expr(length);
                 if (size <= 0 || size > 100000000)
                     error(tok, "expected positive array bound");
                 n = size;
-            }
+            } else if (!allow)
+                error(length->at, "expected integer constant expression for array bound");
             need("]");
         }
         return array_suffix(suffix(base), length, n, flags, star);
@@ -833,8 +843,7 @@ static int compatible_pointees(Type *a, Type *b) {
     return a->atomic == b->atomic && compatible(a, b);
 }
 static int void_null(Node *x) {
-    return x->op == CAST && x->type->kind == PTR && x->type->base == tvoid &&
-           x->a->type->kind == INT && fixed_bound(x->a) && !constant_expr(x->a);
+    return x->op == CAST && x->type->kind == PTR && x->type->base == tvoid && integer_zero(x->a);
 }
 static int object_void_pair(Type *a, Type *b) {
     return (a->kind == VOID && b->kind != FUNC) || (b->kind == VOID && a->kind != FUNC);
@@ -883,7 +892,7 @@ static Node *binary(int op, Node *a, Node *b) {
                 error(tok, "ordered function pointer comparison");
         } else {
             Node *other = u->kind == PTR ? b : a;
-            if (!equality || other->type->kind != INT || constant_expr(other) != 0)
+            if (!equality || !integer_zero(other))
                 error(tok, "expected pointer or null pointer constant");
         }
     }
@@ -1019,7 +1028,7 @@ static Node *convert(Node *x, Type *t) {
         if (!object_void_pair(a, b) && !compatible_pointees(a, b) && !void_null(x))
             error(tok, "incompatible pointer types");
     } else if (t->kind == PTR) {
-        if (from->kind != INT || constant_expr(x) != 0)
+        if (!integer_zero(x))
             error(tok, "invalid pointer conversion");
     } else if (from->kind == PTR && !t->boolean && t->kind != VOID)
         error(tok, "invalid implicit conversion from pointer");
@@ -1084,7 +1093,7 @@ static Node *offset_of(void) {
             Node *index = expr(2);
             if (index->type->kind != INT)
                 error(tok, "expected integer subscript");
-            offset += (unsigned long)constant_expr(index) * t->base->size;
+            offset += (unsigned long)integer_constant(index) * t->base->size;
             need("]");
             t = t->base;
         }
@@ -1282,7 +1291,7 @@ static int alignment(void) {
     Node *value = expr(2);
     if (value->type->kind != INT)
         error(tok, "alignment requires an integer constant expression");
-    long n = constant_expr(value);
+    long n = integer_constant(value);
     need(")");
     if (n < 0 || n > 16 || (n && (n & (n - 1))))
         error(tok, "unsupported alignment");
@@ -1326,13 +1335,6 @@ static void unique_members(Type *outer, Field *list, Token *at) {
         else if (member(outer, f->name))
             error(at, "duplicate field %s", f->name);
     }
-}
-// constant_expr returns an encoded word for floating types too. Check
-// the source type before interpreting that word as an integer.
-static long integer_constant(Node *value) {
-    if (value->type->kind != INT)
-        error(value->at, "expected integer constant expression");
-    return constant_expr(value);
 }
 static void assertion(void);
 static Type *record(void) {
@@ -1444,7 +1446,7 @@ static Type *record(void) {
                 Node *count = expr(2);
                 if (count->type->kind != INT)
                     error(tok, "expected integer bit-field width");
-                long width = constant_expr(count);
+                long width = integer_constant(count);
                 if (width < 0 || width > (ft->boolean ? 1 : unit) || (!width && id))
                     error(tok, "invalid bit-field width");
                 if (un)
@@ -1812,7 +1814,7 @@ static Type *conditional_type(Node *a, Node *b) {
     }
     if (u->kind == PTR || v->kind == PTR) {
         Node *other = u->kind == PTR ? b : a;
-        if (other->type->kind != INT || constant_expr(other) != 0)
+        if (!integer_zero(other))
             error(tok, "expected null pointer constant");
         return u->kind == PTR ? u : v;
     }
@@ -2023,7 +2025,7 @@ static void contents(InitList *list, Type *t, int off, int braced, Node *pending
                 Node *subscript = expr(2);
                 if (subscript->type->kind != INT)
                     error(subscript->at, "expected integer array designator");
-                long k = constant_expr(subscript);
+                long k = integer_constant(subscript);
                 if (k < 0 || k >= 100000000 / t->base->size)
                     error(subscript->at, "invalid array designator");
                 index = k;

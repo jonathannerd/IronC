@@ -1,5 +1,12 @@
 #include <limits.h>
 
+_Static_assert((int)3.75 == 3 && (unsigned)1.5f == 1, "immediate casts");
+_Static_assert((long)3.25L == 3, "extended literal");
+_Static_assert(sizeof(1.0 + 2.0) == sizeof(double), "unevaluated real computation");
+_Static_assert(_Generic(2.5, double: 1, default: 0), "unevaluated control");
+enum { FROM_LITERAL = (int)4.5 };
+static int cells[FROM_LITERAL] = {[(int)1.25] = 42};
+
 _Static_assert(INT_MIN + INT_MAX == -1, "opposite signs");
 _Static_assert(INT_MIN - INT_MIN == 0, "subtract minimum");
 _Static_assert(LONG_MAX + LONG_MIN == -1, "wide sum");
@@ -34,6 +41,8 @@ int main(void) {
         return 1;
     if (lower != INT_MIN || upper != UINT_MAX || bottom != LONG_MIN || top != ULONG_MAX)
         return 2;
+    if (cells[1] != 42)
+        return 3;
     volatile int x = -8;
     volatile unsigned long shift = 2;
     x >>= shift;

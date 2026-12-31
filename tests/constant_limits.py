@@ -69,6 +69,21 @@ invalid.extend(['signed char x = -129.0;', 'int x = -2147483649.0;',
                 '_Static_assert((signed char)128.0 < 0,"narrowed");'])
 invalid = list(dict.fromkeys(invalid))
 
+# The expression may fold to an integer while still using forbidden
+# operands. Check those constraints separately from arithmetic range.
+forms = [f'int f(void), g; _Static_assert({expr}, "invalid operand");' for expr in (
+    '1.0 < 2.0', '(int)(1.0 + 2.0)', '(int)-3.75', '(int)(+3.75)', '(int)(double)1',
+    '(int)(long double)2.5', '!(void *)0', '(long)(void *)1', '1 || (void *)0',
+    '1 || 3.5', '1 || f()', '1 || g', '1 ? 42 : g', '(int)(1 ? 42 : 2.0)')]
+forms.extend(['int a[1.0 < 2.0];', 'enum E{A = (int)(2.5 * 3)};',
+              'struct Bits{int bits : (1.0 < 3.0);};', '_Alignas(1.0 < 2.0) char x;',
+              'int a[3] = {[1.0 < 2.0] = 1};',
+              'int f(int x){switch(x){case (int)(2.0+3.0): return 1;}return 0;}',
+              'int *p = (int)(1.0 - 1.0);', 'int f(int *p){return p == (1.5 > 2.5);}',
+              'int *f(int *p){return p ? p : (int)(1.0-1.0);}',
+              'int n; int a[1 ? 3 : n];',
+              'int f(void){int n=0; int a[1 ? 3 : n]; _Static_assert(sizeof a==12,"vla");}'])
+
 def run(*cmd):
     r = subprocess.run(cmd,capture_output=True,timeout=20)
     assert (r.returncode,r.stdout,r.stderr)==(0,b'',b''),(cmd,r.returncode,r.stderr[:600])
@@ -80,16 +95,22 @@ with tempfile.TemporaryDirectory() as tmp:
     source.write_text(fixture.read_text()+'\n'+'\n'.join(valid)+'\n')
     run(ref,'-std=c17','-pedantic-errors',source,'-o',exe)
     run(exe)
+    # Clang accepts this skipped comma but warns about the unused operand.
+    source.write_text(source.read_text() + '_Static_assert(1 || (2, 3), "skipped comma");\n')
     for level in ('-O0','-O1'):
         flags = [cc,level,'--verify-each','-fintegrated-as']
         run(*flags,source,'-o',exe)
         run(exe)
         print(level,len(valid),'generated arithmetic assertions and boundary fixture passed')
     original = exe.read_bytes()
-    for text in invalid:
+    for text in invalid + forms:
         source.write_text(text+'\n')
         r = subprocess.run([*flags,'-c',source,'-o',exe],timeout=15,capture_output=True)
         assert r.returncode == 1 and not r.stdout,(text,r)
-        assert re.search(rb'limits_test.c:\d+:\d+: error: (signed overflow|invalid shift count|integer constant out of range)',r.stderr),(text,r.stderr)
+        assert re.search(rb'limits_test.c:\d+:\d+: error: ',r.stderr),(text,r.stderr)
+        if text in invalid:
+            assert re.search(rb'signed overflow|invalid shift count|integer constant out of range',r.stderr),(text,r.stderr)
+        else:
+            assert re.search(rb'integer constant expression|pointer conversion|null pointer constant',r.stderr),(text,r.stderr)
         assert exe.read_bytes()==original and not list(work.glob('.ironc.*'))
-    print(len(invalid),'invalid constant expressions diagnosed with preserved output')
+    print(len(invalid)+len(forms),'invalid constant expressions diagnosed with preserved output')

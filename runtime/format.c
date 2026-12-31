@@ -550,6 +550,8 @@ int swprintf(wchar_t *dst, size_t n, const wchar_t *fmt, ...) {
     return result;
 }
 int vfprintf(FILE *stream, const char *fmt, va_list ap) {
+    if (fwide(stream, -1) > 0)
+        return -1;
     Output out = {0};
     out.stream = stream;
     return format(&out, (Cursor){fmt, NULL}, ap);

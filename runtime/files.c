@@ -1,5 +1,6 @@
 #include <time.h>
 #include "files.h"
+#include <wchar.h>
 #include <stdlib.h>
 #include <string.h>
 #include <stdint.h>
@@ -171,7 +172,14 @@ void clearerr(FILE *f) {
 int fileno(FILE *f) {
     return f->fd;
 }
-size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
+// Orientation belongs to the stream, independent of positioning and EOF.
+// freopen replaces the entire FILE with a newly opened, unoriented stream.
+int fwide(FILE *f, int mode) {
+    if (!f->orientation)
+        f->orientation = (mode > 0) - (mode < 0);
+    return f->orientation;
+}
+static size_t read_items(void *ptr, size_t size, size_t n, FILE *f) {
     if (!size || !n || n > SIZE_MAX / size)
         return 0;
     size_t done = 0, left = size * n;
@@ -216,7 +224,10 @@ size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
     }
     return done / size;
 }
-int ungetc(int c, FILE *f) {
+size_t fread(void *ptr, size_t size, size_t n, FILE *f) {
+    return fwide(f, -1) < 0 ? read_items(ptr, size, n, f) : 0;
+}
+static int push_byte(int c, FILE *f) {
     if (c == EOF || f->pushed)
         return EOF;
     // Zero denotes an empty slot, leaving all 256 byte values usable.
@@ -224,11 +235,17 @@ int ungetc(int c, FILE *f) {
     f->eof = 0;
     return (unsigned char)c;
 }
-int fgetc(FILE *f) {
+int ungetc(int c, FILE *f) {
+    return fwide(f, -1) < 0 ? push_byte(c, f) : EOF;
+}
+static int read_byte(FILE *f) {
     if (!f->pushed && f->start < f->end)
         return (f->buffer ? f->buffer : f->input)[f->start++];
     unsigned char c;
-    return fread(&c, 1, 1, f) == 1 ? c : EOF;
+    return read_items(&c, 1, 1, f) == 1 ? c : EOF;
+}
+int fgetc(FILE *f) {
+    return fwide(f, -1) < 0 ? read_byte(f) : EOF;
 }
 int getc(FILE *f) {
     return fgetc(f);
@@ -237,7 +254,7 @@ int getchar(void) {
     return fgetc(stdin);
 }
 char *fgets(char *buf, int n, FILE *f) {
-    if (n <= 0)
+    if (fwide(f, -1) > 0 || n <= 0)
         return NULL;
     int i = 0;
     while (i + 1 < n) {
@@ -254,7 +271,7 @@ char *fgets(char *buf, int n, FILE *f) {
     buf[i] = 0;
     return buf;
 }
-size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
+static size_t write_items(const void *ptr, size_t size, size_t n, FILE *f) {
     if (!size || !n || n > SIZE_MAX / size)
         return 0;
     if (!f->writable) {
@@ -290,6 +307,9 @@ size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
     }
     return done / size;
 }
+size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
+    return fwide(f, -1) < 0 ? write_items(ptr, size, n, f) : 0;
+}
 int fputc(int c, FILE *f) {
     unsigned char ch = c;
     return fwrite(&ch, 1, 1, f) == 1 ? ch : EOF;
@@ -300,6 +320,75 @@ int putc(int c, FILE *f) {
 int fputs(const char *text, FILE *f) {
     size_t len = strlen(text);
     return fwrite(text, 1, len, f) == len ? 0 : EOF;
+}
+// The C locale maps each encodable wide character to exactly one byte.
+// Reuse buffering and pushback below the orientation checks, so a saved
+// position counts the same bytes as the underlying file descriptor.
+static wint_t wide_error(FILE *f) {
+    f->failed = 1;
+    errno = EILSEQ;
+    return WEOF;
+}
+wint_t fgetwc(FILE *f) {
+    if (fwide(f, 1) < 0)
+        return WEOF;
+    int c = read_byte(f);
+    if (c == EOF)
+        return WEOF;
+    wint_t wc = btowc(c);
+    return wc == WEOF ? wide_error(f) : wc;
+}
+wint_t getwc(FILE *f) {
+    return fgetwc(f);
+}
+wint_t getwchar(void) {
+    return fgetwc(stdin);
+}
+wint_t ungetwc(wint_t c, FILE *f) {
+    if (fwide(f, 1) < 0 || c == WEOF)
+        return WEOF;
+    return push_byte(wctob(c), f) == EOF ? WEOF : c;
+}
+wchar_t *fgetws(wchar_t *dst, int n, FILE *f) {
+    if (fwide(f, 1) < 0 || n <= 0)
+        return NULL;
+    int i = 0;
+    while (i + 1 < n) {
+        wint_t c = fgetwc(f);
+        if (c == WEOF) {
+            if (!i || f->failed)
+                return NULL;
+            break;
+        }
+        dst[i++] = c;
+        if (c == '\n')
+            break;
+    }
+    dst[i] = 0;
+    return dst;
+}
+wint_t fputwc(wchar_t c, FILE *f) {
+    if (fwide(f, 1) < 0)
+        return WEOF;
+    int byte = wctob(c);
+    if (byte == EOF)
+        return wide_error(f);
+    unsigned char ch = byte;
+    return write_items(&ch, 1, 1, f) == 1 ? (wint_t)c : WEOF;
+}
+wint_t putwc(wchar_t c, FILE *f) {
+    return fputwc(c, f);
+}
+wint_t putwchar(wchar_t c) {
+    return fputwc(c, stdout);
+}
+int fputws(const wchar_t *s, FILE *f) {
+    if (fwide(f, 1) < 0)
+        return -1;
+    for (; *s; s++)
+        if (fputwc(*s, f) == WEOF)
+            return -1;
+    return 0;
 }
 static long unread(FILE *f) {
     return f->end - f->start + (f->pushed != 0);

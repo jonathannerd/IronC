@@ -408,6 +408,8 @@ int swscanf(const wchar_t *text, const wchar_t *fmt, ...) {
     return n;
 }
 int vfscanf(FILE *file, const char *fmt, va_list ap) {
+    if (fwide(file, -1) > 0)
+        return EOF;
     Input in = {.file = file, .look = EMPTY};
     int result = scan(&in, (Cursor){fmt, NULL}, ap);
     if (in.look >= 0)

@@ -10,6 +10,17 @@ typedef unsigned int wint_t;
 #define WEOF ((wint_t) - 1)
 #define WCHAR_MIN (-2147483647 - 1)
 #define WCHAR_MAX 2147483647
+typedef struct _FILE FILE;
+int fwide(FILE *, int);
+wint_t fgetwc(FILE *);
+wint_t getwc(FILE *);
+wint_t getwchar(void);
+wint_t ungetwc(wint_t, FILE *);
+wchar_t *fgetws(wchar_t *, int, FILE *);
+wint_t fputwc(wchar_t, FILE *);
+wint_t putwc(wchar_t, FILE *);
+wint_t putwchar(wchar_t);
+int fputws(const wchar_t *, FILE *);
 struct tm;
 size_t wcsftime(wchar_t *, size_t, const wchar_t *, const struct tm *);
 int swscanf(const wchar_t *, const wchar_t *, ...);

@@ -279,6 +279,36 @@ void store_complex(Node *x, char *p) {
     memcpy(p, &z.re->val, size);
     memcpy(p + size, &z.im->val, size);
 }
+// Expression folding uses modular bit operations. In a required constant
+// expression a signed result must also fit its promoted target type.
+// Check the operands before evaluation, including the host's LONG_MIN.
+static unsigned long magnitude(long x) {
+    return x < 0 ? 0UL - (unsigned long)x : (unsigned long)x;
+}
+static void check_integer(Node *x, long a, long b) {
+    Type *t = x->a->type;
+    int bits = t->size * 8, op = x->op;
+    if ((op == SHL || op == SHR) && (unsigned long)b >= (unsigned)bits)
+        error(x->at, "invalid shift count in constant expression");
+    if (t->uns)
+        return;
+    unsigned long sign = 1UL << (bits - 1);
+    long max = (long)(sign - 1), min = -max - 1;
+    int overflow = 0;
+    if (op == '+')
+        overflow = (b > 0 && a > max - b) || (b < 0 && a < min - b);
+    else if (op == '-')
+        overflow = (b > 0 && a < min + b) || (b < 0 && a > max + b);
+    else if (op == '*' && b) {
+        unsigned long limit = (a < 0) != (b < 0) ? sign : sign - 1;
+        overflow = magnitude(a) > limit / magnitude(b);
+    } else if (op == '/' || op == '%')
+        overflow = a == min && b == -1;
+    else if (op == SHL)
+        overflow = a < 0 || (unsigned long)a > ((sign - 1) >> b);
+    if (overflow)
+        error(x->at, "signed overflow in constant expression");
+}
 long constant_expr(Node *x) {
     if (extended(x->type) || x->type->is_complex)
         error(x->at, "expected a scalar constant representable in one word");
@@ -300,6 +330,8 @@ long constant_expr(Node *x) {
     long b = x->b ? constant_expr(x->b) : 0, r = 0;
     if (x->a->type->kind == REAL || x->type->kind == REAL)
         return real_op(x, a, b);
+    if (x->b && x->a->type->kind == INT)
+        check_integer(x, a, b);
     if (!evaluate(x->op, x->a->type, a, b, &r))
         error(x->at, "invalid constant expression");
     return normalize(x->type, r);

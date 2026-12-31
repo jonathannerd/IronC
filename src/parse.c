@@ -891,7 +891,13 @@ static Node *binary(int op, Node *a, Node *b) {
         error(tok, "invalid floating point operator");
     if (!cmp && (u->kind == PTR || v->kind == PTR))
         error(tok, "invalid pointer operator");
-    Type *t = (op == SHL || op == SHR) ? promote(u) : common(u, v);
+    // Shift operands promote independently. Narrowing a long count to
+    // the left operand could turn an invalid constant count into zero.
+    if (op == SHL || op == SHR) {
+        Type *left = promote(u);
+        return node(op, left, cast(a, left), cast(b, promote(v)));
+    }
+    Type *t = common(u, v);
     return node(op, cmp ? tint : t, cast(a, t), cast(b, t));
 }
 static Node *update(Node *x, int op, Node *y, int post) {

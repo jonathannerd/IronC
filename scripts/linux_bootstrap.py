@@ -44,8 +44,7 @@ lib=['system.o','memory.o']+[name+'.o' for name in runtime_sources]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
-def verify(stage):
-    cases=[('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
+cases=[('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
            ('tests/wide_input.c',0,b''), ('tests/wide_numbers.c',0,b''), ('tests/atomic_boolean.c',0,b''),
            ('tests/atomic_operand.c',0,b''), ('tests/atomic_complex.c',0,b''),
            ('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
@@ -62,12 +61,18 @@ def verify(stage):
            ('tests/time_format.c',0,b''), ('tests/integer_text.c',0,b''), ('tests/once.c',42,b''), ('tests/rescan.c',0,b''), ('tests/string_ops.c',0,b''), ('tests/wide_class.c',0,b''), ('tests/multibyte.c',0,b''),
            ('tests/update_stream.c',0,b''), ('tests/alignment.c',0,b''),
            ('tests/common.c',42,b''), ('tests/string_pool.c',0,b''), ('tests/compound.c',0,b''), ('tests/designators.c',0,b''), ('tests/overrides.c',0,b''), ('tests/legacy.c',0,b''), ('tests/legacy_bool.c',0,b''), ('tests/zero_storage.c',42,b''), ('tests/private_names.c',42,b''), ('tests/scan.c',0,b''), ('tests/line_stream.c',0,b'one!2\ntail')]
+# Use identical source bytes for every generation, even during a long
+# bootstrap where a fixture can be edited after the first stage has run.
+extra_headers={'tests/once.c':'tests/once.h', 'tests/atomic_pair.c':'tests/pair.h'}
+fixtures={path:(root/path).read_bytes() for path,_,_ in cases}
+fixtures.update({path:(root/path).read_bytes() for path in extra_headers.values()})
+
+def verify(stage):
     for path,want,output in cases:
         src=root/path
-        path=src.relative_to(root).as_posix()
         for opt in ('-O0','-O1'):
             cmd=[opt,'--verify-each','-c',path,'-o','test.o']
-            inputs={**headers,path:src.read_bytes()}
+            inputs={**headers,path:fixtures[path]}
             if path=='tests/hyperbolic.c':
                 cmd.insert(0,'-DTEST_ERRNO')
             if path=='tests/multibyte.c':
@@ -86,10 +91,10 @@ def verify(stage):
                 cmd.insert(0,'-DTARGET_ASCII')
             if path=='tests/common.c':
                 cmd.insert(0,'-fcommon')
-            if path=='tests/once.c':
-                inputs['tests/once.h']=(root/'tests/once.h').read_bytes()
+            if path in extra_headers:
+                name=extra_headers[path]
+                inputs[name]=fixtures[name]
             if path=='tests/atomic_pair.c':
-                inputs['tests/pair.h']=(root/'tests/pair.h').read_bytes()
                 cmd.insert(0,'-mcx16')
             print(stage.name,'ironc',shlex.join(cmd),file=log,flush=True)
             obj=guest(stage/'ironc',cmd,inputs,'test.o')

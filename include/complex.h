@@ -6,6 +6,21 @@
 #define CMPLXF(x, y) __iron_complex((float)(x), (float)(y))
 #define CMPLXL(x, y) __iron_complex((long double)(x), (long double)(y))
 #endif
+float crealf(float _Complex);
+double creal(double _Complex);
+long double creall(long double _Complex);
+float cimagf(float _Complex);
+double cimag(double _Complex);
+long double cimagl(long double _Complex);
+float _Complex conjf(float _Complex);
+double _Complex conj(double _Complex);
+long double _Complex conjl(long double _Complex);
+float cargf(float _Complex);
+double carg(double _Complex);
+long double cargl(long double _Complex);
+float _Complex cprojf(float _Complex);
+double _Complex cproj(double _Complex);
+long double _Complex cprojl(long double _Complex);
 float cabsf(float _Complex);
 double cabs(double _Complex);
 long double cabsl(long double _Complex);

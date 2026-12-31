@@ -30,43 +30,59 @@ def run(*cmd):
         raise RuntimeError((cmd, r.returncode, r.stderr[:1500]))
     return r.stdout
 
-# Check value bits, excluding the six padding bytes of x87 objects.
-with tempfile.TemporaryDirectory(dir=build) as tmp:
-    edge = root/'tests/adjacent.c'
-    exe = Path(tmp)/'reference'
-    assert not run(ref,'-std=c17','-fno-builtin','-DDUMP_STEPS',edge,'-lm','-o',exe)
-    expected = run(exe)
-    assert len(expected)==256*9*(4+8+10)
-    for level in ('-O0','-O1'):
-        flags=[candidate,level,'--verify-each','-fintegrated-as','-DTEST_ERRNO']
-        binary64=Path(tmp)/('narrow'+level)
-        assert not run(*flags,'-mlong-double-64',edge,root/'runtime/math.c','-o',binary64)
-        assert not run(binary64)
-        linux=Path(tmp)/('steps'+level)
-        assert not run(*flags,'-DDUMP_STEPS','--linux-static','--ld='+str(build/'iron-ld'),
-                       edge,root/'runtime/math.c',build/'libiron.a','-o',linux)
-        actual=run(*prefix,linux)
-        assert len(actual)==len(expected)
-        for offset,(a,b) in enumerate(zip(actual,expected)):
-            assert a==b,(level,'adjacent sample',offset//198,'byte',offset%198,a,b)
-        print(level,256*9*3,'bit-exact results in three formats plus range and binary64 checks')
+def angular_errors(actual,expected):
+    assert len(actual)==len(expected)==18*18*44
+    offset=0
+    errors=[0,0,0]
+    for j in range(18*18):
+        for k,width in enumerate((4,8,10)):
+            def rank(data):
+                bits=int.from_bytes(data[offset:offset+width],'little')
+                sign=bits>>(width*8-1)
+                if width==10:
+                    bits=(bits>>64)<<63 | (bits&((1<<63)-1))
+                return sign,bits
+            for op in ('atan2','carg'):
+                s,a=rank(actual)
+                t,b=rank(expected)
+                assert s==t and (a==b if not a or not b else abs(a-b)<=2),(j,width,op,s,t,a,b)
+                errors[k]=max(errors[k],abs(a-b))
+                offset+=width
+    return errors
 
-with tempfile.TemporaryDirectory(dir=build) as tmp:
-    edge = root/'tests/roots.c'
-    exe = Path(tmp)/'reference'
-    assert not run(ref,'-std=c17','-fno-builtin','-DDUMP_ROOTS',edge,'-lm','-o',exe)
-    expected = run(exe)
-    root_checks(expected)
-    for level in ('-O0','-O1'):
-        flags=[candidate,level,'--verify-each','-fintegrated-as','-DTEST_ERRNO']
-        binary64=Path(tmp)/('narrow'+level)
-        assert not run(*flags,'-mlong-double-64',edge,root/'runtime/math.c','-o',binary64)
-        assert not run(binary64)
-        linux=Path(tmp)/('roots'+level)
-        assert not run(*flags,'-DDUMP_ROOTS','--linux-static','--ld='+str(build/'iron-ld'),
-                       edge,root/'runtime/math.c',build/'libiron.a','-o',linux)
-        errors=root_checks(run(*prefix,linux),expected)
-        print(level,768*3*3,'sqrt, hypot and cabs results, maximum ulps',*errors)
+# Check value bits, excluding the six padding bytes of x87 objects.
+def check_formats(name, define):
+    with tempfile.TemporaryDirectory(dir=build) as tmp:
+        edge = root/'tests'/f'{name}.c'
+        exe = Path(tmp)/'reference'
+        assert not run(ref,'-std=c17','-fno-builtin',define,edge,'-lm','-o',exe)
+        expected = run(exe)
+        if name=='roots':
+            root_checks(expected)
+        for level in ('-O0','-O1'):
+            flags=[candidate,level,'--verify-each','-fintegrated-as','-DTEST_ERRNO']
+            binary64=Path(tmp)/('narrow'+level)
+            assert not run(*flags,'-mlong-double-64',edge,root/'runtime/math.c','-o',binary64)
+            assert not run(binary64)
+            linux=Path(tmp)/(name+level)
+            assert not run(*flags,define,'--linux-static','--ld='+str(build/'iron-ld'),
+                           edge,root/'runtime/math.c',build/'libiron.a','-o',linux)
+            actual=run(*prefix,linux)
+            if name=='roots':
+                errors=root_checks(actual,expected)
+                print(level,768*3*3,'sqrt, hypot and cabs results, maximum ulps',*errors)
+            elif name=='phase':
+                errors=angular_errors(actual,expected)
+                print(level,18*18*6,'atan2 and carg results, maximum ulps per precision',*errors)
+            else:
+                assert len(actual)==len(expected)==256*9*(4+8+10)
+                for offset,(a,b) in enumerate(zip(actual,expected)):
+                    assert a==b,(level,'adjacent sample',offset//198,'byte',offset%198,a,b)
+                print(level,256*9*3,'bit-exact results in three formats plus range and binary64 checks')
+
+check_formats('adjacent','-DDUMP_STEPS')
+check_formats('roots','-DDUMP_ROOTS')
+check_formats('phase','-DDUMP_ANGLES')
 
 rng = random.Random(15748)
 cases = [(0.0, -3.0), (-0.0, 3.0), (1.0, 0.0), (-7.5, 2.5), (-1.5, -3.0),

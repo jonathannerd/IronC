@@ -16,6 +16,7 @@
                    float _Complex : cf##f, double _Complex : cf, long double _Complex : cf##l)(x)
 #define sqrt(x) __iron_both(sqrt, csqrt, x)
 #define fabs(x) __iron_both(fabs, cabs, x)
+#define atan2(x, y) __iron_pair(atan2, x, y)
 #define hypot(x, y) __iron_pair(hypot, x, y)
 #define fmin(x, y) __iron_pair(fmin, x, y)
 #define fmax(x, y) __iron_pair(fmax, x, y)
@@ -24,6 +25,12 @@
 #define nextafter(x, y) __iron_pair(nextafter, x, y)
 // nexttoward's direction always has long double type.
 #define nexttoward(x, y) __iron_real_fn(__iron_rank(x), nexttoward)((x), (y))
+
+#define __iron_complex_fn(fn, x)                                                                   \
+    __iron_generic((x), float : fn##f, float _Complex : fn##f, long double : fn##l,                \
+                   long double _Complex : fn##l, default : fn)(x)
+#define carg(x) __iron_complex_fn(carg, x)
+#define cproj(x) __iron_complex_fn(cproj, x)
 
 // Preserve the constant-expression forms supplied by complex.h.
 #undef creal

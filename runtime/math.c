@@ -604,27 +604,68 @@ static long double acute(long double x) {
         s = 1.0L / i - x * x * s;
     return offset + x * s;
 }
-double atan2(double y, double x) {
-    if (x != x || y != y)
+long double atan2l(long double y, long double x) {
+    if (isnan(x) || isnan(y))
         return x + y;
-    int negative = (bits(x) & SIGN) != 0;
+    int negative = signbit(x);
     if (!y)
-        return copysign(negative ? (double)pi : 0, y);
+        return copysignl(negative ? pi : 0, y);
     if (!x)
-        return copysign(pi / 2, y);
-    double a = fabs(x), b = fabs(y);
+        return copysignl(pi / 2, y);
+    long double a = fabsl(x), b = fabsl(y);
+    // A ratio at most one avoids overflow. The diagonal case includes
+    // two infinite magnitudes, for which a/b would be indeterminate.
     long double t;
     if (a == b)
         t = pi / 4;
     else if (b < a)
-        t = acute((long double)b / a);
+        t = acute(b / a);
     else
-        t = pi / 2 - acute((long double)a / b);
-    return copysign(negative ? pi - t : t, y);
+        t = pi / 2 - acute(a / b);
+    return copysignl(negative ? pi - t : t, y);
+}
+float atan2f(float y, float x) {
+    return (float)atan2l(y, x);
+}
+double atan2(double y, double x) {
+    return (double)atan2l(y, x);
+}
+float atanf(float x) {
+    return atan2f(x, 1);
 }
 double atan(double x) {
     return atan2(x, 1);
 }
+long double atanl(long double x) {
+    return atan2l(x, 1);
+}
+
+// Function forms remain addressable when the constant-expression macros
+// in complex.h are suppressed, for instance in a table of callbacks.
+#define COMPONENTS(T, S, MAKE, COPY)                                                               \
+    T(creal##S)(T complex z) {                                                                     \
+        return creal##S(z);                                                                        \
+    }                                                                                              \
+    T(cimag##S)(T complex z) {                                                                     \
+        return cimag##S(z);                                                                        \
+    }                                                                                              \
+    T complex(conj##S)(T complex z) {                                                              \
+        return conj##S(z);                                                                         \
+    }                                                                                              \
+    T complex cproj##S(T complex z) {                                                              \
+        T x = creal##S(z), y = cimag##S(z);                                                        \
+        if (isinf(x) || isinf(y))                                                                  \
+            return MAKE(INFINITY, COPY(0, y));                                                     \
+        return z;                                                                                  \
+    }                                                                                              \
+    T carg##S(T complex z) {                                                                       \
+        return atan2##S(cimag##S(z), creal##S(z));                                                 \
+    }
+COMPONENTS(float, f, CMPLXF, copysignf)
+COMPONENTS(double, , CMPLX, copysign)
+COMPONENTS(long double, l, CMPLXL, copysignl)
+#undef COMPONENTS
+
 static double complement(double x) {
     return sqrt((double)((1.0L - x) * (1.0L + x)));
 }

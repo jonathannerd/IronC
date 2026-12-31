@@ -1,10 +1,10 @@
 # IronC verified state
 
-The end-to-end release checkpoint at 8b6fba1 was built on Apple M4 with Apple Clang 21 and CMake. Hosted output is Darwin x86-64 via Rosetta. ELF output is Linux x86-64 tested with Unicorn 2.1.4 and bounded syscall hooks. Native Linux, Linux system libc, GCC and a Linux kernel were unavailable.
+The end-to-end release checkpoint at 7754048 was built on Apple M4 with Apple Clang 21 and CMake. Hosted output is Darwin x86-64 via Rosetta. ELF output is Linux x86-64 tested with Unicorn 2.1.4 and bounded syscall hooks. Native Linux, Linux system libc, GCC and a Linux kernel were unavailable.
 
 IronC builds its compiler, assembler, linker and runtime through three generations. Its Linux tools have compiled and run the Lua interpreter and bytecode compiler, the zlib example, LZ4 file operations and SQLite queries. At 6dbad56 the compiler also rebuilt itself with Make. A simulated change to object.h rebuilt three units and a change to iron.h rebuilt all 16. Clean builds ran no recipes. Outputs were identical and the rebuilt compiler passed N-queens. At 115dd19, literal include names and multiline comments passed 42/42 suites in build-direct. See [design notes](DESIGN.md) for implementation details and measurements.
 
-At 8b6fba1, Release, Debug and ASan/UBSan each passed all 51 suites with no skips. The hosted Stage 3 compiler matched the reference output for Lua 5.4.8, zlib 1.3.1, LZ4 1.10.0 and SQLite 3.46.1 at both levels, 55 upstream objects per level. Both SQLite Session and the two-process FTS5 and R*Tree test passed at both levels, including the 57,344-byte database round trip. The Gumbo test passed with 17 library objects, a driver, a demo and 64 trees per level. All 256 four-way copy patterns matched Python and Clang across 2,304 outputs. The [design notes](DESIGN.md) record code size changes.
+At 7754048, Release, Debug and ASan/UBSan each passed all 53 suites with no skips. The hosted Stage 3 compiler matched the reference output for Lua 5.4.8, zlib 1.3.1, LZ4 1.10.0 and SQLite 3.46.1 at both levels, 55 upstream objects per level. Both SQLite Session and the two-process FTS5 and R*Tree test passed at both levels, including the 57,344-byte database round trip. The Gumbo test passed with 17 library objects, a driver, a demo and 64 trees per level. All 256 four-way copy patterns matched Python and Clang across 2,304 outputs. The [design notes](DESIGN.md) record code size changes.
 
 ## Rebuild and demo
 
@@ -56,10 +56,10 @@ python3.12 scripts/elf_runner.py --large build-same/apps/lua-guest-O1
 python3.12 scripts/elf_runner.py build-same/apps/lua-linux 'print(math.sqrt(1764))'
 ```
 
-The larger demo enables FTS5 and R*Tree. The saved guest programs in build-acplx/upstream were generated with the hosted and ELF Stage 3 compilers at 194b502. Run either guest binary without arguments to build the database and query it in memory. The workload script exercises save and read in separate processes.
+The larger demo enables FTS5 and R*Tree. The saved guest programs in build-same/upstream were generated with the hosted and ELF Stage 3 compilers at 8b6fba1. Run either guest binary without arguments to build the database and query it in memory. The workload script exercises save and read in separate processes.
 
 ```sh
-python3.12 scripts/elf_runner.py --large --files build-acplx/upstream/indexes-guest-O1
+python3.12 scripts/elf_runner.py --large --files build-same/upstream/indexes-guest-O1
 python3 scripts/upstream.py "$stage" --sqlite-indexes --out build-same/apps
 python3.12 scripts/upstream.py "$stage" --linux --tools build-same --sqlite-indexes --out build-same/apps
 python3.12 scripts/upstream.py "$stage" --guest-stage "$(head -1 build-same/elf-boot.log)/stage3" --sqlite-indexes --check-partial --out build-same/upstream
@@ -110,6 +110,8 @@ ok
 
 ## Bootstrap evidence
 
+At 7754048 in build-wio the hosted Stages 1 through 3 shared SHA-256 12aa11f47fef20dc3b641c7ac7d05b46452812ee2003e8ed0c42fc87b26add51. All 16 hosted objects and the compiler matched in Stages 2 and 3. Each generation including Stage 0 passed the three acceptance and independent configurations in the table. The ELF compiler digest was 97c428a61701de9bff6321e986a1ae77ef34f2ea93605736f7ae18f939963780. All 44 artifacts matched across Stages 1–3. Each generation ran 68 programs at each level and preserved an existing output after a rejection. Stage 3 passed 19 additional runs and four rejections per level, plus IR, timestamp, header and dependency checks.
+
 At 8b6fba1 in build-same, all 16 compiler objects and the executable matched byte for byte across hosted Stages 2 and 3. The compiler digest in Stages 1–3 was ef6ded3f1f68a0e4fcb9aec14fa92ae7b16c65ecf2779eb64de5db14f159e105. All four generations passed the three acceptance configurations and 259 independent checks per configuration. Each also passed 226 declaration diagnostics, the signed power-of-two tests and the boolean and complex atomic suites.
 
 The ELF compiler digest was 21cf078ad2b31d4889c4d54152762a540d5cbb5ec32cd10f3f991b8904a05977. The three generations matched across 44 artifacts. Each passed 126 guest compile, link and execution checks covering 63 fixtures at two optimization levels and one preserved-output rejection. Guest Stage 3 passed another 19 runs and four rejections per level plus IR, timestamp, header and dependency checks.
@@ -134,6 +136,8 @@ At e9d3c4f the hosted and ELF bootstraps also passed in build-reloc. Hosted stag
 
 | Check | Result |
 |---|---|
+| CTest at 7754048 | 53/53 each for Debug, Release and ASan/UBSan. No failures or skips. |
+| Damaged inputs at 7754048 | ASan/UBSan diagnosed 3,858 and accepted 238 of 4,096 inputs from seed 86440. In advanced mode it diagnosed 1,944 and accepted 104 of 2,048 inputs from seed 82768. No crashes, timeouts or sanitizer failures. |
 | CTest at 8b6fba1 | 51/51 each for Debug, Release and ASan/UBSan, zero failures or skips. The ELF ABI test now includes 28 mixed Clang runs. |
 | Damaged inputs at 8b6fba1 | Under ASan/UBSan, 4,096 mutations from seed 78248 gave 3,810 diagnostics and 286 accepted inputs. Another 2,048 from seed 78672 in advanced mode gave 1,938 diagnostics and 110 accepted inputs. No crashes, timeouts or sanitizer failures. |
 | Differential at 8b6fba1 | Hosted Stage 3 matched Clang for 1,000 distinct programs at -O1, 6,000 inputs starting at seed 24000, plus 128 two-unit programs at both levels starting at seed 99304. |
@@ -203,6 +207,9 @@ The Linux comparison uses installed NDK LLD 21 and Apple Clang as independent to
 
 ## Recent implementation changes
 
+- At edc0c35 and 7754048 the freestanding runtime gained wide character, line and formatted stream I/O. Tests include 128 records through a 17-byte buffer, embedded zeros, a field 300 characters wide, pushback, positions, redirection and invalid encodings.
+- At f3d5347 and de59a85 integer constant expressions gained separate operand checks. The suite covers 176 generated assertions and 183 preserved-output diagnostics. A static pointer initialized with `(int *)(unsigned char)256` now holds null. Static conditional pointers emit a relocation for the selected symbol only. Initializer diagnostics rose to 16.
+
 - At 11b16e6, all 52 Release suites passed in build-limit. The constant checks now include 158 rejections. All four Linux assembler and linker combinations passed 18 programs at each level for 144 executions. The 72 iron-ld payloads matched LLD and 72 partial links matched direct links. The programs ran under Unicorn.
 
 - At ea362ff, required constant expressions reject signed overflow, division of a signed minimum by −1 and shifts outside the promoted width. The test covers 176 generated assertions and 105 preserved-output diagnostics.
@@ -253,32 +260,16 @@ python3.12 tests/numeric_runtime.py build-tbss "$PWD/scripts/clang-x86" "$stage"
 
 ## Known limits and next steps
 
-At 11b16e6, the following non-integer operands are accepted in an integer constant expression. Apple Clang 21 diagnoses the expression with -std=c17 -pedantic-errors. Check the allowed operands separately from evaluating the selected branches. Preserve immediate floating-to-integer casts and valid uint wraparound.
+A C17 math probe passes with Clang and fails in build-dialects with an undeclared nexttoward. Compare the direction in long double and then step the original precision by one representable value. Rounding the direction to double first would erase this difference.
 
 ```sh
-echo '_Static_assert(1.0 < 2.0, "floating operands");' >build-limit/ice.c
-build-limit/ironc -O1 --verify-each -fintegrated-as -c build-limit/ice.c -o build-limit/ice.o
+echo '#include <math.h>' >build-dialects/step.c
+echo 'int main(void){return nexttoward(1.0,1.0L+0x1p-63L)!=0x1.0000000000001p0;}' >>build-dialects/step.c
+build-dialects/ironc -std=c17 -O1 --verify-each -fintegrated-as build-dialects/step.c -lm -o build-dialects/step
 ```
 
 At 69ecdc7 the legacy declaration tests cover 135 rejections and bidirectional Clang calls at both levels. Clang 21 compiled the minimal C17 definition `int f(int); int f(i) _Bool i; {return i;}` with a low-bit mask, giving zero on f(4). IronC converts the nonzero incoming integer to one. tests/legacy_bool.c preserves the isolated case. The mixed ABI checks use boolean inputs in the common range.
 
-The old repeated-designator reproducer now returns zero. At e9d3c4f a block-scope static pointer to a variable length array is rejected as requiring a constant bound. The Clang C17 reference accepts it and returns 42.
-
-```sh
-cat >build-reloc/static-vm.c <<'EOF'
-static int f(int n) {
-    static int (*p)[n];
-    int a[n];
-    p = &a;
-    int size = sizeof *p;
-    p = 0;
-    return size == n*sizeof(int) ? 42 : 1;
-}
-int main(void) { return f(3); }
-EOF
-build-reloc/ironc -O1 --verify-each -fintegrated-as build-reloc/static-vm.c -o build-reloc/static-vm
-```
-
-At 7bd7db0 block static pointers now support runtime extents and aggregate members hidden behind variably modified typedefs receive diagnostics. The release suite passed 39/39 in build-vm. tests/static_vm.c checks recalculation of extents, strides and persistence of the pointer object. Other gaps include oversized atomics, time zones, special values in complex arithmetic, full function specifier constraints, dynamic linking and language modes beyond the C17 subset. GNU extensions are limited. Strict C90, C99, C11 and C23 modes need independent diagnostics and positive tests.
+Block static pointers with runtime extents are covered by tests/static_vm.c. Other gaps include oversized atomics, time zones, special values in complex arithmetic, full function specifier constraints and dynamic linking. GNU extensions are limited. C90 and C23 are unsupported.
 
 Continue at the latest verified checkpoint. Keep native Linux, kernel, libc and GCC testing open. Expand the freestanding library and standalone linker, test more upstream projects and measure optimization changes. The broader roadmap includes graph coloring, loop and interprocedural optimization, vectorization, PGO, LTO, DWARF, static analysis, sanitizer instrumentation and Linux AArch64. Later targets include macOS ARM64, Windows x86-64, RISC-V and WebAssembly.

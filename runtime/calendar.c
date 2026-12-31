@@ -1,6 +1,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <time.h>
+#include "format_cursor.h"
 
 // Proleptic Gregorian calendar in UTC. Year 1 starts 719162 days before
 // the Unix epoch. Division must round down for dates before the epoch.
@@ -87,12 +88,16 @@ time_t mktime(struct tm *t) {
 // buffer so that neither nested composite formats nor padding can overrun it.
 typedef struct {
     char *data;
+    wchar_t *wide;
     size_t used, limit;
 } DateText;
-static int character(DateText *s, char c) {
+static int character(DateText *s, int c) {
     if (s->used == s->limit)
         return 0;
-    s->data[s->used++] = c;
+    if (s->wide)
+        s->wide[s->used++] = c;
+    else
+        s->data[s->used++] = c;
     return 1;
 }
 static int text(DateText *s, const char *name, int abbreviated) {
@@ -132,22 +137,22 @@ static long iso_value(const struct tm *t, int week) {
     }
     return week ? thursday / 7 + 1 : year;
 }
-static int format_date(DateText *s, const char *format, const struct tm *t) {
+static int format_date(DateText *s, Cursor format, const struct tm *t) {
     static const char *days[] = {"Sunday",   "Monday", "Tuesday", "Wednesday",
                                  "Thursday", "Friday", "Saturday"};
     static const char *months[] = {"January",   "February", "March",    "April",
                                    "May",       "June",     "July",     "August",
                                    "September", "October",  "November", "December"};
-    while (*format) {
-        char c = *format++;
+    while (fmt_peek(&format)) {
+        int c = fmt_take(&format);
         if (c != '%') {
             if (!character(s, c))
                 return 0;
             continue;
         }
-        c = *format++;
+        c = fmt_take(&format);
         if (c == 'E' || c == 'O')
-            c = *format++;
+            c = fmt_take(&format);
         int width = 2;
         long value = 0;
         const char *part = NULL;
@@ -258,7 +263,7 @@ static int format_date(DateText *s, const char *format, const struct tm *t) {
         default:
             return 0;
         }
-        if (part ? !format_date(s, part, t) : !digits(s, value, width, c == 'e'))
+        if (part ? !format_date(s, (Cursor){part, NULL}, t) : !digits(s, value, width, c == 'e'))
             return 0;
     }
     return 1;
@@ -266,8 +271,17 @@ static int format_date(DateText *s, const char *format, const struct tm *t) {
 size_t strftime(char *dest, size_t capacity, const char *format, const struct tm *t) {
     if (!capacity)
         return 0;
-    DateText s = {dest, 0, capacity - 1};
-    if (!format_date(&s, format, t))
+    DateText s = {dest, NULL, 0, capacity - 1};
+    if (!format_date(&s, (Cursor){format, NULL}, t))
+        return 0;
+    dest[s.used] = 0;
+    return s.used;
+}
+size_t wcsftime(wchar_t *dest, size_t capacity, const wchar_t *format, const struct tm *t) {
+    if (!capacity)
+        return 0;
+    DateText s = {NULL, dest, 0, capacity - 1};
+    if (!format_date(&s, (Cursor){NULL, format}, t))
         return 0;
     dest[s.used] = 0;
     return s.used;

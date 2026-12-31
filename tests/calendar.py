@@ -42,6 +42,7 @@ for dt in sorted(dates):
     formatted.append((f'{dt.year:04}-{dt.month:02}-{dt.day:02} {dt.hour:02}:{dt.minute:02}:{dt.second:02} '
                       f'{iso:04}-W{week:02}-{weekday} {iso%100:02} {dt:%U %W %j} +0000 UTC').encode())
 src='''#include <time.h>
+#include <wchar.h>
 #include <unistd.h>
 static long times[]={'''+','.join(f'{n}L' for n in stamps)+'''};
 int main(void) {
@@ -54,6 +55,10 @@ int main(void) {
     char buffer[80];
     size_t n=strftime(buffer,sizeof buffer,"%F %T %G-W%V-%u %g %U %W %j %z %Z",&t);
     if(!n || write(1,buffer,n)!=n) return 4;
+    wchar_t wide[80];
+    size_t count=wcsftime(wide,80,L"%F %T %G-W%V-%u %g %U %W %j %z %Z",&t);
+    if(count!=n || wide[count]) return 5;
+    for(size_t j=0;j<count;j++) if(wide[j]!=buffer[j]) return 6;
   }
   return 0;
 }
@@ -82,4 +87,4 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                     assert value==text,(stamp,value,text)
                     offset+=len(text)
                 assert offset==len(r.stdout),(offset,len(r.stdout))
-        print(level,len(rows),'UTC dates, formatted weeks, inverse timestamps, range and buffer checks passed')
+        print(level,len(rows),'UTC dates, byte and wide formatted weeks, inverse timestamps, range and buffer checks passed')

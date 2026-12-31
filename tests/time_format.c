@@ -1,3 +1,4 @@
+#include <wchar.h>
 #include <time.h>
 #include <string.h>
 
@@ -12,6 +13,21 @@ static int check(struct tm *t, const char *format, const char *want) {
     for (size_t capacity = 0; capacity <= n; ++capacity) {
         buf[capacity] = 1;
         if (strftime(buf, capacity, format, t) || buf[capacity] != 1)
+            return 3;
+    }
+    return 0;
+}
+static int wide_check(struct tm *t, const wchar_t *format, const wchar_t *want) {
+    wchar_t buf[160];
+    size_t n = wcslen(want);
+    if (n + 2 > sizeof buf / sizeof *buf)
+        return 1;
+    wmemset(buf, 0x1234, n + 2);
+    if (wcsftime(buf, n + 1, format, t) != n || wcscmp(buf, want) || buf[n + 1] != 0x1234)
+        return 2;
+    for (size_t capacity = 0; capacity <= n; ++capacity) {
+        buf[capacity] = 0x1234;
+        if (wcsftime(buf, capacity, format, t) || buf[capacity] != 0x1234)
             return 3;
     }
     return 0;
@@ -37,5 +53,14 @@ int main(void) {
     if (check(t, "%F %r %G %g %V %u %w %U %W %j",
               "2021-01-01 12:34:56 PM 2020 20 53 5 5 00 00 001"))
         return 6;
+    if (wide_check(t, L"\u0125Y \u03bb %F %r \U0001f680 %G-W%V-%u",
+                   L"\u0125Y \u03bb 2021-01-01 12:34:56 PM \U0001f680 2020-W53-5"))
+        return 7;
+    if (wide_check(t, L"%Ec|%x|%X %Od %Oy %Z %z %% %t%n",
+                   L"Fri Jan  1 12:34:56 2021|01/01/21|12:34:56 01 21 UTC +0000 % \t\n"))
+        return 8;
+    t->tm_isdst = -1;
+    if (wide_check(t, L"%z%Z", L"") || wide_check(t, L"", L""))
+        return 9;
     return 0;
 }

@@ -50,7 +50,7 @@ def verify(stage):
            ('acceptance/05_language/varargs.c',36,b''),('examples/queens.c',0,b'1 0 0 2 10 4 40 92\n'),
            ('tests/runtime.c',0,b'hello\n'),('tests/format.c',0,b'4294967295 00AB test -19\n'),
            ('tests/parallel_copy.c',0,b''), ('tests/parameter_scope.c',0,b''), ('tests/parameter_promotion.c',0,b''),
-           ('tests/enums.c',0,b''), ('tests/composite.c',0,b''),
+           ('tests/enums.c',0,b''), ('tests/composite.c',0,b''), ('tests/statement_scope.c',0,b''),
            ('tests/heap.c',0,b'heap ok\n'),('tests/vla.c',0,b''), ('tests/static_vm.c',0,b''), ('tests/extended.c',0,b''), ('tests/complex.c',0,b''), ('tests/characters.c',0,b''),
            ('tests/identifiers.c',0,b''), ('tests/spelling.c',0,b''), ('tests/tls_local.c',0,b''),
            ('tests/byteops.c',0,b''), ('tests/widths.c',0,b''), ('tests/context.c',0,b''), ('tests/atomic_widths.c',0,b''),

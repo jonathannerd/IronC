@@ -219,7 +219,7 @@ static Symbol *bind_local(Token *name, Type *t, Symbol *s) {
 }
 static Node *expr(int min);
 static Node *num(long val, Type *t);
-static Node *statement(void);
+static Node *statement(int block_item);
 static Type *declarator(Type *base, Token **name);
 static int typename_start(void) {
     Binding *b = lookup(tok->s);
@@ -1833,7 +1833,7 @@ static Node *block(void) {
     while (!take("}")) {
         if (!tok->kind)
             error(tok, "expected '}'");
-        *tail = statement();
+        *tail = statement(1);
         tail = &(*tail)->next;
     }
     if (vla != entry) {
@@ -2286,11 +2286,17 @@ static void function_specifiers(Specifiers *d, Type *t, Token *name) {
     if (t->kind == FUNC && (d->reg || d->automatic || d->tls || d->has_alignment))
         error(name, "invalid function storage class or alignment");
 }
-static Node *declaration(void) {
+static int declaration_start(void) {
+    return typename_start() || is("extern") || is("_Alignas") || is("typedef") || is("static") ||
+           is("register") || is("auto") || is("inline") || is("_Thread_local") || is("_Noreturn");
+}
+static Node *declaration(int loop) {
     Specifiers d = {0};
     Type *base = declaration_type(&d);
     int internal = d.internal, ext = d.ext, alias = d.alias, align = d.align;
     Node *x = node(BLOCK, tvoid, NULL, NULL);
+    if (loop && (internal || ext || alias || d.tls || is(";")))
+        error(tok, "for declaration requires automatic objects");
     if (d.tls && !internal && !ext)
         error(tok, "block thread storage requires static or extern");
     if (d.tag && !d.alias && !d.inlined && !d.tls && !d.no_return && take(";"))
@@ -2304,6 +2310,8 @@ static Node *declaration(void) {
         if (!name)
             error(tok, "expected name");
         function_specifiers(&d, t, name);
+        if (loop && t->kind == FUNC)
+            error(name, "function declaration in for initializer");
         int dynamic = variable_type(t);
         if (dynamic) {
             // A block static pointer can use a runtime stride. The pointer
@@ -2430,7 +2438,14 @@ static void assertion(void) {
 }
 static Node *controlled(void) {
     Symbol *entry = vla;
-    Node *body = statement();
+    // Each controlled statement has block scope, even without braces.
+    // A compound statement manages its own enter/leave pair.
+    int implicit = !is("{");
+    if (implicit)
+        enter();
+    Node *body = statement(0);
+    if (implicit)
+        leave();
     if (vla != entry)
         error(tok, "variable array requires compound statement");
     return body;
@@ -2461,8 +2476,8 @@ static void order_cases(Node *s) {
         if (s->cases[j]->val == s->cases[j - 1]->val)
             error(s->cases[j]->at, "duplicate case");
 }
-static Node *statement(void) {
-    if (take("_Static_assert")) {
+static Node *statement(int block_item) {
+    if (block_item && take("_Static_assert")) {
         assertion();
         return node(BLOCK, tvoid, NULL, NULL);
     }
@@ -2473,6 +2488,7 @@ static Node *statement(void) {
         return n;
     }
     if (take("switch")) {
+        enter();
         Node *old = switch_node;
         Symbol *old_break = break_vla, *old_switch = switch_vla;
         break_vla = switch_vla = vla;
@@ -2489,6 +2505,7 @@ static Node *statement(void) {
         break_vla = old_break;
         switch_vla = old_switch;
         brk = prev;
+        leave();
         return x;
     }
     if (is("case") || is("default")) {
@@ -2510,14 +2527,14 @@ static Node *statement(void) {
             switch_node->label = n->label;
         }
         need(":");
-        n->a = statement();
+        n->a = statement(0);
         return n;
     }
     if (tok->kind == IDENT && !strcmp(tok->next->s, ":")) {
         Node *n = node(LABEL, tvoid, NULL, NULL);
         n->label = goto_target(ident(), NULL);
         need(":");
-        n->a = statement();
+        n->a = statement(0);
         return n;
     }
 
@@ -2541,10 +2558,12 @@ static Node *statement(void) {
         return x;
     }
     if (take("if")) {
+        enter();
         Node *x = node(IF, tvoid, test(), NULL);
         x->b = controlled();
         if (take("else"))
             x->c = controlled();
+        leave();
         return x;
     }
     if (is("for") || is("while") || is("do")) {
@@ -2556,8 +2575,8 @@ static Node *statement(void) {
         enter();
         if (take("for")) {
             need("(");
-            if (typename_start())
-                x->a = declaration();
+            if (declaration_start())
+                x->a = declaration(1);
             else if (!take(";")) {
                 x->a = expr(1);
                 need(";");
@@ -2602,9 +2621,11 @@ static Node *statement(void) {
         need(";");
         return x;
     }
-    if (typename_start() || is("extern") || is("_Alignas") || is("typedef") || is("static") ||
-        is("register") || is("auto") || is("inline") || is("_Thread_local") || is("_Noreturn"))
-        return declaration();
+    if (declaration_start()) {
+        if (!block_item)
+            error(tok, "expected a statement before declaration");
+        return declaration(0);
+    }
     if (take(";"))
         return node(BLOCK, tvoid, NULL, NULL);
     Node *x = expr(1);

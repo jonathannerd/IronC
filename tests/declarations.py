@@ -193,6 +193,20 @@ cases += ['extern const int a[3]; int a[3];',
           'int f(int (*)(int)); int f(int (*)()); int g(void){return f((double (*)(int))0);}',
           'int f(int (*)[3]); int f(int (*p)[]){return sizeof *p;}']
 
+cases += ['void f(void){if(1) int x=1;}', 'void f(void){if(0);else int x=2;}',
+          'void f(void){while(0) typedef int T;}', 'void f(void){do int i; while(0);}',
+          'void f(void){if(1) _Static_assert(1,"x");}',
+          'int f(int n){switch(n) {case 1: int x=2;return x;} return 0;}',
+          'void f(void){goto done; done: int r=1;}',
+          'void f(void){for(static int i=0;i<2;i++);}',
+          'void f(void){for(extern int i;;);}', 'void f(void){for(typedef int T;;);}',
+          'void f(void){for(int g(void);;);}', 'void f(void){for(struct T;;);}',
+          'int f(void){if(sizeof(enum{A}))return 1; return A;}',
+          'int f(void){switch(sizeof(enum{A})){case 4: break;} return A;}',
+          'int f(int n){if(n)n=sizeof(enum{A});else n=A;return n;}',
+          'int f(void){do (void)sizeof(enum{A});while(A);return 1;}',
+          'int f(void){for(register int i=0;i<3;i++){}return i;}']
+
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
     assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.returncode,p.stderr[:800])
@@ -212,6 +226,12 @@ with tempfile.TemporaryDirectory() as tmp:
     for level in ('-O0', '-O1'):
         run(cc,level,'--verify-each','-fintegrated-as',joined,'-o','composite')
         run(work/'composite')
+    control = Path(__file__).resolve().with_name('statement_scope.c')
+    run(ref,'-std=c17','-pedantic-errors',control,'-o','control-ref')
+    run(work/'control-ref')
+    for level in ('-O0', '-O1'):
+        run(cc,level,'--verify-each','-fintegrated-as',control,'-o','control')
+        run(work/'control')
     # The tag visibility warning describes the scope under test.
     scope = Path(__file__).resolve().with_name('parameter_scope.c')
     run(ref,'-std=c17','-pedantic-errors','-Wno-visibility',scope,'-o','scope-ref')

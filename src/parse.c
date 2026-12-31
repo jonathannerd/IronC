@@ -117,6 +117,10 @@ struct Binding {
     int level;
     Binding *next, *chain;
 };
+struct ParameterScope {
+    Binding *names;
+    Tag *tags;
+};
 static Binding *names, *bindings[NAME_BUCKETS], *linked[NAME_BUCKETS];
 static int depth;
 static void enter(void) {
@@ -130,6 +134,42 @@ static void leave(void) {
     while (tags && tags->level == depth)
         tags = tags->next;
     depth--;
+}
+// A parameter list initially has prototype scope. Only the outer
+// parameter list of a definition extends into the function body. Keep
+// the original symbols so already parsed array bounds still refer to
+// the arguments that receive storage in the prologue.
+static void save_parameters(Type *t) {
+    if ((names && names->level == depth) || (tags && tags->level == depth)) {
+        t->scope = alloc(sizeof(struct ParameterScope));
+        t->scope->names = names;
+        t->scope->tags = tags;
+    }
+    leave();
+}
+static void enter_parameters(Type *t) {
+    enter();
+    if (!t->scope)
+        return;
+    // The file scope may have acquired the function name in the
+    // meantime. Relink every bucket instead of restoring stale heads.
+    Binding *b = t->scope->names;
+    while (b && b->level == depth) {
+        Binding *next = b->next;
+        unsigned k = name_bucket(b->name);
+        b->chain = bindings[k];
+        bindings[k] = b;
+        b->next = names;
+        names = b;
+        b = next;
+    }
+    Tag *tag = t->scope->tags;
+    while (tag && tag->level == depth) {
+        Tag *next = tag->next;
+        tag->next = tags;
+        tags = tag;
+        tag = next;
+    }
 }
 static Binding *lookup(char *name) {
     for (Binding *b = bindings[name_bucket(name)]; b; b = b->chain)
@@ -569,7 +609,7 @@ static Type *suffix(Type *base) {
         tail = &p->next;
     } while (take(","));
     need(")");
-    leave();
+    save_parameters(t);
     return t;
 }
 // Parentheses let a later suffix change the element type of an already
@@ -1219,7 +1259,11 @@ static Type *record(void) {
     Tag *tag = tags;
     while (tag && (!name || strcmp(tag->name, name->s)))
         tag = tag->next;
-    if (!tag || (is("{") && tag->level != depth)) {
+    // A standalone forward declaration introduces a new tag even
+    // when an identically named outer tag is already visible.
+    if (!tag || ((is("{") || (!en && is(";"))) && tag->level != depth)) {
+        if (en && !is("{"))
+            error(name ? name : tok, "unknown enum tag");
         tag = alloc(sizeof(Tag));
         tag->name = name ? name->s : "";
         tag->isunion = un;
@@ -2590,8 +2634,9 @@ Function *parse(Token *tokens) {
             error(tok, "invalid storage class at file scope");
         if (d.tag && !d.alias && !d.inlined && !d.tls && !d.no_return && take(";"))
             continue;
-        int definition = 0;
+        int definition = 0, declarators = 0;
         do {
+            declarators++;
             Token *name = NULL;
             Type *t = aligned_type(declarator(base, &name), align);
             if (!name)
@@ -2611,8 +2656,11 @@ Function *parse(Token *tokens) {
                 error(name, "object has void type");
             Symbol *s = linked_symbol(name, t, &d);
             if (t->kind != FUNC) {
-                if (!ext)
+                if (!ext) {
                     s->defined = 1;
+                    if (!t->size && !s->tentative)
+                        s->tentative = name;
+                }
                 if (take("=")) {
                     if (t->kind != ARRAY || t->len)
                         s->type = t;
@@ -2635,6 +2683,8 @@ Function *parse(Token *tokens) {
             }
             if (!take("{"))
                 continue;
+            if (t == base || declarators != 1)
+                error(name, "expected a single function declarator in definition");
             if (s->defined)
                 error(name, "function redefinition");
             if (t->unspecified && !s->type->unspecified)
@@ -2647,7 +2697,7 @@ Function *parse(Token *tokens) {
             *tail = fn;
             tail = &fn->next;
             if (!legacy)
-                enter();
+                enter_parameters(t);
             Symbol **param = &fn->params;
             Node *prologue = NULL, **next = &prologue;
             for (Param *p = legacy ? legacy : t->params; p; p = p->next) {
@@ -2664,7 +2714,7 @@ Function *parse(Token *tokens) {
                     } else
                         *param = object;
                 } else
-                    *param = bind_local(p->name, p->type, p->symbol);
+                    *param = place_local(p->name, p->type, p->symbol);
                 param = &(*param)->param;
             }
             // Identifier-list order may differ from declaration order.
@@ -2718,7 +2768,7 @@ Function *parse(Token *tokens) {
         if (!s->defined || s->type->kind == FUNC || s->type->size)
             continue;
         if (s->type->kind != ARRAY || s->internal || s->bytes)
-            error(tok, "incomplete definition of %s", s->name);
+            error(s->tentative ? s->tentative : tok, "incomplete definition of %s", s->name);
         s->type = aligned_type(array(s->type->base, 1), s->alignment);
     }
     if (report && reused)

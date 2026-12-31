@@ -45,6 +45,7 @@ struct Type {
     int kind, size, align, uns, ro, vol, boolean, bits, shift, flavor, atomic, restricted;
     Type *base, *origin, *variants;
     Param *params;
+    struct ParameterScope *scope;
     int variadic, unspecified, len, isunion, flexible;
     Field *fields;
     int param_flags, star, is_complex;
@@ -111,7 +112,7 @@ struct Symbol {
     Reloc *relocs;
     Symbol *next, *param, *outer_vla;
     int saved_stack, promotion, external_definition, tls, no_return, alignment;
-    Token *inline_declaration;
+    Token *inline_declaration, *tentative;
     Symbol *owner;
     Function *definition;
     int live, literal_storage;

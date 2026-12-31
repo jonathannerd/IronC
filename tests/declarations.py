@@ -162,6 +162,18 @@ cases += ['int f(a);', 'int f(a,a) int a; {return a;}', 'int f(a,b) int a; {retu
           'int f(a) float a; {return 0;} int f(int);',
           'int f(int,int); int f(a) int a; {return a;}', 'int f(a) int a; {return a;} int f(void);']
 
+cases += ['enum Missing *p;', 'enum Incomplete;', 'int f(enum Missing x);',
+          'int f(enum E { Hidden } x); int y=Hidden;',
+          'int f(enum E { Hidden } x){return x;} int y=Hidden;',
+          'int f(int (*p)(enum E { Hidden })){return Hidden;}',
+          'int f(enum E { Value } x){int Value;return x;}',
+          'int f(struct A {int n;} x){struct A {int m;};return 1;}',
+          'int f(enum E { Value } x){enum E { Again };return Again;}',
+          'int f(struct A {int n;} x); struct A value;',
+          'struct S {int n;}; int f(void){struct S; return sizeof(struct S);}',
+          'int f(int x){int x;return x;}',
+          'typedef int F(int x); F f {return x;}', 'int x,f(void){return 1;}']
+
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
     assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.returncode,p.stderr[:800])
@@ -175,6 +187,13 @@ with tempfile.TemporaryDirectory() as tmp:
     for level in ('-O0','-O1'):
         run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
         run(work/'program')
+    # The tag visibility warning describes the scope under test.
+    scope = Path(__file__).resolve().with_name('parameter_scope.c')
+    run(ref,'-std=c17','-pedantic-errors','-Wno-visibility',scope,'-o','scope-ref')
+    run(work/'scope-ref')
+    for level in ('-O0', '-O1'):
+        run(cc,level,'--verify-each','-fintegrated-as',scope,'-o','scope')
+        run(work/'scope')
     # A call through a non-prototype C17 declaration passes int and
     # double. An explicit prototype on the definition consumes them.
     path.write_text("""int legacy();

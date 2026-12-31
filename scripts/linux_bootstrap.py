@@ -5,6 +5,7 @@ archive and link steps execute the preceding ELF tools with in-memory files.
 """
 from pathlib import Path
 from hashlib import sha256
+from itertools import product
 import json
 import shlex
 import subprocess
@@ -44,7 +45,7 @@ lib=['system.o','memory.o']+[name+'.o' for name in runtime_sources]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
-cases=[('tests/roots.c',0,b''), ('tests/adjacent.c',0,b''), ('tests/language_modes.c',0,b''), ('tests/wide_file_format.c',0,b'[42]\n'), ('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''), ('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
+cases=[('tests/generic_math.c',0,b''), ('tests/roots.c',0,b''), ('tests/adjacent.c',0,b''), ('tests/language_modes.c',0,b''), ('tests/wide_file_format.c',0,b'[42]\n'), ('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''), ('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
            ('tests/wide_input.c',0,b''), ('tests/wide_numbers.c',0,b''), ('tests/atomic_boolean.c',0,b''),
            ('tests/atomic_operand.c',0,b''), ('tests/atomic_complex.c',0,b''),
            ('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
@@ -72,11 +73,11 @@ def verify(stage):
     for path,want,output in cases:
         src=root/path
         modes=[('',[])]
-        if path=='tests/language_modes.c':
-            modes=[('-'+mode,['-std='+mode,'-DEXPECT_VERSION='+str(ver)])
+        if path in ('tests/language_modes.c','tests/generic_math.c'):
+            modes=[('-'+mode,['-std='+mode]+(['-DEXPECT_VERSION='+str(ver)] if path=='tests/language_modes.c' else []))
                    for mode,ver in [('c99',199901),('c11',201112),('c17',201710)]]
-        for suffix,flags,opt in [(s,f,o) for s,f in modes for o in ('-O0','-O1')]:
-            cmd=[opt,*flags,'--verify-each','-c',path,'-o','test.o']
+        for (suffix,extra),opt in product(modes,('-O0','-O1')):
+            cmd=[opt,*extra,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:fixtures[path]}
             if path in ('tests/hyperbolic.c','tests/adjacent.c','tests/roots.c'):
                 cmd.insert(0,'-DTEST_ERRNO')

@@ -29,6 +29,7 @@ add_test(NAME standalone_tools COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOU
 add_test(NAME runtime COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/scripts/runtime.py ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME rewrite COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/rewrite.py $<TARGET_FILE:ironc>)
 add_test(NAME language_modes COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/language_modes.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME generic_math COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/generic_math.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME constant_limits COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/constant_limits.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME signed_division COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/signed_division.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/literals.py $<TARGET_FILE:ironc> ${REF})

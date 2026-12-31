@@ -9,6 +9,9 @@
 float cabsf(float _Complex);
 double cabs(double _Complex);
 long double cabsl(long double _Complex);
+float _Complex csqrtf(float _Complex);
+double _Complex csqrt(double _Complex);
+long double _Complex csqrtl(long double _Complex);
 #define _Complex_I __iron_complex(0.0f, 1.0f)
 #define I _Complex_I
 #define creal(z) __iron_real((double _Complex)(z))

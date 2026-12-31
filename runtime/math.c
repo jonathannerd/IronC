@@ -554,6 +554,43 @@ long double cabsl(long double complex x) {
     return hypotl(creall(x), cimagl(x));
 }
 
+// Compute the larger component first so subtraction of nearly equal
+// numbers cannot erase the smaller one. The sign of y selects the side
+// of the branch cut, even when y is negative zero.
+long double complex csqrtl(long double complex z) {
+    long double x = creall(z), y = cimagl(z);
+    if (isinf(y))
+        return CMPLXL(INFINITY, y);
+    if (isinf(x)) {
+        if (x > 0)
+            return CMPLXL(x, isnan(y) ? y : copysignl(0, y));
+        return CMPLXL(isnan(y) ? y : 0, copysignl(INFINITY, y));
+    }
+    if (isnan(x) || isnan(y))
+        return CMPLXL(NAN, NAN);
+    if (!y) {
+        if (x < 0)
+            return CMPLXL(0, copysignl(sqrtl(-x), y));
+        return CMPLXL(sqrtl(fabsl(x)), y);
+    }
+    long double a = fabsl(x), b = fabsl(y);
+    long double scale = fmaxl(a, b);
+    // Normalize before computing the magnitude. Both an overflowing
+    // hypot and halving the least subnormal would lose finite roots.
+    long double p = a / scale, q = b / scale;
+    long double big = sqrtl(scale) * sqrtl((sqrtl(p * p + q * q) + p) * 0.5L);
+    long double small = b / (2 * big);
+    if (x < 0)
+        return CMPLXL(small, copysignl(big, y));
+    return CMPLXL(big, copysignl(small, y));
+}
+double complex csqrt(double complex z) {
+    return (double complex)csqrtl(z);
+}
+float complex csqrtf(float complex z) {
+    return (float complex)csqrtl(z);
+}
+
 static const long double pi = 3.141592653589793238462643383279502884L;
 // Reduce to |x| <= tan(pi/8) before the alternating expansion.
 static long double acute(long double x) {

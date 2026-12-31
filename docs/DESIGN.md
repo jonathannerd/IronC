@@ -59,6 +59,8 @@ These are local compile measurements on one input, including object encoding. Th
 
 The parser converts decimal and hexadecimal significands directly to the requested binary precision. Factoring powers of ten into fives and twos gives an integer ratio and a separate binary exponent. Normalization and long division emit 24, 53 or 64 significant bits, with fewer bits for subnormal results. Comparing twice the remainder to the denominator chooses round-to-nearest with even ties. For example 1.000000059604644775390626f lies just above a binary32 midpoint. Parsing it as binary64 first loses that distinction. Direct rounding gives 0x3f800001. Beyond 1,100 significant digits for binary32 and binary64 or 12,000 decimal digits for x87 the parser records a sticky nonzero suffix. Even the smallest binary64 midpoint has a terminating decimal representation within that bound. The bounded limb arrays make work linear in source digits plus a precision-dependent cost.
 
+Compiler literals and the six narrow and wide runtime functions share this conversion. The parser counts positions in the original buffer. For `L"12e+?"` it backs up to the exponent marker and returns 12 with the end pointer at the third wide character. It also tests wide code points before narrowing. Truncating U+0131 to one byte would incorrectly consume the digit 1. A 13,999-character test verifies rounding above a midpoint when the determining digit falls beyond the stored prefix.
+
 ## Native extended precision
 
 The default 16-byte long double stores an explicit 64-bit significand followed by a sign and 15 exponent bits. The last six bytes are padding. With `1.0L + 0x1p-63L`, the significand changes from 0x8000000000000000 to 0x8000000000000001. Converting to binary64 first would erase this difference. The finite constant evaluator normalizes subnormals internally, uses two words for exact products and alignment, and rounds using guard and sticky bits. Division emits 64 quotient bits by repeated comparison and subtraction. The work per expression node is bounded by the target width. Overflow and division by zero in constant evaluation are diagnosed.
@@ -70,6 +72,8 @@ An f80 IronIR value points to an aligned snapshot. Arithmetic loads at most two 
 For a pair of 32-bit fields, loading each field separately can mix two updates. The frontend raises atomic alignment to eight bytes, then the IR represents the transfer as one unsigned word. A local record snapshot restores the value's type for calls and member selection. Compare-exchange compares representation bits, including floating signed zeros, NaN payloads and record padding. Use padding-free records for reproducible comparisons.
 
 Aligned loads use MOV, sequentially consistent stores use XCHG and integer fetch-add uses locked XADD. More general updates retain the address and right operand outside a compare-exchange loop. If two threads both compute 2.5 from 2.25, the second failed attempt supplies 2.5 and the retry computes 2.75 without reevaluating the C operands. Each attempt costs constant work. Contention can cause unbounded retries.
+
+For a boolean update, the retry loop computes in the promoted type and normalizes each result before compare-exchange. Adding one to true produces two, which converts to true. Masking the low bit would give false. Atomic complex updates retry with a complete pair of components, using one eight-byte transfer for float complex or the opt-in 16-byte path for double complex.
 
 ## Complex values
 
@@ -114,7 +118,9 @@ During lowering, a value gets a virtual number measured in bytes. After linear s
 
 At commit 0d36903, compiling SQLite 3.46.1 with the hosted flags in scripts/upstream.py and `-O1 --verify-each -S` produced 2,300 functions. The largest fixed prologue reservation fell from 227,920 to 17,424 bytes. The sum across functions fell from 4,009,792 to 515,936. For examples/queens.c the largest fell from 736 to 160 bytes. These static counts exclude dynamic allocations and outgoing arguments. Peak runtime stack usage depends on the call graph and inputs.
 
-The late integer pass reduces `x / 256UL` to a logical right shift by eight and `x % 256UL` to a mask of 255. It creates a new constant because a previous pass can make the divisor shared. Signed division stays intact since C rounds toward zero and an arithmetic right shift of −1 still gives −1. Zero products and masks can discard a result while leaving the call, volatile load or atomic read that computed the operand. tests/rewrite.py compares both optimization levels against Python for every pair of input bytes, mixing 32-bit and 64-bit arithmetic.
+The late integer pass reduces `x / 256UL` to a logical right shift by eight and `x % 256UL` to a mask of 255. It creates a new constant because a previous pass can make the divisor shared. Zero products and masks can discard a result while leaving the call, volatile load or atomic read that computed the operand. tests/rewrite.py compares both optimization levels against Python for every pair of input bytes, mixing 32-bit and 64-bit arithmetic.
+
+For signed division by a power of two, an arithmetic shift rounds negative dividends down. C rounds toward zero. IronC uses `sdiv_pow2` and `srem_pow2` with the signed divisor embedded in the IR. For −9 divided by 8, sign extension and a logical right shift produce a bias of 7. Adding it gives −2. Shifting right by three gives a quotient of −1. Masking −2 with 7 gives 6, then subtracting the bias gives a remainder of −1. A negative divisor negates only the quotient. The bias is zero for nonnegative dividends. For masks wider than 31 bits a shift pair avoids x86 immediate sign extension. The backend emits a bounded number of operations without rereading the dividend. tests/signed_division.py checks all 190 representable signed power-of-two divisors for int and long, omitting the undefined minimum divided by −1.
 
 ## Control-flow construction
 
@@ -132,6 +138,8 @@ These wall times include other test activity on the host and vary with system lo
 ## Character encodings
 
 Source literals use UTF-8. Adjacent tokens are scanned first to pick the common prefix, then decoded into the requested code units. A numeric escape writes one unit. A universal character name names a scalar. For U+1F642 the UTF-16 encoder subtracts 0x10000 and splits the result into ten-bit halves, yielding 0xd83d and 0xde42. A UTF-16 string can contain both, but a char16_t character constant must fit one unit. Invalid UTF-8, surrogate scalar values and out-of-range escapes are diagnosed. Decoding and concatenation take linear work in the literal bytes. The target uses 32-bit signed wchar_t, 16-bit unsigned char16_t and 32-bit unsigned char32_t. The runtime supplies wide memory, string and classification operations. Its C-locale multibyte routines accept the 128 ASCII values. An encoded wide literal can contain values beyond that range even though the byte conversion routines reject them.
+
+The memory formatters and scanners use a cursor with either a byte pointer or a wide pointer. Literal characters retain their original width. Calendar formatting can switch to a byte format for a composite directive such as %F and still write into the original wide destination. The output limit reserves one element for termination, so expansion never writes past the caller’s buffer.
 
 ## Wide atomic records
 
@@ -167,6 +175,8 @@ The preprocessor captures one UTC timestamp per driver invocation. Both builds o
 ## Declarations and preprocessing
 
 A typedef can hide the spelling of a type. For example, if D is a typedef for double, C17 accepts double long and rejects D long. The parser keeps track of explicit floating and character specifiers while counting the integer modifiers. It checks their combinations before constructing the type. The parser also checks the result of a function declarator after resolving parenthesized declarators. A function can return a pointer to an array, but cannot return the array itself.
+
+An ordinary declaration can refine `extern int row[]` to `extern int row[4]`. Repeating a typedef with those different bounds is an error. The same recursive comparison checks type identity for typedefs and compatibility for declarations, descending through pointers, arrays, return types and adjusted parameters. It preserves enum identity and the distinction between prototypes and unspecified arguments in exact comparisons. A qualifier in `int a[_Atomic 2]` applies to the adjusted pointer. In `_Atomic int a[2]` it applies to each element. The distinction changes which address is updated by a locked instruction.
 
 A preprocessing identifier can spell a C keyword. Checking reserved words at the point of C identifier use lets macros expand first. The parser uses a fixed table with linear probing and compares strings to resolve collisions. A translation unit also has a separate table of canonical paths for pragma once. Logical names from #line cannot make two physical headers share an entry. Symlinks resolve to their target and distinct hard links may still have separate entries.
 

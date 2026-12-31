@@ -29,6 +29,27 @@ def run(*cmd):
         raise RuntimeError((cmd, r.returncode, r.stderr[:1500]))
     return r.stdout
 
+# Check value bits, excluding the six padding bytes of x87 objects.
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    edge = root/'tests/adjacent.c'
+    exe = Path(tmp)/'reference'
+    assert not run(ref,'-std=c17','-fno-builtin','-DDUMP_STEPS',edge,'-lm','-o',exe)
+    expected = run(exe)
+    assert len(expected)==256*9*(4+8+10)
+    for level in ('-O0','-O1'):
+        flags=[candidate,level,'--verify-each','-fintegrated-as','-DTEST_ERRNO']
+        binary64=Path(tmp)/('narrow'+level)
+        assert not run(*flags,'-mlong-double-64',edge,root/'runtime/math.c','-o',binary64)
+        assert not run(binary64)
+        linux=Path(tmp)/('steps'+level)
+        assert not run(*flags,'-DDUMP_STEPS','--linux-static','--ld='+str(build/'iron-ld'),
+                       edge,root/'runtime/math.c',build/'libiron.a','-o',linux)
+        actual=run(*prefix,linux)
+        assert len(actual)==len(expected)
+        for offset,(a,b) in enumerate(zip(actual,expected)):
+            assert a==b,(level,'adjacent sample',offset//198,'byte',offset%198,a,b)
+        print(level,256*9*3,'bit-exact results in three formats plus range and binary64 checks')
+
 rng = random.Random(15748)
 cases = [(0.0, -3.0), (-0.0, 3.0), (1.0, 0.0), (-7.5, 2.5), (-1.5, -3.0),
          (2.0, -1074.0), (0.5, 1024.0), (5e-324, 2.0), (2.0**-1022, 0.5),

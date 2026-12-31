@@ -27,6 +27,146 @@ double fabs(double x) {
 double copysign(double x, double y) {
     return real((bits(x) & ~SIGN) | (bits(y) & SIGN));
 }
+// Compare with the full direction before changing the source format. For
+// example 1+2^-63 is larger than 1 in extended precision but rounds to 1
+// in binary64. A match returns y, including its sign when both are zero.
+static void step_range(int category) {
+    if (category == FP_INFINITE || category == FP_SUBNORMAL || category == FP_ZERO)
+        errno = ERANGE;
+}
+float nexttowardf(float x, long double y) {
+    if (isnan(x) || isnan(y))
+        return (float)(x + y);
+    if (x == y)
+        return (float)y;
+    union {
+        float f;
+        uint32_t u;
+    } a = {x};
+    if (x == 0)
+        a.u = (signbit(y) ? 0x80000000U : 0) | 1;
+    else if ((x < y) == (x > 0))
+        a.u++;
+    else
+        a.u--;
+    step_range(fpclassify(a.f));
+    return a.f;
+}
+double nexttoward(double x, long double y) {
+    if (isnan(x) || isnan(y))
+        return (double)(x + y);
+    if (x == y)
+        return (double)y;
+    uint64_t u = bits(x);
+    if (x == 0)
+        u = (signbit(y) ? SIGN : 0) | 1;
+    else if ((x < y) == (x > 0))
+        u++;
+    else
+        u--;
+    double z = real(u);
+    step_range(fpclassify(z));
+    return z;
+}
+float nextafterf(float x, float y) {
+    return nexttowardf(x, y);
+}
+double nextafter(double x, double y) {
+    return nexttoward(x, y);
+}
+#ifndef __LONG_DOUBLE_64__
+typedef union {
+    long double value;
+    struct {
+        uint64_t sig;
+        uint16_t se;
+    } parts;
+} Extended;
+#endif
+long double nextafterl(long double x, long double y) {
+#ifdef __LONG_DOUBLE_64__
+    return nextafter(x, y);
+#else
+    if (isnan(x) || isnan(y))
+        return x + y;
+    if (x == y)
+        return y;
+    Extended a = {x};
+    uint64_t sig = a.parts.sig;
+    unsigned exp = a.parts.se & 0x7fff;
+    unsigned sign = a.parts.se & 0x8000;
+    // The x87 integer bit is explicit. Adjacent normal binades touch
+    // at a full significand and 0x8000... in the next exponent.
+    if (!x) {
+        sign = signbit(y) ? 0x8000 : 0;
+        sig = 1;
+    } else if ((x < y) == (x > 0)) {
+        if (++sig == 0) {
+            sig = SIGN;
+            exp++;
+        } else if (exp == 0 && sig == SIGN)
+            exp = 1;
+    } else if (sig == SIGN) {
+        exp--;
+        sig = exp ? UINT64_MAX : SIGN - 1;
+    } else
+        sig--;
+    a.parts.sig = sig;
+    a.parts.se = sign | exp;
+    step_range(fpclassify(a.value));
+    return a.value;
+#endif
+}
+long double nexttowardl(long double x, long double y) {
+    return nextafterl(x, y);
+}
+
+float copysignf(float x, float y) {
+    return signbit(x) == signbit(y) ? x : -x;
+}
+float fabsf(float x) {
+    return copysignf(x, 0);
+}
+long double copysignl(long double x, long double y) {
+    return signbit(x) == signbit(y) ? x : -x;
+}
+long double fabsl(long double x) {
+    return copysignl(x, 0);
+}
+
+// Keep the subtraction in the requested precision, including on overflow.
+// For opposite zeros use negative zero for the minimum and positive for
+// the maximum. A single NaN does not displace a numeric operand.
+#define REAL_DIFFERENCE(T, suffix)                                                                 \
+    T fmin##suffix(T x, T y) {                                                                     \
+        if (isnan(x))                                                                              \
+            return y;                                                                              \
+        if (isnan(y))                                                                              \
+            return x;                                                                              \
+        return x < y || (x == y && signbit(x)) ? x : y;                                            \
+    }                                                                                              \
+    T fmax##suffix(T x, T y) {                                                                     \
+        if (isnan(x))                                                                              \
+            return y;                                                                              \
+        if (isnan(y))                                                                              \
+            return x;                                                                              \
+        return x > y || (x == y && !signbit(x)) ? x : y;                                           \
+    }                                                                                              \
+    T fdim##suffix(T x, T y) {                                                                     \
+        if (isnan(x) || isnan(y))                                                                  \
+            return x + y;                                                                          \
+        if (x <= y)                                                                                \
+            return 0;                                                                              \
+        T z = x - y;                                                                               \
+        if (isinf(z) && isfinite(x) && isfinite(y))                                                \
+            errno = ERANGE;                                                                        \
+        return z;                                                                                  \
+    }
+REAL_DIFFERENCE(float, f)
+REAL_DIFFERENCE(double, )
+REAL_DIFFERENCE(long double, l)
+#undef REAL_DIFFERENCE
+
 double trunc(double x) {
     uint64_t u = bits(x);
     int exponent = (int)((u & EXP) >> 52) - 1023;

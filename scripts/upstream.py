@@ -32,6 +32,7 @@ projects = {
 }
 parser = argparse.ArgumentParser()
 parser.add_argument("compiler", type=Path, nargs="?", default=root/"build/ironc")
+parser.add_argument("--std",choices=("c99","c11","c17"),help="select an IronC language mode for all candidate units")
 parser.add_argument("--vendor", type=Path, default=root/"build/vendor")
 parser.add_argument("--out", type=Path, default=root/"build/upstream")
 parser.add_argument("--fetch", action="store_true")
@@ -47,6 +48,9 @@ parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for co
 parser.add_argument("--check-partial", action="store_true",
                     help="compare a guest partial link with the regular guest archive link")
 args = parser.parse_args()
+standard = ["-std="+args.std] if args.std else []
+if standard:
+    print("IronC",standard[0],flush=True)
 if args.check_partial and not args.guest_stage:
     parser.error("--check-partial requires --guest-stage")
 if args.sqlite_indexes or args.sqlite_changes:
@@ -125,7 +129,7 @@ def build(name, base, mode):
     if mode == "ref":
         compiler, options = ref, ["-std=gnu17", "-O0"]
     else:
-        compiler, options = args.compiler.resolve(), [mode, "--verify-each", "-fintegrated-as"]
+        compiler, options = args.compiler.resolve(), [*standard,mode, "--verify-each", "-fintegrated-as"]
     def compile_unit(file):
         obj = work/(file.name+".o")
         # The LZ4 test driver and library both have the same basename.
@@ -334,7 +338,7 @@ def freestanding():
             files = [*files, tests/driver]
             for mode in ("-O0","-O1"):
                 exe = base/(name+mode)
-                opts = [mode,"--verify-each","-fintegrated-as","--target=x86_64-linux-gnu"]
+                opts = [*standard,mode,"--verify-each","-fintegrated-as","--target=x86_64-linux-gnu"]
                 objects = []
                 for i, file in enumerate(files):
                     obj = base/f"{name}{mode}.{i}.o"
@@ -391,7 +395,7 @@ def guest_project(base,stage,name,options,sources,expected):
     # lz4hc.c includes lz4.c with only its common definitions enabled.
     inputs.update({p.relative_to(base).as_posix():p.read_bytes()
                     for p in base.rglob("*") if p.suffix in (".c",".h") and p.is_file()})
-    flags = ["--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",*options]
+    flags = [*standard,"--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",*options]
     for mode in ("-O1","-O0"):
         objects = {}
         for source in sources:

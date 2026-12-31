@@ -26,19 +26,19 @@ def run(*cmd,output=False):
     assert output or not p.stdout,(cmd,p.stdout[:120])
     return p.stdout
 
-def compare(actual):
+def compare(actual,columns=272):
     assert len(actual)==len(expected),(len(actual),len(expected))
     if actual!=expected:
         i=next(i for i,(a,b) in enumerate(zip(actual,expected)) if a!=b)//4
         values=[struct.unpack_from('<i',buf,4*i)[0] for buf in (actual,expected)]
-        raise AssertionError(('row and column', divmod(i,272), 'actual and reference',values))
+        raise AssertionError(('row and column', divmod(i,columns), 'actual and reference',values))
 
 with tempfile.TemporaryDirectory(dir=build) as folder:
     work = Path(folder)
     for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12),
-                      ('multibyte',0), ('wide_format',4)):
+                      ('multibyte',0), ('wide_format',4), ('wide_output',16+256*96*4)):
         source=root/'tests'/(name+'.c')
-        reporting = ['-DREPORT'] if name in ('wide_class','wide_format') else []
+        reporting = ['-DREPORT'] if name in ('wide_class','wide_format','wide_output') else []
         run(ref,'-std=c17','-fno-builtin',*reporting,source,'-o','reference')
         expected=run(work/'reference',output=True)
         assert len(expected)==size
@@ -58,11 +58,17 @@ with tempfile.TemporaryDirectory(dir=build) as folder:
             flags=[cc,'--verify-each','-fintegrated-as',opt,*reporting,source]
             host=[root/'runtime/string.c'] if name.startswith('string_') else []
             target={'wide_class':['-DTARGET_ASCII'], 'multibyte':['-DTEST_UCHAR'],
-                    'wide_format':['-DTEST_ASCII']}.get(name,[])
+                    'wide_format':['-DTEST_ASCII'], 'wide_output':['-DTEST_WIDE_OUTPUT']}.get(name,[])
             run(*flags,*host,'-o','host')
-            compare(run(work/'host',output=True))
+            compare(run(work/'host',output=True),96 if name=='wide_output' else 272)
             run(*flags,*target,'--linux-static','--ld='+str(build/'iron-ld'),build/'libiron.a','-o','linux')
             elf=run(*prefix,work/'linux',output=True)
+            if name=='wide_output':
+                assert elf[:16]==struct.pack('<4i',91,0,93,0),elf[:16]
+                assert elf[16:]==expected[16:], 'wide formatted rows differ'
+                print(opt,'256 wide output rows matched, embedded zero hosted and ELF',
+                      struct.unpack('<4i',expected[:16]),struct.unpack('<4i',elf[:16]))
+                continue
             if name=='wide_format':
                 # Darwin reports 16 after the wide scanset in this example.
                 # Both readers leave 'c' next, after 13 actual input bytes.

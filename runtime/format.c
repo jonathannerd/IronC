@@ -13,6 +13,7 @@ FILE *stdin = &standard[0], *stdout = &standard[1], *stderr = &standard[2];
 
 typedef struct {
     char *dst;
+    wchar_t *wide_dst;
     size_t capacity;
     FILE *stream;
     int used, failed;
@@ -25,7 +26,7 @@ static void flush(Output *p) {
         p->failed = 1;
     p->used = 0;
 }
-static void add(Output *p, char c) {
+static void add(Output *p, int c) {
     if (p->failed)
         return;
     if (p->stream) {
@@ -33,14 +34,29 @@ static void add(Output *p, char c) {
         if (p->used == 256)
             flush(p);
     } else if (p->count + 1 < p->capacity) {
-        p->dst[p->count] = c;
+        if (p->wide_dst)
+            p->wide_dst[p->count] = c;
+        else
+            p->dst[p->count] = c;
     }
     p->count++;
 }
-static int decimal(const char **s) {
+// Only conversion specifications are ASCII. Literal wide characters
+// pass directly through to the result without a multibyte round trip.
+typedef struct {
+    const char *bytes;
+    const wchar_t *wide;
+} Cursor;
+static int peek(Cursor *s) {
+    return s->wide ? *s->wide : (unsigned char)*s->bytes;
+}
+static int advance(Cursor *s) {
+    return s->wide ? *s->wide++ : (unsigned char)*s->bytes++;
+}
+static int decimal(Cursor *s) {
     int value = 0;
-    while (**s >= '0' && **s <= '9') {
-        int digit = *(*s)++ - '0';
+    while (peek(s) >= '0' && peek(s) <= '9') {
+        int digit = advance(s) - '0';
         if (value > (INT_MAX - digit) / 10)
             return -1;
         value = value * 10 + digit;
@@ -57,7 +73,11 @@ static void repeat(Output *p, char c, long count) {
     } else {
         if (p->count + 1 < p->capacity) {
             size_t room = p->capacity - 1 - p->count;
-            memset(p->dst + p->count, c, room < (size_t)count ? room : (size_t)count);
+            size_t n = room < (size_t)count ? room : (size_t)count;
+            if (p->wide_dst)
+                wmemset(p->wide_dst + p->count, c, n);
+            else
+                memset(p->dst + p->count, c, n);
         }
         p->count += count;
     }
@@ -305,35 +325,35 @@ static int encoding_error(Output *p) {
     errno = EILSEQ;
     return -1;
 }
-static int format(Output *p, const char *s, va_list ap) {
-    while (*s && !p->failed) {
-        if (*s != '%') {
-            add(p, *s++);
+static int format(Output *p, Cursor s, va_list ap) {
+    while (peek(&s) && !p->failed) {
+        if (peek(&s) != '%') {
+            add(p, advance(&s));
             continue;
         }
-        s++;
-        if (*s == '%') {
-            add(p, *s++);
+        advance(&s);
+        if (peek(&s) == '%') {
+            add(p, advance(&s));
             continue;
         }
         Format f = {0};
-        for (;; s++) {
-            if (*s == '-')
+        for (;; advance(&s)) {
+            if (peek(&s) == '-')
                 f.left = 1;
-            else if (*s == '+')
+            else if (peek(&s) == '+')
                 f.plus = 1;
-            else if (*s == ' ')
+            else if (peek(&s) == ' ')
                 f.space = 1;
-            else if (*s == '0')
+            else if (peek(&s) == '0')
                 f.zero = 1;
-            else if (*s == '#')
+            else if (peek(&s) == '#')
                 f.alt = 1;
             else
                 break;
         }
         int width, precision = -1;
-        if (*s == '*') {
-            s++;
+        if (peek(&s) == '*') {
+            advance(&s);
             width = va_arg(ap, int);
             if (width == INT_MIN)
                 return -1;
@@ -347,42 +367,42 @@ static int format(Output *p, const char *s, va_list ap) {
                 return -1;
         }
         int left = f.left;
-        if (*s == '.') {
-            s++;
-            if (*s == '*') {
+        if (peek(&s) == '.') {
+            advance(&s);
+            if (peek(&s) == '*') {
                 precision = va_arg(ap, int);
-                s++;
+                advance(&s);
             } else {
                 precision = decimal(&s);
                 if (precision < 0)
                     return -1;
             }
         }
-        int length = 0, wide = *s == 'l';
-        if (*s == 'L') {
+        int length = 0, wide = peek(&s) == 'l';
+        if (peek(&s) == 'L') {
             length = 3;
-            s++;
-        } else if (*s == 'h') {
+            advance(&s);
+        } else if (peek(&s) == 'h') {
             length = -1;
-            s++;
-            if (*s == 'h') {
+            advance(&s);
+            if (peek(&s) == 'h') {
                 length = -2;
-                s++;
+                advance(&s);
             }
-        } else if (*s == 'z' || *s == 'j' || *s == 't') {
+        } else if (peek(&s) == 'z' || peek(&s) == 'j' || peek(&s) == 't') {
             length = 1;
-            s++;
-        } else if (*s == 'l') {
+            advance(&s);
+        } else if (peek(&s) == 'l') {
             length = 1;
-            s++;
-            if (*s == 'l') {
+            advance(&s);
+            if (peek(&s) == 'l') {
                 length = 2;
-                s++;
+                advance(&s);
             }
         }
-        char code = *s++;
+        int code = advance(&s);
         wide = wide && length == 1;
-        if (!code)
+        if (code <= 0 || code > 127)
             return -1;
         if (strchr("efgEFGaA", code)) {
             if (length != 0 && length != 1 && length != 3)
@@ -393,24 +413,33 @@ static int format(Output *p, const char *s, va_list ap) {
         } else if (code == 's' && (!length || wide)) {
             const char *t = wide ? NULL : va_arg(ap, const char *);
             const wchar_t *w = wide ? va_arg(ap, const wchar_t *) : NULL;
-            // Precision limits output bytes, one per character in the C
-            // locale. Never inspect a code unit beyond the precision.
+            // In the C locale a cross-width conversion consumes one
+            // ASCII unit. Same-width strings need no transcoding.
             long n = 0;
             while ((precision < 0 || n < precision) && (wide ? w[n] : t[n])) {
-                if (wide && wctob(w[n]) == EOF)
+                if ((wide && !s.wide && wctob(w[n]) == EOF) ||
+                    (!wide && s.wide && btowc((unsigned char)t[n]) == WEOF))
                     return encoding_error(p);
                 n++;
             }
             if (!left)
                 repeat(p, ' ', width - n);
             for (long i = 0; i < n; i++)
-                add(p, wide ? (char)w[i] : t[i]);
+                add(p, wide ? w[i] : t[i]);
             if (left)
                 repeat(p, ' ', width - n);
         } else if (code == 'c' && (!length || wide)) {
-            int c = wide ? wctob(va_arg(ap, wint_t)) : va_arg(ap, int);
-            if (wide && c == EOF)
-                return encoding_error(p);
+            int c;
+            if (wide) {
+                wint_t ch = va_arg(ap, wint_t);
+                c = s.wide ? (wchar_t)ch : wctob(ch);
+                if (!s.wide && c == EOF)
+                    return encoding_error(p);
+            } else {
+                c = (unsigned char)va_arg(ap, int);
+                if (s.wide && btowc(c) == WEOF)
+                    return encoding_error(p);
+            }
             if (!left)
                 repeat(p, ' ', width - 1);
             add(p, c);
@@ -500,7 +529,7 @@ int vsnprintf(char *dst, size_t n, const char *fmt, va_list ap) {
     Output out = {0};
     out.dst = dst;
     out.capacity = n;
-    int result = format(&out, fmt, ap);
+    int result = format(&out, (Cursor){fmt, NULL}, ap);
     if (n)
         dst[out.count < n ? out.count : n - 1] = 0;
     return result;
@@ -512,10 +541,29 @@ int snprintf(char *dst, size_t n, const char *fmt, ...) {
     va_end(ap);
     return result;
 }
+int vswprintf(wchar_t *dst, size_t n, const wchar_t *fmt, va_list ap) {
+    if (!n)
+        return -1;
+    Output out = {0};
+    out.wide_dst = dst;
+    out.capacity = n;
+    int result = format(&out, (Cursor){NULL, fmt}, ap);
+    dst[out.count < n ? out.count : n - 1] = 0;
+    // Unlike snprintf, truncation is an error even if the required
+    // number of characters fits in the return type.
+    return out.count < n ? result : -1;
+}
+int swprintf(wchar_t *dst, size_t n, const wchar_t *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vswprintf(dst, n, fmt, ap);
+    va_end(ap);
+    return result;
+}
 int vfprintf(FILE *stream, const char *fmt, va_list ap) {
     Output out = {0};
     out.stream = stream;
-    return format(&out, fmt, ap);
+    return format(&out, (Cursor){fmt, NULL}, ap);
 }
 int fprintf(FILE *stream, const char *fmt, ...) {
     va_list ap;

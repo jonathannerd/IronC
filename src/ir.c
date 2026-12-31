@@ -246,15 +246,23 @@ static int atomic_update(Node *n) {
     plain->vol = plain->atomic = 0;
     int a = addr(n->a);
     int b = lower_node(n->b);
+    // A complex operand is represented by an address during arithmetic.
+    // A single compare-exchange transfers both components as one value.
+    int packed = t->is_complex && t->size == 8;
+    Type *access = packed ? record_word(t, 1) : t;
+    Type *local = packed ? record_word(t, 0) : plain;
     int expected = temporary(plain);
-    int initial = value(LOAD, t, a, 0)->dst;
-    emit(STORE, plain, expected, initial);
+    Inst *initial = value(LOAD, access, a, 0);
+    if (wide_atomic(initial))
+        initial->result = object_home(fun, t);
+    emit(STORE, local, expected, initial->dst);
     int again = label(), done = label();
     mark(again);
-    int old = value(LOAD, plain, expected, 0)->dst;
+    int old = t->is_complex ? expected : value(LOAD, plain, expected, 0)->dst;
     int desired = updated_value(n, old, b);
-    Inst *attempt = value(COMPARE, tint, a, desired);
-    attempt->from = t;
+    int bits = packed ? value(LOAD, local, desired, 0)->dst : desired;
+    Inst *attempt = value(COMPARE, tint, a, bits);
+    attempt->from = access;
     comparison_pointer(attempt, expected, ptr(plain));
     Inst *branch = emit(BR, tint, attempt->dst, 0);
     branch->yes = done;
@@ -427,7 +435,7 @@ static int lower_node(Node *n) {
     // 1. A byte fetch-add would store 2 for true += 1 and cannot perform
     // the required normalization as part of the same atomic operation.
     if (op == UPDATE && t->atomic &&
-        (t->boolean || n->arithmetic->kind == REAL ||
+        (t->boolean || n->arithmetic->is_complex || n->arithmetic->kind == REAL ||
          (n->val != '+' && n->val != '-' && n->val != '&' && n->val != '|' && n->val != '^')))
         return atomic_update(n);
     if (op == EXCHANGE || op == COMPARE || (op == UPDATE && t->atomic)) {

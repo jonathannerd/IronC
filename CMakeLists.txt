@@ -84,3 +84,4 @@ add_test(NAME readonly_literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SO
 add_test(NAME parallel_copy COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/parallel_copy.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME enumerations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/enums.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME atomic_boolean COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/atomic_boolean.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME atomic_complex COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/atomic_complex.py $<TARGET_FILE:ironc> ${REF})

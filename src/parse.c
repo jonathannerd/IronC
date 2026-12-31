@@ -414,7 +414,7 @@ static Type *declaration_type(Specifiers *d) {
         t = complex_type(t);
     if (atomic) {
         int record =
-            t->kind == RECORD && !t->is_complex && !t->flexible &&
+            t->kind == RECORD && !t->flexible &&
             (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8 || t->size == 16);
         if (record && t->size == 16 && !cx16)
             error(tok, "16-byte atomic records require -mcx16");
@@ -880,8 +880,6 @@ static Node *binary(int op, Node *a, Node *b) {
 }
 static Node *update(Node *x, int op, Node *y, int post) {
     writable(x);
-    if (x->type->atomic && y->type->is_complex)
-        error(tok, "unsupported atomic update");
     Node *m = binary(op, x, y);
     if (x->type->kind == PTR && m->type->kind != PTR)
         error(tok, "invalid pointer update");

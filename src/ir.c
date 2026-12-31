@@ -610,6 +610,8 @@ char *opname(int op) {
                             "conj",
                             "ref",
                             "div_scale",
+                            "sdiv_pow2",
+                            "srem_pow2",
                             "atomic_fetch_add",
                             "atomic_fetch_and",
                             "atomic_fetch_or",
@@ -650,6 +652,8 @@ void dump(Function *f) {
                 fprintf(out, " v%d", i->x);
             if (i->y)
                 fprintf(out, " v%d", i->y);
+            if (i->op == SDIV_POW2 || i->op == SREM_POW2)
+                fprintf(out, " %ld", i->val);
             for (int j = 0; j < i->argc; j++) {
                 if (i->op == PHI)
                     fprintf(out, " [B%d: v%d]", i->incoming[j], i->args[j]);

@@ -455,8 +455,10 @@ static void instruction(char *op) {
         encode(0, 0, 0x0f90 + cond(op + 3), 0, a);
         return;
     }
-    if (eq(op, "idivq") || eq(op, "divq")) {
-        encode(0, 1, 247, *op == 'i' ? 7 : 6, a);
+    if (eq(op, "idivq") || eq(op, "divq") || eq(op, "negq")) {
+        if (a->indirect || (a->kind == REG && a->width != 8))
+            bad("expected 64-bit operand");
+        encode(0, 1, 247, *op == 'n' ? 3 : *op == 'i' ? 7 : 6, a);
         return;
     }
     if (!eat(','))

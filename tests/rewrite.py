@@ -28,7 +28,8 @@ expected = [model(x,y) for x in range(256) for y in range(256)]
 ir = subprocess.run([cc, "-O1", "--verify-each", "--emit-ir", src],
                     capture_output=True, timeout=15, check=True)
 assert not ir.stderr
-assert all(op in ir.stdout for op in (b"shr.u64", b"shr.u32", b"&.u64", b"shl.u64", b"/.i64", b"%.i64"))
+assert all(op in ir.stdout for op in (b"shr.u64", b"shr.u32", b"&.u64", b"shl.u64", b"sdiv_pow2.i64", b"srem_pow2.i64"))
+assert b"/.i" not in ir.stdout and b"%.i" not in ir.stdout
 assert b"/.u" not in ir.stdout and b"%.u" not in ir.stdout
 with tempfile.TemporaryDirectory() as tmp:
     for flag in ("-O0", "-O1"):

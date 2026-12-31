@@ -92,6 +92,8 @@ enum {
     CONJUGATE,
     IR_REF,
     DIV_SCALE,
+    SDIV_POW2,
+    SREM_POW2,
     FETCH,
     FETCH_AND,
     FETCH_OR,

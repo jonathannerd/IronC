@@ -118,6 +118,11 @@ static void verify_stack(Graph *g) {
         }
     }
 }
+// Negate in unsigned arithmetic so the most negative divisor is representable.
+static int signed_power(long divisor) {
+    unsigned long d = divisor < 0 ? 0UL - (unsigned long)divisor : (unsigned long)divisor;
+    return d && !(d & (d - 1));
+}
 static void verify(Function *f) {
     ArenaMark scratch;
     mark_arena(&scratch);
@@ -149,6 +154,14 @@ static void verify(Function *f) {
                 (i->op == STACK_ALLOC && (!i->x || types[i->x / 8]->size != 8)) ||
                 (i->op != STACK_ALLOC && i->x))
                 fail("IR: invalid dynamic stack operation in %s", f->name);
+        }
+        if (i->op == SDIV_POW2 || i->op == SREM_POW2) {
+            if (!i->dst || !i->x || i->y || i->type->kind != INT || i->type->uns || !i->from ||
+                i->from->kind != INT || i->from->uns || i->from->size != i->type->size ||
+                types[i->x / 8]->size != i->type->size || !signed_power(i->val) ||
+                normalize(i->type, i->val) != i->val || i->val == 1 ||
+                (i->op == SREM_POW2 && i->val == -1))
+                fail("IR: invalid signed power-of-two divisor in %s", f->name);
         }
         if (i->op == STORE && !i->y)
             fail("IR: store without value");
@@ -189,16 +202,24 @@ int *operand_uses(Function *f) {
     return u;
 }
 // For integer operations, use unsigned bit patterns at the IR width. Signed
-// division rounds toward zero, so only unsigned powers become right shifts.
+// division needs a bias for negative dividends. Keep the signed divisor
+// explicit for instruction selection, even when it is the signed minimum.
 // Insert a fresh constant: value numbering may have shared the original.
 static int strength(Function *f, Inst *prev, Inst *i, unsigned long c) {
     if (!i->from || i->from->kind != INT || i->type->kind != INT || !i->y)
         return 0;
     int op = i->op;
-    if ((!c && (op == '*' || op == '&')) || (c == 1 && op == '%')) {
+    int signed_div = (op == '/' || op == '%') && !i->from->uns;
+    if ((!c && (op == '*' || op == '&')) || (op == '%' && (c == 1 || (signed_div && c == ~0UL)))) {
         i->op = NUM;
         i->val = i->x = i->y = 0;
         i->from = NULL;
+        return 1;
+    }
+    if (signed_div && !i->type->uns && i->type->size == i->from->size && signed_power(c)) {
+        i->op = op == '/' ? SDIV_POW2 : SREM_POW2;
+        i->val = c;
+        i->y = 0;
         return 1;
     }
     if (op != '*' && !((op == '/' || op == '%') && i->from->uns))

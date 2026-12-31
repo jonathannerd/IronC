@@ -28,6 +28,7 @@ def suite(job):
 jobs=[]
 for index,stage in enumerate(stages):
     candidate=stage/'ironc'
+    jobs.append((index,'signed-division',[sys.executable,root/'tests/signed_division.py',candidate,ref]))
     jobs.append((index,'atomic-complex',[sys.executable,root/'tests/atomic_complex.py',candidate,ref]))
     jobs.append((index,'atomic-boolean',[sys.executable,root/'tests/atomic_boolean.py',candidate,ref]))
     jobs.append((index,'enums',[sys.executable,root/'tests/enums.py',candidate,ref]))

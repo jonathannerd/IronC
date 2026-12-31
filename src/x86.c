@@ -682,6 +682,34 @@ static Inst *address_mode(Inst *first, int *uses) {
     line("  movq %%rax, %s", home(last->dst));
     return last;
 }
+// The dividend is sign-extended in rax. For d = 2^k the bias is
+// d-1 for negative inputs and zero otherwise. Subtract it again after
+// masking for the C remainder, whose sign follows the dividend.
+static void signed_division(Inst *i) {
+    unsigned long d = i->val < 0 ? 0UL - (unsigned long)i->val : (unsigned long)i->val;
+    int k = 0;
+    for (unsigned long bits = d; bits > 1; bits >>= 1)
+        k++;
+    if (k) {
+        line("  cqto");
+        line("  shrq $%d, %%rdx", 64 - k);
+        line("  addq %%rdx, %%rax");
+        if (i->op == SDIV_POW2)
+            line("  sarq $%d, %%rax", k);
+        else {
+            if (k <= 31)
+                line("  andq $%ld, %%rax", (long)(d - 1));
+            else {
+                // A 64-bit AND sign-extends its 32-bit immediate.
+                line("  shlq $%d, %%rax", 64 - k);
+                line("  shrq $%d, %%rax", 64 - k);
+            }
+            line("  subq %%rdx, %%rax");
+        }
+    }
+    if (i->op == SDIV_POW2 && i->val < 0)
+        line("  negq %%rax");
+}
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
@@ -821,6 +849,8 @@ static void instruction(Inst *i) {
         line("  subq %%rcx, %%rax");
     else if (op == '*')
         line("  imulq %%rcx, %%rax");
+    else if (op == SDIV_POW2 || op == SREM_POW2)
+        signed_division(i);
     else if (op == '/' || op == '%') {
         line(u ? "  xorq %%rdx, %%rdx" : "  cqto");
         line(u ? "  divq %%rcx" : "  idivq %%rcx");

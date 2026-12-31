@@ -757,8 +757,8 @@ static void archive(Input *inputs, char *path) {
     append_data(&index, members.data, members.len);
     save_buffer(path, &index, 0);
 }
-static void executable(long entry, int data, char *path) {
-    if (entry < BASE + PAGE || entry >= BASE + data)
+static void executable(long entry, int text_end, int rodata, int data, char *path) {
+    if (entry < BASE + PAGE || entry >= BASE + text_end)
         fail("entry outside executable segment");
     Buffer h = {0};
     append_data(&h, "\177ELF\2\1\1", 7);
@@ -771,9 +771,14 @@ static void executable(long entry, int data, char *path) {
     write_le(&h, 0, 12);
     write_le(&h, 64, 2);
     write_le(&h, 56, 2);
-    write_le(&h, tls_size ? 4 : 3, 2);
+    write_le(&h, 4 + (tls_size != 0) + (rodata < data), 2);
     write_le(&h, 0, 6);
-    segment(&h, 1, 5, 0, data, data);
+    // Keep the program header table readable for startup's auxiliary
+    // vector walk. Only pages containing instructions are executable.
+    segment(&h, 1, 4, 0, PAGE, PAGE);
+    segment(&h, 1, 5, PAGE, rodata - PAGE, rodata - PAGE);
+    if (rodata < data)
+        segment(&h, 1, 4, rodata, data - rodata, data - rodata);
     segment(&h, 1, 6, data, image.len - data, memory_end - data);
     if (tls_size)
         segment(&h, 7, 4, tls_start, tls_filesz, tls_size);
@@ -845,6 +850,9 @@ int main(int argc, char **argv) {
     }
     write_le(&image, 0, PAGE);
     layout(files, EXECUTABLE, 0);
+    int text_end = image.len;
+    pad(&image, PAGE);
+    int rodata = image.len;
     layout(files, READ_ONLY, 0);
     pad(&image, PAGE);
     int data = image.len;
@@ -864,6 +872,6 @@ int main(int argc, char **argv) {
         write_le(&image, 0, 1);
         memory_end++;
     }
-    executable(start->addr, data, output);
+    executable(start->addr, text_end, rodata, data, output);
     return 0;
 }

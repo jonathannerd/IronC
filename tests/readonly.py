@@ -56,7 +56,13 @@ def loads(raw):
     for i in range(count):
         kind,flags,off,addr,_,size=struct.unpack_from('<IIQQQQ',raw,start+stride*i)
         if kind==1:
+            assert off%4096==0 and off==addr-0x400000
+            if not off:
+                assert flags==4 and size==4096
+                continue
+            assert flags in (4,5,6) and flags not in result
             result[flags]=(addr,raw[off:off+size])
+    assert result[5][0]==0x401000
     return result
 
 with tempfile.TemporaryDirectory(dir=build) as tmp:
@@ -90,7 +96,8 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             run(ld,'start.o','partial.o','-o','second')
             assert data('direct')==data('second')
             image=loads(data('direct'))
-            contents(image[5][1],image[6][1])
+            contents(image[4][1],image[6][1])
+            assert b'RO-marker' not in image[5][1]
     (work/'rel.s').write_text('''.text
 .globl _start
 _start:
@@ -100,6 +107,8 @@ value:
 .byte 99
 .section .rodata,"a",@progbits
 .balign 128
+.globl pointer
+pointer:
 .quad value
 ''')
     run(assembler,'rel.s','-o','rel.o')
@@ -107,7 +116,10 @@ value:
     assert sec[b'.rodata'][4]%128==0 and sec[b'.rela.rodata'][5]==24
     run(ld,'rel.o','-o','check')
     image=loads(data('check'))
-    assert struct.unpack_from('<Q',image[5][1],4096+128)[0]==image[6][0]
+    assert struct.unpack_from('<Q',image[4][1],0)[0]==image[6][0]
+    before=data('check')
+    run(ld,'-e','pointer','rel.o','-o','check',status=1)
+    assert data('check')==before
     (work/'aligned.s').write_text('''.text
 .balign 4096
 ret

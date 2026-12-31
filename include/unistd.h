@@ -1,6 +1,9 @@
 int fork(void);
 int execvp(const char *, char **);
-_Noreturn void _exit(int);
+#if __STDC_VERSION__ >= 201112L
+_Noreturn
+#endif
+void _exit(int);
 int close(int);
 int unlink(const char *);
 int rmdir(const char *);

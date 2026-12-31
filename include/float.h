@@ -18,40 +18,48 @@
 #define FLT_MIN_10_EXP (-37)
 #define FLT_MAX_EXP 128
 #define FLT_MAX_10_EXP 38
+#define DBL_MIN_10_EXP (-307)
+#if __STDC_VERSION__ >= 201112L
 #define FLT_DECIMAL_DIG 9
 #define FLT_TRUE_MIN 0x1p-149F
 #define FLT_HAS_SUBNORM 1
-#define DBL_MIN_10_EXP (-307)
 #define DBL_DECIMAL_DIG 17
 #define DBL_TRUE_MIN 0x1p-1074
 #define DBL_HAS_SUBNORM 1
+#define LDBL_HAS_SUBNORM 1
+#endif
 #define FLT_EVAL_METHOD 0
 #define FLT_ROUNDS 1
-#define LDBL_HAS_SUBNORM 1
 #ifdef __LONG_DOUBLE_64__
 #define LDBL_MANT_DIG 53
 #define LDBL_DIG 15
-#define LDBL_DECIMAL_DIG 17
+#define DECIMAL_DIG 17
 #define LDBL_MIN_EXP (-1021)
 #define LDBL_MIN_10_EXP (-307)
 #define LDBL_MAX_EXP 1024
 #define LDBL_MAX_10_EXP 308
 #define LDBL_EPSILON 0x1p-52L
+#if __STDC_VERSION__ >= 201112L
 #define LDBL_TRUE_MIN 0x1p-1074L
+#endif
 #define LDBL_MIN 0x1p-1022L
 #define LDBL_MAX 0x1.fffffffffffffp1023L
 #else
 #define LDBL_MANT_DIG 64
 #define LDBL_DIG 18
-#define LDBL_DECIMAL_DIG 21
+#define DECIMAL_DIG 21
 #define LDBL_MIN_EXP (-16381)
 #define LDBL_MIN_10_EXP (-4931)
 #define LDBL_MAX_EXP 16384
 #define LDBL_MAX_10_EXP 4932
 #define LDBL_EPSILON 0x1p-63L
+#if __STDC_VERSION__ >= 201112L
 #define LDBL_TRUE_MIN 0x1p-16445L
+#endif
 #define LDBL_MIN 0x1p-16382L
 #define LDBL_MAX 0x1.fffffffffffffffep16383L
 #endif
-#define DECIMAL_DIG LDBL_DECIMAL_DIG
+#if __STDC_VERSION__ >= 201112L
+#define LDBL_DECIMAL_DIG DECIMAL_DIG
+#endif
 #endif

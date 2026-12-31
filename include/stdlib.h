@@ -1,17 +1,27 @@
 #ifndef _IRON_STDLIB
 #define _IRON_STDLIB
 #include <stddef.h>
+#if __STDC_VERSION__ >= 201112L
 _Noreturn void exit(int);
 _Noreturn void quick_exit(int);
 _Noreturn void _Exit(int);
 _Noreturn void abort(void);
+#else
+void exit(int);
+void _Exit(int);
+void abort(void);
+#endif
 void *calloc(size_t, size_t);
 void *malloc(size_t);
+#if __STDC_VERSION__ >= 201112L
 void *aligned_alloc(size_t, size_t);
+#endif
 void *realloc(void *, size_t);
 void free(void *);
 int atexit(void (*fn)(void));
+#if __STDC_VERSION__ >= 201112L
 int at_quick_exit(void (*fn)(void));
+#endif
 char *realpath(const char *, char *);
 int mkstemp(char *);
 long strtol(const char *, char **, int);

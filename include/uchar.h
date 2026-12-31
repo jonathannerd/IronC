@@ -1,5 +1,8 @@
 #ifndef _IRON_UCHAR
 #define _IRON_UCHAR
+#if __STDC_VERSION__ < 201112L
+#error uchar.h requires C11 or later
+#endif
 #include <stddef.h>
 typedef unsigned short char16_t;
 typedef unsigned int char32_t;

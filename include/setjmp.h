@@ -6,5 +6,8 @@ typedef int jmp_buf[37];
 typedef long jmp_buf[25];
 #endif
 int setjmp(jmp_buf);
-_Noreturn void longjmp(jmp_buf, int);
+#if __STDC_VERSION__ >= 201112L
+_Noreturn
+#endif
+void longjmp(jmp_buf, int);
 #endif

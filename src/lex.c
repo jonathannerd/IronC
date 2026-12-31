@@ -1,5 +1,7 @@
 #include "iron.h"
 
+int language_version = C17;
+
 void fail(char *format, ...) {
     va_list ap;
     va_start(ap, format);
@@ -420,9 +422,10 @@ static Token *scan(char *name, char *raw, int source) {
             end = p;
             continue;
         }
-        if ((*p == 'L' || *p == 'u' || *p == 'U') && (p[1] == '"' || p[1] == '\''))
+        if ((*p == 'L' || (language_version >= C11 && (*p == 'u' || *p == 'U'))) &&
+            (p[1] == '"' || p[1] == '\''))
             p++;
-        else if (p[0] == 'u' && p[1] == '8' && p[2] == '"')
+        else if (language_version >= C11 && p[0] == 'u' && p[1] == '8' && p[2] == '"')
             p += 2;
         if (isalpha((unsigned char)*p) || *p == '_' || non_ascii(p)) {
             t->kind = IDENT;

@@ -44,7 +44,7 @@ lib=['system.o','memory.o']+[name+'.o' for name in runtime_sources]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
-cases=[('tests/wide_file_format.c',0,b'[42]\n'), ('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''), ('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
+cases=[('tests/language_modes.c',0,b''), ('tests/wide_file_format.c',0,b'[42]\n'), ('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''), ('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
            ('tests/wide_input.c',0,b''), ('tests/wide_numbers.c',0,b''), ('tests/atomic_boolean.c',0,b''),
            ('tests/atomic_operand.c',0,b''), ('tests/atomic_complex.c',0,b''),
            ('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
@@ -68,10 +68,15 @@ fixtures={path:(root/path).read_bytes() for path,_,_ in cases}
 fixtures.update({path:(root/path).read_bytes() for path in extra_headers.values()})
 
 def verify(stage):
+    runs=0
     for path,want,output in cases:
         src=root/path
-        for opt in ('-O0','-O1'):
-            cmd=[opt,'--verify-each','-c',path,'-o','test.o']
+        modes=[('',[])]
+        if path=='tests/language_modes.c':
+            modes=[('-'+mode,['-std='+mode,'-DEXPECT_VERSION='+str(ver)])
+                   for mode,ver in [('c99',199901),('c11',201112),('c17',201710)]]
+        for suffix,flags,opt in [(s,f,o) for s,f in modes for o in ('-O0','-O1')]:
+            cmd=[opt,*flags,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:fixtures[path]}
             if path=='tests/hyperbolic.c':
                 cmd.insert(0,'-DTEST_ERRNO')
@@ -103,17 +108,18 @@ def verify(stage):
             cmd=['start.o','test.o','libiron.a','-o','test']
             print(stage.name,'iron-ld',shlex.join(cmd),file=log,flush=True)
             data=guest(stage/'iron-ld',cmd,files,'test')
-            path_out=stage/(src.stem+opt)
+            path_out=stage/(src.stem+suffix+opt)
             path_out.write_bytes(data)
             fs=VirtualFiles({})
             rc=emulate(path_out,[path_out.name],fs=fs)
             expected_error = b"err\nmore" if path=="tests/line_stream.c" else b""
-            assert (rc,fs.stdout,fs.stderr)==(want,output,expected_error),(src,opt,rc,fs.stdout,fs.stderr)
+            assert (rc,fs.stdout,fs.stderr)==(want,output,expected_error),(src,suffix,opt,rc,fs.stdout,fs.stderr)
+            runs+=1
     fs=VirtualFiles({'bad.c':b'int main(void){return 8}', 'unit.o':b'preserved'})
     rc=emulate(stage/'ironc',['ironc','-c','bad.c','-o','unit.o'],fs=fs)
     assert rc==1 and b'bad.c:1:' in fs.stderr and fs.files['/work/unit.o']==b'preserved'
     assert not fs.fd and not fs.dirs and len(fs.files)==2 and not fs.stdout
-    print(stage.name,2*len(cases),'guest compile/link/run checks and one rejection passed',flush=True)
+    print(stage.name,runs,'guest compile/link/run checks and one rejection passed',flush=True)
 
 # Capture inputs once so later guest stages can never read a different
 # revision during a long-running bootstrap. The hosted stage uses the

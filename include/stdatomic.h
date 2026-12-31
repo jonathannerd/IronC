@@ -1,5 +1,8 @@
 #ifndef _IRON_STDATOMIC
 #define _IRON_STDATOMIC
+#if __STDC_VERSION__ < 201112L
+#error stdatomic.h requires C11 or later
+#endif
 #include <stdint.h>
 #include <stddef.h>
 

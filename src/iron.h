@@ -6,6 +6,8 @@
 #include <stdarg.h>
 #include <stdint.h>
 #include <ctype.h>
+enum { C99 = 199901, C11 = 201112, C17 = 201710 };
+extern int language_version;
 typedef struct Token Token;
 typedef struct Type Type;
 typedef struct Node Node;

@@ -10,6 +10,9 @@
 #define FP_ZERO 2
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
+#if __STDC_VERSION__ >= 201112L
+#define __iron_generic _Generic
+#endif
 
 // Bits 0..2 hold the category, bit 3 the sign. Read integer fields to
 // preserve signed zero and the original precision of subnormal values.
@@ -63,7 +66,8 @@ static inline int __iron_class_ld(long double __x) {
 #endif
 }
 #define __iron_class(x)                                                                            \
-    _Generic((x), float: __iron_class_f, double: __iron_class_d, long double: __iron_class_ld)(x)
+    __iron_generic((x), float : __iron_class_f, double : __iron_class_d,                           \
+                   long double : __iron_class_ld)(x)
 #define fpclassify(x) (__iron_class(x) & 7)
 #define signbit(x) (__iron_class(x) >> 3)
 #define isfinite(x) (fpclassify(x) >= FP_ZERO)
@@ -88,8 +92,8 @@ static inline int __iron_cmp_ld(long double __a, long double __b) {
     return (__a > __b) - (__a < __b);
 }
 #define __iron_cmp(x, y)                                                                           \
-    _Generic(((x) + (y)), float: __iron_cmp_f, double: __iron_cmp_d, long double: __iron_cmp_ld)(  \
-        (x), (y))
+    __iron_generic(((x) + (y)), float : __iron_cmp_f, double : __iron_cmp_d,                       \
+                   long double : __iron_cmp_ld)((x), (y))
 #define isgreater(x, y) (__iron_cmp(x, y) == 1)
 #define isgreaterequal(x, y) ((unsigned)__iron_cmp(x, y) <= 1)
 #define isless(x, y) (__iron_cmp(x, y) == -1)

@@ -16,8 +16,10 @@ struct timespec {
     time_t tv_sec;
     long tv_nsec;
 };
+#if __STDC_VERSION__ >= 201112L
 #define TIME_UTC 1
 int timespec_get(struct timespec *, int);
+#endif
 struct tm *gmtime_r(const time_t *, struct tm *);
 struct tm *localtime_r(const time_t *, struct tm *);
 clock_t clock(void);

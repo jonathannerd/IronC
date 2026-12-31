@@ -2,7 +2,10 @@
 #define _IRON_STDIO
 #include <stddef.h>
 #include <stdarg.h>
+#ifndef _IRON_FILE_TYPE
+#define _IRON_FILE_TYPE
 typedef struct _FILE FILE;
+#endif
 #ifdef __APPLE__
 #define stdin __stdinp
 #define stdout __stdoutp

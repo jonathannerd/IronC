@@ -28,8 +28,16 @@ int slot(Function *f, int size, int align) {
     f->slots = align_up(f->slots + size, align);
     return f->slots;
 }
+// These spellings remain preprocessing identifiers in every mode.
+// C99 also permits them as ordinary identifiers after macro expansion.
+static int c11_keyword(char *s) {
+    return s[0] == '_' &&
+           (!strcmp(s, "_Alignas") || !strcmp(s, "_Alignof") || !strcmp(s, "_Atomic") ||
+            !strcmp(s, "_Generic") || !strcmp(s, "_Noreturn") || !strcmp(s, "_Static_assert") ||
+            !strcmp(s, "_Thread_local"));
+}
 static int is(char *s) {
-    return !strcmp(tok->s, s);
+    return !strcmp(tok->s, s) && (language_version >= C11 || !c11_keyword(s));
 }
 static int take(char *s) {
     if (!is(s))
@@ -44,21 +52,15 @@ static void need(char *s) {
 // A preprocessing identifier may name a keyword macro. Reserve C17
 // keywords only when the resulting token is used as a C identifier.
 static int keyword(char *s) {
-    static char *words[] = {"_Alignas",      "_Alignof",  "_Atomic",
-                            "_Bool",         "_Complex",  "_Generic",
-                            "_Imaginary",    "_Noreturn", "_Static_assert",
-                            "_Thread_local", "auto",      "break",
-                            "case",          "char",      "const",
-                            "continue",      "default",   "do",
-                            "double",        "else",      "enum",
-                            "extern",        "float",     "for",
-                            "goto",          "if",        "inline",
-                            "int",           "long",      "register",
-                            "restrict",      "return",    "short",
-                            "signed",        "sizeof",    "static",
-                            "struct",        "switch",    "typedef",
-                            "union",         "unsigned",  "void",
-                            "volatile",      "while",     NULL};
+    if (c11_keyword(s))
+        return language_version >= C11;
+    static char *words[] = {"_Bool",  "_Complex", "_Imaginary", "auto",     "break",    "case",
+                            "char",   "const",    "continue",   "default",  "do",       "double",
+                            "else",   "enum",     "extern",     "float",    "for",      "goto",
+                            "if",     "inline",   "int",        "long",     "register", "restrict",
+                            "return", "short",    "signed",     "sizeof",   "static",   "struct",
+                            "switch", "typedef",  "union",      "unsigned", "void",     "volatile",
+                            "while",  NULL};
     static char *table[128];
     static int ready;
     if (!ready) {
@@ -1152,7 +1154,7 @@ static Node *atom(void) {
             return num(nan ? 0x7fc00000 : 0x7f800000, tfloat);
         return num(0x7ff0000000000000L, tdouble);
     }
-    if (take("_Generic"))
+    if (take("_Generic") || take("__iron_generic"))
         return generic_selection();
     Token *t = tok;
     if (take("(")) {
@@ -1466,6 +1468,8 @@ static Type *record(void) {
                 if (!id)
                     continue;
             } else {
+                if (!id && field.anonymous && language_version < C11)
+                    error(start, "anonymous members require C11");
                 if (!id && !(field.anonymous && is(";") && ft->kind == RECORD))
                     error(tok, "expected member name");
                 f->offset = un ? 0 : align_up(size, ft->align);
@@ -2240,6 +2244,8 @@ static Node *auto_init(Symbol *s) {
 static void alias_type(Token *name, Type *t) {
     Binding *old = lookup(name->s);
     if (old && old->level == depth && old->alias) {
+        if (language_version < C11)
+            error(name, "repeated typedef requires C11");
         if (variable_type(old->alias) || variable_type(t) || !match_types(old->alias, t, 1, 1))
             error(name, "conflicting typedef for %s", name->s);
         return;

@@ -10,7 +10,10 @@ typedef unsigned int wint_t;
 #define WEOF ((wint_t) - 1)
 #define WCHAR_MIN (-2147483647 - 1)
 #define WCHAR_MAX 2147483647
+#ifndef _IRON_FILE_TYPE
+#define _IRON_FILE_TYPE
 typedef struct _FILE FILE;
+#endif
 int fwide(FILE *, int);
 int fwprintf(FILE *, const wchar_t *, ...);
 int vfwprintf(FILE *, const wchar_t *, va_list);

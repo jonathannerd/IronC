@@ -260,7 +260,18 @@ int main(int argc, char **argv) {
             continue;
         if (!strcmp(a, "-v"))
             verbose = 1;
-        else if (!strcmp(a, "-arch")) {
+        else if (!strncmp(a, "-std=", 5)) {
+            const char *name = a + 5;
+            if (!strcmp(name, "c99") || !strcmp(name, "iso9899:1999"))
+                language_version = C99;
+            else if (!strcmp(name, "c11") || !strcmp(name, "iso9899:2011"))
+                language_version = C11;
+            else if (!strcmp(name, "c17") || !strcmp(name, "c18") ||
+                     !strcmp(name, "iso9899:2017") || !strcmp(name, "iso9899:2018"))
+                language_version = C17;
+            else
+                fail("unsupported C standard %s", name);
+        } else if (!strcmp(a, "-arch")) {
             if (++i == argc || strcmp(argv[i], "x86_64"))
                 fail("only -arch x86_64 is supported");
             mac_arch = 1;

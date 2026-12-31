@@ -45,7 +45,7 @@ options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
 def verify(stage):
-    cases=[('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
+    cases=[('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
            ('tests/wide_input.c',0,b''), ('tests/wide_numbers.c',0,b''), ('tests/atomic_boolean.c',0,b''),
            ('tests/atomic_operand.c',0,b''), ('tests/atomic_complex.c',0,b''),
            ('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
@@ -68,6 +68,8 @@ def verify(stage):
         for opt in ('-O0','-O1'):
             cmd=[opt,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:src.read_bytes()}
+            if path=='tests/hyperbolic.c':
+                cmd.insert(0,'-DTEST_ERRNO')
             if path=='tests/multibyte.c':
                 cmd.insert(0,'-DTEST_UCHAR')
             if path=='tests/atomic_complex.c':

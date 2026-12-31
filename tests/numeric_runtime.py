@@ -1,5 +1,6 @@
 """Compare libiron in actual Linux executables to the host C library."""
 from pathlib import Path
+from decimal import Decimal, localcontext
 import math
 import platform
 import random
@@ -81,6 +82,94 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 continue
             assert actual[offset:offset+8]==expected[offset:offset+8], (level, cases[j], ops[index], a,b)
         print(level,len(actual)//8,"numeric results passed, maximum transcendental error",worst,"ulps")
+
+# Around zero the naive exponential difference loses the entire input.
+# Probe both adjacent doubles at each algorithm or range boundary.
+points = [0.0, 2.0**-1074, 2.0**-1022, 2.0**-54, 2.0**-27, 0.25, 0.5, 1.0,
+          2.0, 20.0, 38.0, 2.0**28, 709.782712893384, 710.4758600739439,
+          1.7976931348623157e308]
+samples = [v for x in points for v in (math.nextafter(x,0), x, math.nextafter(x,math.inf))]
+stress = random.Random(17642)
+samples.extend(stress.uniform(0,1) for _ in range(96))
+samples.extend(stress.uniform(1,711) for _ in range(96))
+samples.extend(math.ldexp(stress.random(),stress.randint(-1074,1023)) for _ in range(96))
+samples = [y for x in samples for y in (x,-x)]
+functions = ('sinh','cosh','tanh','asinh','acosh','atanh','expm1','log1p')
+# Independent real-valued formulas at 100 decimal digits. For |x| below
+# 2^-70, terms after the leading one round away in every binary64 result.
+def decimal_values(x):
+    a = abs(x)
+    if a < 2.0**-70:
+        return (x,1.0,x,x,math.nan,x,x,x)
+    with localcontext() as ctx:
+        ctx.prec = 100
+        z = Decimal.from_float(a)
+        odd = lambda value: math.copysign(float(value),x)
+        if a > 800:
+            sh = ch = math.inf
+            th = 1
+            em = -1 if x < 0 else math.inf
+        else:
+            e = z.exp()
+            inverse = 1 / e
+            sh, ch = (e-inverse)/2, (e+inverse)/2
+            th = sh/ch
+            em = (inverse if x < 0 else e) - 1
+        ash = (z + (z*z+1).sqrt()).ln()
+        ach = (z + (z*z-1).sqrt()).ln() if x >= 1 else math.nan
+        ath = ((1+z)/(1-z)).ln()/2 if a < 1 else (math.inf if a==1 else math.nan)
+        lp = (1+Decimal.from_float(x)).ln() if x >= -1 else math.nan
+        return (odd(sh),float(ch),odd(th),odd(ash),float(ach),odd(ath),float(em),float(lp))
+
+precise = b''.join(struct.pack('<8d',*decimal_values(x)) for x in samples)
+values = ','.join(x.hex() if math.isfinite(x) else ('-' if x < 0 else '')+'INFINITY' for x in samples)
+driver = """#include <math.h>
+#include <stdio.h>
+static double inputs[]={""" + values + """};
+int main(void) {
+    for(unsigned i=0;i<sizeof inputs/sizeof *inputs;i++) {
+        double x=inputs[i];
+        double a[]={""" + ','.join(f'{name}(x)' for name in functions) + """};
+        if (fwrite(a,1,sizeof a,stdout)!=sizeof a) return 1;
+    }
+    return 0;
+}"""
+with tempfile.TemporaryDirectory(dir=build) as tmp:
+    unit,exe = Path(tmp)/'extra.c',Path(tmp)/'extra'
+    unit.write_text(driver)
+    edge = root/'tests/hyperbolic.c'
+    for src in (edge,unit):
+        assert not run(ref,'-std=c17','-fno-builtin',src,'-lm','-o',exe)
+        expected = run(exe)
+        if src == edge:
+            assert not expected
+    assert len(expected)==8*len(samples)*len(functions)
+    for level in ('-O0','-O1'):
+        for src in (edge,unit):
+            assert not run(candidate,level,'--verify-each','-fintegrated-as','-DTEST_ERRNO',
+                           '--linux-static','--ld='+str(build/'iron-ld'),src,root/'runtime/math.c',
+                           build/'libiron.a','-o',exe)
+            actual=run(*prefix,exe)
+            if src == edge:
+                assert not actual
+        assert len(actual)==len(expected)
+        errors = []
+        for name,oracle in [('system',expected), ('decimal',precise)]:
+            worst = 0
+            for offset in range(0,len(actual),8):
+                row,col = divmod(offset//8,len(functions))
+                a,b = [struct.unpack_from('<d',buf,offset)[0] for buf in (actual,oracle)]
+                if math.isnan(a) and math.isnan(b):
+                    continue
+                info = (level,name,functions[col],samples[row].hex(),a,b)
+                if math.isfinite(a) and math.isfinite(b) and a and b:
+                    error = abs(a-b)/math.ulp(b)
+                    worst=max(worst,error)
+                    assert error<=3,(info,error)
+                else:
+                    assert actual[offset:offset+8]==oracle[offset:offset+8],info
+            errors.append(worst)
+        print(level,len(actual)//8,'hyperbolic, expm1 and log1p results passed, maximum ulps against system and Decimal',*errors)
 
 # The end pointer is part of each conversion, including malformed exponents.
 strings = ["", "   +.", "0x", "0x.p2", ".0!", "-0.0", "  12.75tail", "2e+", "0x1.fp-",

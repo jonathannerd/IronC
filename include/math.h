@@ -108,6 +108,8 @@ double frexp(double, int *);
 double ldexp(double, int);
 double modf(double, double *);
 double exp(double);
+double expm1(double);
+double log1p(double);
 double log(double);
 double log2(double);
 double log10(double);
@@ -121,5 +123,8 @@ double atan2(double, double);
 double sinh(double);
 double cosh(double);
 double tanh(double);
+double asinh(double);
+double acosh(double);
+double atanh(double);
 double copysign(double, double);
 #endif

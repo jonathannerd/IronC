@@ -109,8 +109,14 @@ double fmod(double x, double y) {
     return copysign(ldexp(r, eb), x);
 }
 
-// Reduce log to 2*atanh((m-1)/(m+1)), with |z| below 0.172.
+// Reduce log to 2*atanh((m-1)/(m+1)), with |z| <= 0.2 including log1p.
 static const long double ln2 = 0.693147180559945309417232121458176568L;
+static long double log_ratio(long double z) {
+    long double z2 = z * z, s = 0;
+    for (int i = 29; i > 0; i -= 2)
+        s = 1.0L / i + s * z2;
+    return 2 * z * s;
+}
 static long double logarithm(double x) {
     int e;
     long double m = frexp(x, &e);
@@ -118,10 +124,7 @@ static long double logarithm(double x) {
         m *= 2;
         e--;
     }
-    long double z = (m - 1) / (m + 1), z2 = z * z, s = 0;
-    for (int i = 29; i > 0; i -= 2)
-        s = 1.0L / i + s * z2;
-    return e * ln2 + 2 * z * s;
+    return e * ln2 + log_ratio((m - 1) / (m + 1));
 }
 double log(double x) {
     if (x < 0)
@@ -144,21 +147,101 @@ double log10(double x) {
         return log(x);
     return logarithm(x) / 2.3025850929940456840179914546843642L;
 }
+double log1p(double x) {
+    if (x <= -1 || (bits(x) & EXP) == EXP)
+        return log(1 + x);
+    if (x >= -0.25 && x <= 0.5)
+        return log_ratio((long double)x / (2.0L + x));
+    // Account for the rounding error in 1+x. Its square is negligible.
+    double u = 1 + x;
+    return logarithm(u) + (x - ((long double)u - 1)) / u;
+}
+// Keep the leading factor separate so exp(x)-1 retains tiny arguments.
+// The remainder after term 22 is below 2^-73 for |x| <= 1.
+static long double exp_delta(long double x) {
+    long double s = 1;
+    for (int j = 22; j > 1; j--)
+        s = 1 + s * x / j;
+    return x * s;
+}
 static double exponential(long double x) {
     if (x > 710 || x < -746) {
         errno = ERANGE;
         return x > 0 ? real(EXP) : 0;
     }
     int k = (int)(x / ln2 + (x < 0 ? -0.5L : 0.5L));
-    long double r = x - k * ln2, s = 1;
-    for (int j = 18; j > 0; j--)
-        s = 1 + s * r / j;
-    return ldexp((double)s, k);
+    return ldexp((double)(1 + exp_delta(x - k * ln2)), k);
 }
 double exp(double x) {
     if ((bits(x) & EXP) == EXP)
         return x < 0 ? 0 : x;
     return exponential(x);
+}
+double expm1(double x) {
+    if (fabs(x) <= 1)
+        return exp_delta(x);
+    if (x < -38)
+        return -1;
+    return exp(x) - 1;
+}
+// For a = |x| and u = exp(a)-1, use 1-exp(-a) = u/(1+u).
+// At a >= 20 the reciprocal term is below half an ulp. Subtract
+// ln(2) before exponentiation to avoid overflowing exp(a) early.
+static double hyperbolic(double x, int odd) {
+    double a = fabs(x);
+    if (x != x || a == real(EXP))
+        return odd ? x : a;
+    double y;
+    if (a >= 20)
+        y = exponential((long double)a - ln2);
+    else {
+        long double u = expm1(a);
+        y = odd ? (u + u / (1 + u)) / 2 : 1 + u * u / (2 * (1 + u));
+    }
+    return odd ? copysign(y, x) : y;
+}
+double sinh(double x) {
+    return hyperbolic(x, 1);
+}
+double cosh(double x) {
+    return hyperbolic(x, 0);
+}
+double tanh(double x) {
+    double a = fabs(x);
+    if (x != x)
+        return x;
+    if (a >= 20)
+        return copysign(1, x);
+    long double u = expm1(2 * a);
+    return copysign(u / (2 + u), x);
+}
+double asinh(double x) {
+    double a = fabs(x);
+    if ((bits(x) & EXP) == EXP)
+        return x;
+    if (a > 0x1p28)
+        return copysign(logarithm(a) + ln2, x);
+    return copysign(log1p(a + a * a / (1 + sqrt(1 + a * a))), x);
+}
+double acosh(double x) {
+    if (x < 1)
+        return domain();
+    if ((bits(x) & EXP) == EXP)
+        return x;
+    if (x > 0x1p28)
+        return logarithm(x) + ln2;
+    double u = x - 1;
+    return log1p(u + sqrt(u * (x + 1)));
+}
+double atanh(double x) {
+    double a = fabs(x);
+    if (a > 1)
+        return domain();
+    if (a == 1) {
+        errno = ERANGE;
+        return copysign(real(EXP), x);
+    }
+    return copysign(0.5 * log1p(2 * a / (1 - a)), x);
 }
 double pow(double x, double y) {
     if (!y || x == 1)

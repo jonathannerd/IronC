@@ -135,6 +135,48 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
             assert got==want,(level, s, got.hex(), want.hex())
         print(level,3*len(strings),"strtof, strtod, strtold encodings and end positions matched")
 
+    # Compare wide values and end positions to both the platform wide
+    # functions and the already checked C-locale byte equivalents.
+    wide = """#include <wchar.h>
+#include <stdio.h>
+static const wchar_t *inputs[]={""" + ",".join('L"'+x+'"' for x in strings) + """};
+int main(void) {
+    wchar_t *p;
+    for (int j=0;j<sizeof(inputs)/sizeof(inputs[0]);j++) {
+        const wchar_t *s=inputs[j];
+        float f=wcstof(s,&p);
+        fwrite(&f,1,4,stdout);
+        putchar(p-s);
+        double d=wcstod(s,&p);
+        fwrite(&d,1,8,stdout);
+        putchar(p-s);
+        long double l=wcstold(s,&p);
+        fwrite(&l,1,10,stdout);
+        putchar(p-s);
+    }
+    return 0;
+}"""
+    unit.write_text(wide)
+    assert not run(ref, "-std=c17", "-fno-builtin", unit, "-o", exe)
+    host = run(exe)
+    assert len(host)==len(expected)
+    for j,s in enumerate(strings):
+        a, b = [buf[j*25:(j+1)*25] for buf in (host,expected)]
+        assert a==b,("reference wide vs narrow",s,a.hex(),b.hex())
+    edges = root/"tests/wide_numbers.c"
+    assert not run(ref, "-std=c17", "-fno-builtin", edges, "-o", exe)
+    assert not run(exe)
+    for level in ("-O0","-O1"):
+        flags = [candidate, level, "--verify-each", "-fintegrated-as"]
+        elf = ["--linux-static", "--ld="+str(build/"iron-ld"), build/"libiron.a"]
+        for src, want in [(unit,expected), (edges,b"")]:
+            assert not run(*flags, src, "-o", exe)
+            assert run(exe)==want
+            assert not run(*flags, "-DTEST_ASCII", src, root/"runtime/convert.c",
+                           *elf, "-o", exe)
+            assert run(*prefix,exe)==want
+        print(level,3*len(strings),"wcstof, wcstod, wcstold values and offsets, long tie and wide stops passed")
+
 # Exercise ties, a carry into the next decade, signed zero, the %g style
 # threshold after rounding, and hexadecimal precision with alternate form.
 nums = [0.0, -0.0, -2.5, 0.5, 3.5, 0.125, -0.0625, 9.999999, 0.0000999999,

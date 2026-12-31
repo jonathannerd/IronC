@@ -1,6 +1,7 @@
 #ifndef IRON_RATIO_H
 #define IRON_RATIO_H
 #include <stdlib.h>
+#include <stddef.h>
 #include <ctype.h>
 
 // Parse the source as an integer ratio with a separate binary exponent.
@@ -102,19 +103,28 @@ static unsigned long rounded(Big *a, Big *b, int binary, int sticky, int single,
         *range = 1;
     return value;
 }
-// Read an unsigned magnitude, leaving suffixes and signs to the caller.
+// Count code units in the original buffer. In the C locale a non-ASCII
+// wide character terminates a number, even if its low byte is a digit.
+static int code_unit(const void *text, size_t pos, int wide) {
+    if (!wide)
+        return ((const unsigned char *)text)[pos];
+    int c = ((const wchar_t *)text)[pos];
+    return (unsigned)c < 128 ? c : 0;
+}
+// Read an unsigned magnitude. The cursor stays at its original position
+// when no digits match and backs up before an incomplete exponent.
 // The range flag distinguishes inexact tiny values (-1) from overflow (+1).
-static unsigned long parse_ratio(const char *start, const char **end, int single, int *se,
+static unsigned long parse_ratio(const void *text, size_t *cursor, int wide, int single, int *se,
                                  int *range, int *missing_exponent) {
-    const char *p = start;
-    *end = start;
+    size_t p = *cursor;
     *range = 0;
     *missing_exponent = 0;
     if (se)
         *se = 0;
     int ext = se != NULL;
-    int hex = p[0] == '0' && (p[1] == 'x' || p[1] == 'X') &&
-              (isxdigit((unsigned char)p[2]) || (p[2] == '.' && isxdigit((unsigned char)p[3])));
+    int hex = code_unit(text, p, wide) == '0' && tolower(code_unit(text, p + 1, wide)) == 'x' &&
+              (isxdigit(code_unit(text, p + 2, wide)) ||
+               (code_unit(text, p + 2, wide) == '.' && isxdigit(code_unit(text, p + 3, wide))));
     if (hex)
         p += 2;
     Big a = {0}, b = {0};
@@ -122,14 +132,15 @@ static unsigned long parse_ratio(const char *start, const char **end, int single
     int dot = 0, any = 0, digits = 0, sticky = 0;
     long power = 0;
     for (;;) {
-        if (*p == '.' && !dot) {
+        int c = code_unit(text, p, wide);
+        if (c == '.' && !dot) {
             dot = 1;
             p++;
             continue;
         }
-        if (!(hex ? isxdigit((unsigned char)*p) : isdigit((unsigned char)*p)))
+        if (!(hex ? isxdigit(c) : isdigit(c)))
             break;
-        int d = *p <= '9' ? *p - '0' : tolower(*p) - 'a' + 10;
+        int d = c <= '9' ? c - '0' : tolower(c) - 'a' + 10;
         p++;
         any = 1;
         if (dot)
@@ -149,26 +160,27 @@ static unsigned long parse_ratio(const char *start, const char **end, int single
         return 0;
     if (hex)
         power *= 4;
-    if (tolower((unsigned char)*p) == (hex ? 'p' : 'e')) {
-        const char *marker = p++;
-        int neg = *p == '-';
-        if (*p == '+' || neg)
+    if (tolower(code_unit(text, p, wide)) == (hex ? 'p' : 'e')) {
+        size_t marker = p++;
+        int sign = code_unit(text, p, wide);
+        int neg = sign == '-';
+        if (sign == '+' || neg)
             p++;
-        if (!isdigit((unsigned char)*p)) {
+        if (!isdigit(code_unit(text, p, wide))) {
             *missing_exponent = 1;
             p = marker;
         } else {
             long exp = 0;
-            while (isdigit((unsigned char)*p)) {
+            while (isdigit(code_unit(text, p, wide))) {
                 if (exp < 1000000000000000L)
-                    exp = exp * 10 + (*p - '0');
+                    exp = exp * 10 + (code_unit(text, p, wide) - '0');
                 p++;
             }
             power += neg ? -exp : exp;
         }
     } else if (hex)
         *missing_exponent = 1;
-    *end = p;
+    *cursor = p;
     if (!digits)
         return 0;
     if (hex) {

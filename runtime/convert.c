@@ -53,15 +53,9 @@ int ispunct(int c) {
     return isgraph(c) && !isalnum(c);
 }
 
-// The target has 64-bit long, long long and intmax_t. Keep the input
-// width separate from the accumulator, and stop at the first non-ASCII
-// code unit without trying to interpret it as a narrow character.
-static int code_unit(const void *text, size_t pos, int wide) {
-    if (!wide)
-        return ((const unsigned char *)text)[pos];
-    int c = ((const wchar_t *)text)[pos];
-    return (unsigned)c < 128 ? c : 0;
-}
+#include "../src/ratio.h"
+
+// The target has 64-bit long, long long and intmax_t.
 static unsigned long parse_number(const void *text, size_t *read, int base, int uns, int wide) {
     size_t pos = 0;
     *read = 0;
@@ -241,50 +235,48 @@ char *strerror(int n) {
     }
 }
 
-#include "../src/ratio.h"
-static int prefix(const char *s, const char *name) {
+static int prefix(const void *text, size_t pos, int wide, const char *name) {
     while (*name) {
-        if (tolower((unsigned char)*s++) != *name++)
+        if (tolower(code_unit(text, pos++, wide)) != *name++)
             return 0;
     }
     return 1;
 }
-static uint64_t read_real(const char *text, char **end, int single, int *se) {
-    const char *p = text;
-    if (end)
-        *end = (char *)text;
-    while (isspace((unsigned char)*p))
+static uint64_t read_real(const void *text, size_t *end, int wide, int single, int *se) {
+    size_t p = 0;
+    *end = 0;
+    while (isspace(code_unit(text, p, wide)))
         p++;
-    int negative = *p == '-';
-    if (negative || *p == '+')
+    int sign = code_unit(text, p, wide);
+    int negative = sign == '-';
+    if (negative || sign == '+')
         p++;
     uint64_t u = 0;
     int range = 0, missing;
-    int infinity = prefix(p, "inf"), nan = prefix(p, "nan");
+    int infinity = prefix(text, p, wide, "inf"), nan = prefix(text, p, wide, "nan");
     if (infinity) {
         p += 3;
-        if (prefix(p, "inity"))
+        if (prefix(text, p, wide, "inity"))
             p += 5;
     } else if (nan) {
         p += 3;
-        if (*p == '(') {
-            const char *q = p + 1;
-            while (isalnum((unsigned char)*q) || *q == '_')
+        if (code_unit(text, p, wide) == '(') {
+            size_t q = p + 1;
+            int c;
+            while (isalnum(c = code_unit(text, q, wide)) || c == '_')
                 q++;
-            if (*q == ')')
+            if (c == ')')
                 p = q + 1;
         }
     } else {
-        const char *stop;
-        u = parse_ratio(p, &stop, single, se, &range, &missing);
-        if (stop == p)
+        size_t start = p;
+        u = parse_ratio(text, &p, wide, single, se, &range, &missing);
+        if (p == start)
             return 0;
         if (range)
             errno = ERANGE;
-        p = stop;
     }
-    if (end)
-        *end = (char *)p;
+    *end = p;
     if (infinity || nan || range > 0) {
         if (se) {
             *se = 32767;
@@ -302,25 +294,57 @@ static uint64_t read_real(const char *text, char **end, int single, int *se) {
     }
     return u;
 }
-double strtod(const char *s, char **end) {
-    uint64_t bits = read_real(s, end, 0, NULL);
-    double x;
-    memcpy(&x, &bits, 8);
-    return x;
+static uint64_t narrow_real(const char *s, char **end, int single, int *se) {
+    size_t n;
+    uint64_t result = read_real(s, &n, 0, single, se);
+    if (end)
+        *end = (char *)s + n;
+    return result;
 }
-float strtof(const char *s, char **end) {
-    uint64_t bits = read_real(s, end, 1, NULL);
+static uint64_t wide_real(const wchar_t *s, wchar_t **end, int single, int *se) {
+    size_t n;
+    uint64_t result = read_real(s, &n, 1, single, se);
+    if (end)
+        *end = (wchar_t *)s + n;
+    return result;
+}
+static float unpack_float(uint64_t bits) {
     float x;
     memcpy(&x, &bits, 4);
     return x;
 }
-long double strtold(const char *s, char **end) {
-    int se = 0;
-    uint64_t bits = read_real(s, end, 0, &se);
+static double unpack_double(uint64_t bits) {
+    double x;
+    memcpy(&x, &bits, 8);
+    return x;
+}
+static long double unpack_extended(uint64_t bits, int se) {
     long double x = 0;
     memcpy(&x, &bits, 8);
     memcpy((char *)&x + 8, &se, 2);
     return x;
+}
+double strtod(const char *s, char **end) {
+    return unpack_double(narrow_real(s, end, 0, NULL));
+}
+float strtof(const char *s, char **end) {
+    return unpack_float(narrow_real(s, end, 1, NULL));
+}
+long double strtold(const char *s, char **end) {
+    int se = 0;
+    uint64_t bits = narrow_real(s, end, 0, &se);
+    return unpack_extended(bits, se);
+}
+double wcstod(const wchar_t *s, wchar_t **end) {
+    return unpack_double(wide_real(s, end, 0, NULL));
+}
+float wcstof(const wchar_t *s, wchar_t **end) {
+    return unpack_float(wide_real(s, end, 1, NULL));
+}
+long double wcstold(const wchar_t *s, wchar_t **end) {
+    int se = 0;
+    uint64_t bits = wide_real(s, end, 0, &se);
+    return unpack_extended(bits, se);
 }
 
 int isblank(int c) {

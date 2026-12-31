@@ -34,7 +34,8 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     theirs=["clang",target,"-ffreestanding","-std=c17"]
     count=0
     for source,prefix_name in [(root/"acceptance/03_memory",""), (root/"tests","abi_"),
-                               (root/"tests","pair_"),(root/"tests","legacy")]:
+                               (root/"tests","pair_"),(root/"tests","legacy"),
+                               (root/"tests","enums")]:
         features=["-mcx16"] if prefix_name=="pair_" else []
         if features and not prefix and "cx16" not in Path("/proc/cpuinfo").read_text().split():
             print("Skipping CX16 executions on native CPU without CX16")
@@ -44,10 +45,10 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 path=source/(prefix_name+role+".c")
                 for name,tool in [("IronC",ours),("Clang",theirs)]:
                     options=list(features)
-                    if prefix_name=="legacy":
-                        path=source/"legacy.c"
+                    if prefix_name in ("legacy","enums"):
+                        path=source/(prefix_name+".c")
                         options.append("-D"+role.upper()+"_ONLY")
-                        if name=="Clang":
+                        if name=="Clang" and prefix_name=="legacy":
                             options.append("-Wno-deprecated-non-prototype")
                     run(*tool,level,*options,"-c",path,"-o",f"unit{prefix_name}{level}{name}{role}.o")
             for caller,callee in (("Clang","IronC"),("IronC","Clang")):

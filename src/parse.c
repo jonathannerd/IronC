@@ -729,8 +729,10 @@ static Type *promote(Type *t) {
         return t;
     if (t->size < 4 || (t->bits && t->bits < 32))
         return tint;
+    // A complete enum promotes to its compatible integer type. The
+    // enumerator constants themselves already have type int.
     if (!t->bits)
-        return t;
+        return t->origin ? (t->uns ? tuint : tint) : t;
     if (t->bits == 32)
         return t->uns ? tuint : tint;
     // Extended bit-fields keep their declared rank above int width,
@@ -903,7 +905,9 @@ static int compatible(Type *a, Type *b) {
         return same_declaration(a->base, b->base);
     if (a->kind == ARRAY)
         return (!a->len || !b->len || a->len == b->len) && compatible(a->base, b->base);
-    if (a->kind == RECORD)
+    // Distinct enumeration tags remain incompatible with one another,
+    // even when each is compatible with the same ordinary integer.
+    if (a->kind == RECORD || (a->kind == INT && a->origin && b->origin))
         return a->origin == b->origin;
     if (a->kind == FUNC) {
         if (!compatible(a->base, b->base))
@@ -915,7 +919,7 @@ static int compatible(Type *a, Type *b) {
             if (prototype->variadic)
                 return 0;
             for (Param *p = prototype->params; p; p = p->next)
-                if (default_argument(p->type) != p->type)
+                if (!compatible(default_argument(p->type), p->type))
                     return 0;
             return 1;
         }
@@ -977,8 +981,11 @@ static Node *generic_selection(void) {
             need(":");
             Node *candidate = expr(2);
             if (!choice->ro && !choice->vol && !choice->restricted && !choice->atomic &&
-                compatible(control, choice))
+                compatible(control, choice)) {
+                if (match)
+                    error(tok, "multiple matching generic associations");
                 match = candidate;
+            }
         }
     } while (take(","));
     need(")");
@@ -1268,9 +1275,10 @@ static Type *record(void) {
         tag->name = name ? name->s : "";
         tag->isunion = un;
         tag->enumeration = en;
-        tag->type = en ? tint : type(RECORD, 0, 0);
-        if (!en)
-            tag->type->origin = tag->type;
+        // The x86-64 ABI uses unsigned int when every enumerator is
+        // nonnegative and int as soon as a negative value occurs.
+        tag->type = en ? type(INT, 4, 1) : type(RECORD, 0, 0);
+        tag->type->origin = tag->type;
         tag->level = depth;
         if (name) {
             tag->next = tags;
@@ -1283,11 +1291,12 @@ static Type *record(void) {
     if (!take("{")) {
         if (!name)
             error(tok, "expected tag or definition");
+        if (en && !tag->complete)
+            error(name, "incomplete enum type");
         return t;
     }
     if (tag->complete)
         error(tok, "duplicate tag definition");
-    tag->complete = 1;
     if (en) {
         long v = 0;
         if (is("}"))
@@ -1304,6 +1313,8 @@ static Type *record(void) {
             // Validate the chosen value before narrowing it to target int.
             if (v < INT32_MIN || v > INT32_MAX)
                 error(id, "enumerator outside int range");
+            if (v < 0)
+                t->uns = 0;
             bind(id)->value = num(v, tint);
             v++;
             if (!take(",")) {
@@ -1311,8 +1322,10 @@ static Type *record(void) {
                 break;
             }
         }
-        return tint;
+        tag->complete = 1;
+        return t;
     }
+    tag->complete = 1;
     if (t->fields || t->kind != RECORD)
         error(tok, "duplicate or conflicting tag");
     t->isunion = un;

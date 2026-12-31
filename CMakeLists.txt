@@ -82,3 +82,4 @@ add_test(NAME string_operations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SO
 set_tests_properties(string_operations PROPERTIES DEPENDS runtime SKIP_RETURN_CODE 77)
 add_test(NAME readonly_literals COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/readonly.py ${CMAKE_CURRENT_BINARY_DIR})
 add_test(NAME parallel_copy COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/parallel_copy.py $<TARGET_FILE:ironc> ${REF})
+add_test(NAME enumerations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/enums.py $<TARGET_FILE:ironc> ${REF})

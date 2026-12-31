@@ -28,6 +28,7 @@ def suite(job):
 jobs=[]
 for index,stage in enumerate(stages):
     candidate=stage/'ironc'
+    jobs.append((index,'enums',[sys.executable,root/'tests/enums.py',candidate,ref]))
     jobs.append((index,'parallel-copy',[sys.executable,root/'tests/parallel_copy.py',candidate,ref]))
     jobs.append((index,'readonly',[sys.executable,root/'tests/readonly.py',dest.parent,candidate]))
     jobs.append((index,'header-options',[sys.executable,root/'tests/header_options.py',candidate,ref]))

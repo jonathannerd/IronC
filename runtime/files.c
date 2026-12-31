@@ -271,7 +271,7 @@ char *fgets(char *buf, int n, FILE *f) {
     buf[i] = 0;
     return buf;
 }
-static size_t write_items(const void *ptr, size_t size, size_t n, FILE *f) {
+size_t __iron_write_items(const void *ptr, size_t size, size_t n, FILE *f) {
     if (!size || !n || n > SIZE_MAX / size)
         return 0;
     if (!f->writable) {
@@ -308,7 +308,7 @@ static size_t write_items(const void *ptr, size_t size, size_t n, FILE *f) {
     return done / size;
 }
 size_t fwrite(const void *ptr, size_t size, size_t n, FILE *f) {
-    return fwide(f, -1) < 0 ? write_items(ptr, size, n, f) : 0;
+    return fwide(f, -1) < 0 ? __iron_write_items(ptr, size, n, f) : 0;
 }
 int fputc(int c, FILE *f) {
     unsigned char ch = c;
@@ -374,7 +374,7 @@ wint_t fputwc(wchar_t c, FILE *f) {
     if (byte == EOF)
         return wide_error(f);
     unsigned char ch = byte;
-    return write_items(&ch, 1, 1, f) == 1 ? (wint_t)c : WEOF;
+    return __iron_write_items(&ch, 1, 1, f) == 1 ? (wint_t)c : WEOF;
 }
 wint_t putwc(wchar_t c, FILE *f) {
     return fputwc(c, f);

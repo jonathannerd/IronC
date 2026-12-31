@@ -12,6 +12,14 @@ typedef unsigned int wint_t;
 #define WCHAR_MAX 2147483647
 typedef struct _FILE FILE;
 int fwide(FILE *, int);
+int fwprintf(FILE *, const wchar_t *, ...);
+int vfwprintf(FILE *, const wchar_t *, va_list);
+int wprintf(const wchar_t *, ...);
+int vwprintf(const wchar_t *, va_list);
+int fwscanf(FILE *, const wchar_t *, ...);
+int vfwscanf(FILE *, const wchar_t *, va_list);
+int wscanf(const wchar_t *, ...);
+int vwscanf(const wchar_t *, va_list);
 wint_t fgetwc(FILE *);
 wint_t getwc(FILE *);
 wint_t getwchar(void);

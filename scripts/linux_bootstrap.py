@@ -44,7 +44,7 @@ lib=['system.o','memory.o']+[name+'.o' for name in runtime_sources]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
-cases=[('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''), ('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
+cases=[('tests/wide_file_format.c',0,b'[42]\n'), ('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''), ('tests/constant_limits.c',0,b''), ('tests/hyperbolic.c',0,b''), ('tests/array_qualifiers.c',0,b''), ('tests/signed_division.c',0,b''), ('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
            ('tests/wide_input.c',0,b''), ('tests/wide_numbers.c',0,b''), ('tests/atomic_boolean.c',0,b''),
            ('tests/atomic_operand.c',0,b''), ('tests/atomic_complex.c',0,b''),
            ('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
@@ -83,7 +83,7 @@ def verify(stage):
                 cmd.insert(0,'-DTEST_WIDE_INPUT')
             if path=='tests/wide_output.c':
                 cmd.insert(0,'-DTEST_WIDE_OUTPUT')
-            if path in ('tests/wide_format.c','tests/wide_numbers.c','tests/wide_streams.c'):
+            if path in ('tests/wide_format.c','tests/wide_numbers.c','tests/wide_streams.c','tests/wide_file_format.c'):
                 cmd.insert(0,'-DTEST_ASCII')
             if path=='tests/readonly.c':
                 cmd[0:0]=['-DWITH_TLS','-DCOUNT']

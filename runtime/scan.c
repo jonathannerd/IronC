@@ -14,7 +14,7 @@ typedef struct {
     FILE *file;
     const unsigned char *text;
     const wchar_t *wide;
-    int look;
+    int look, wide_file;
     size_t count, left;
 } Input;
 
@@ -22,7 +22,10 @@ static int peek(Input *in) {
     if (!in->left)
         return EOF;
     if (in->look == EMPTY) {
-        if (in->file)
+        if (in->wide_file) {
+            wint_t c = fgetwc(in->file);
+            in->look = c == WEOF ? EOF : (int)c;
+        } else if (in->file)
             in->look = fgetc(in->file);
         else {
             int c = in->wide ? in->wide[in->count] : in->text[in->count];
@@ -344,7 +347,7 @@ static int scan(Input *in, Cursor fmt, va_list ap) {
                     (spec == '[' && !contains(&set, c)))
                     break;
                 if (wide) {
-                    wint_t wc = in->wide ? (wint_t)c : btowc(c);
+                    wint_t wc = fmt.wide ? (wint_t)c : btowc(c);
                     if (wc == WEOF) {
                         errno = EILSEQ;
                         return completed ? assignments : EOF;
@@ -353,7 +356,7 @@ static int scan(Input *in, Cursor fmt, va_list ap) {
                         wdst[n] = wc;
                 }
                 if (dst) {
-                    int byte = in->wide ? wctob(c) : c;
+                    int byte = fmt.wide ? wctob(c) : c;
                     if (byte == EOF) {
                         errno = EILSEQ;
                         return completed ? assignments : EOF;
@@ -407,14 +410,42 @@ int swscanf(const wchar_t *text, const wchar_t *fmt, ...) {
     va_end(ap);
     return n;
 }
-int vfscanf(FILE *file, const char *fmt, va_list ap) {
-    if (fwide(file, -1) > 0)
+static int file_scan(FILE *file, Cursor fmt, va_list ap) {
+    int direction = fmt.wide ? 1 : -1;
+    if (fwide(file, direction) != direction)
         return EOF;
-    Input in = {.file = file, .look = EMPTY};
-    int result = scan(&in, (Cursor){fmt, NULL}, ap);
-    if (in.look >= 0)
-        ungetc(in.look, file);
+    Input in = {.file = file, .look = EMPTY, .wide_file = fmt.wide != NULL};
+    int result = scan(&in, fmt, ap);
+    if (in.look >= 0) {
+        if (in.wide_file)
+            ungetwc(in.look, file);
+        else
+            ungetc(in.look, file);
+    }
     return result;
+}
+int vfwscanf(FILE *file, const wchar_t *fmt, va_list ap) {
+    return file_scan(file, (Cursor){NULL, fmt}, ap);
+}
+int fwscanf(FILE *file, const wchar_t *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vfwscanf(file, fmt, ap);
+    va_end(ap);
+    return n;
+}
+int vwscanf(const wchar_t *fmt, va_list ap) {
+    return vfwscanf(stdin, fmt, ap);
+}
+int wscanf(const wchar_t *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vwscanf(fmt, ap);
+    va_end(ap);
+    return n;
+}
+int vfscanf(FILE *file, const char *fmt, va_list ap) {
+    return file_scan(file, (Cursor){fmt, NULL}, ap);
 }
 int vscanf(const char *fmt, va_list ap) {
     return vfscanf(stdin, fmt, ap);

@@ -26,14 +26,15 @@ def run(*args, expected=b''):
 with tempfile.TemporaryDirectory(dir=build) as tmp:
     work = Path(tmp)
     exe = work/'streams'
-    source = root/'tests/wide_streams.c'
-    run(ref,'-std=c17','-pedantic-errors',source,'-o',exe)
-    run(exe)
-    for level in ('-O0','-O1'):
-        flags = [cc,level,'--verify-each','-fintegrated-as']
-        run(*flags,source,'-o',exe)
-        run(exe)
-        run(*flags,'-DTEST_ASCII','--linux-static','--ld='+str(build/'iron-ld'),source,
-            build/'libiron.a','-o',exe)
-        run(*prefix,exe)
-        print(level,'hosted and Linux wide orientation, positioning, pushback and reopen passed')
+    for name,expected in [('wide_streams',b''), ('wide_file_format',b'[42]\n')]:
+        source = root/'tests'/(name+'.c')
+        run(ref,'-std=c17','-pedantic-errors',source,'-o',exe)
+        run(exe,expected=expected)
+        for level in ('-O0','-O1'):
+            flags = [cc,level,'--verify-each','-fintegrated-as']
+            run(*flags,source,'-o',exe)
+            run(exe,expected=expected)
+            run(*flags,'-DTEST_ASCII','--linux-static','--ld='+str(build/'iron-ld'),source,
+                build/'libiron.a','-o',exe)
+            run(*prefix,exe,expected=expected)
+            print(level,name,'hosted and Linux checks passed')

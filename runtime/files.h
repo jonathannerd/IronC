@@ -2,6 +2,7 @@
 #define IRON_FILES_H
 #include <stdio.h>
 void __iron_flush_streams(void);
+size_t __iron_write_items(const void *, size_t, size_t, FILE *);
 struct _FILE {
     int fd;
     int failed, eof;

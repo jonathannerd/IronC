@@ -23,14 +23,29 @@ typedef struct {
 } Output;
 
 static void flush(Output *p) {
-    if (p->used && fwrite(p->buffer, 1, p->used, p->stream) != (size_t)p->used)
+    if (p->used && __iron_write_items(p->buffer, 1, p->used, p->stream) != (size_t)p->used)
         p->failed = 1;
     p->used = 0;
+}
+static int encoding_error(Output *p) {
+    if (p->stream) {
+        flush(p);
+        p->stream->failed = 1;
+    }
+    p->failed = 1;
+    errno = EILSEQ;
+    return -1;
 }
 static void add(Output *p, int c) {
     if (p->failed)
         return;
     if (p->stream) {
+        // Wide memory output keeps the original code point. Only a
+        // stream needs to encode it in the C locale before buffering.
+        if (p->stream->orientation > 0 && wctob(c) == EOF) {
+            encoding_error(p);
+            return;
+        }
         p->buffer[p->used++] = c;
         if (p->used == 256)
             flush(p);
@@ -308,12 +323,6 @@ static void print_real(Output *p, Format *f, int code, int ext, va_list ap) {
         repeat(p, ' ', padding);
 }
 
-static int encoding_error(Output *p) {
-    if (p->stream)
-        flush(p);
-    errno = EILSEQ;
-    return -1;
-}
 static int format(Output *p, Cursor s, va_list ap) {
     while (fmt_peek(&s) && !p->failed) {
         if (fmt_peek(&s) != '%') {
@@ -549,12 +558,36 @@ int swprintf(wchar_t *dst, size_t n, const wchar_t *fmt, ...) {
     va_end(ap);
     return result;
 }
-int vfprintf(FILE *stream, const char *fmt, va_list ap) {
-    if (fwide(stream, -1) > 0)
+static int file_format(FILE *stream, Cursor fmt, va_list ap) {
+    int direction = fmt.wide ? 1 : -1;
+    if (fwide(stream, direction) != direction)
         return -1;
     Output out = {0};
     out.stream = stream;
-    return format(&out, (Cursor){fmt, NULL}, ap);
+    return format(&out, fmt, ap);
+}
+int vfwprintf(FILE *stream, const wchar_t *fmt, va_list ap) {
+    return file_format(stream, (Cursor){NULL, fmt}, ap);
+}
+int fwprintf(FILE *stream, const wchar_t *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vfwprintf(stream, fmt, ap);
+    va_end(ap);
+    return result;
+}
+int vwprintf(const wchar_t *fmt, va_list ap) {
+    return vfwprintf(stdout, fmt, ap);
+}
+int wprintf(const wchar_t *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int result = vwprintf(fmt, ap);
+    va_end(ap);
+    return result;
+}
+int vfprintf(FILE *stream, const char *fmt, va_list ap) {
+    return file_format(stream, (Cursor){fmt, NULL}, ap);
 }
 int fprintf(FILE *stream, const char *fmt, ...) {
     va_list ap;

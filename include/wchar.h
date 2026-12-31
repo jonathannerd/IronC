@@ -10,6 +10,8 @@ typedef unsigned int wint_t;
 #define WEOF ((wint_t) - 1)
 #define WCHAR_MIN (-2147483647 - 1)
 #define WCHAR_MAX 2147483647
+int swscanf(const wchar_t *, const wchar_t *, ...);
+int vswscanf(const wchar_t *, const wchar_t *, va_list);
 int swprintf(wchar_t *, size_t, const wchar_t *, ...);
 int vswprintf(wchar_t *, size_t, const wchar_t *, va_list);
 long wcstol(const wchar_t *, wchar_t **, int);

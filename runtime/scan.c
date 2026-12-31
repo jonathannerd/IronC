@@ -1,4 +1,4 @@
-// Narrow C-locale formatted input. A one-byte lookahead suffices even
+// C-locale formatted input. A one-byte lookahead suffices even
 // for non-seekable streams. Leave the first unmatched byte for the caller.
 #include <ctype.h>
 #include <errno.h>
@@ -7,11 +7,13 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
+#include "format_cursor.h"
 
 enum { EMPTY = -2, BYTE = -2, SHORT = -1, LONG = 1, LLONG = 2, EXTENDED = 3 };
 typedef struct {
     FILE *file;
     const unsigned char *text;
+    const wchar_t *wide;
     int look;
     size_t count, left;
 } Input;
@@ -23,8 +25,8 @@ static int peek(Input *in) {
         if (in->file)
             in->look = fgetc(in->file);
         else {
-            int c = in->text[in->count];
-            in->look = c ? c : EOF;
+            int c = in->wide ? in->wide[in->count] : in->text[in->count];
+            in->look = c > 0 ? c : EOF;
         }
     }
     return in->look;
@@ -38,8 +40,13 @@ static int take(Input *in) {
     }
     return c;
 }
+// Keep every call to a narrow ctype function in its input domain.
+// The C locale has no non-ASCII digits or whitespace.
+static int ascii(int c) {
+    return (unsigned)c < 128 ? c : EOF;
+}
 static void space(Input *in) {
-    while (isspace(peek(in)))
+    while (isspace(ascii(peek(in))))
         take(in);
 }
 
@@ -77,7 +84,7 @@ static int integer(Input *in, int spec, unsigned long *result) {
     int digits = 0;
     if ((!base || base == 16) && peek(in) == '0') {
         take(in);
-        if (tolower(peek(in)) == 'x') {
+        if (tolower(ascii(peek(in))) == 'x') {
             base = 16;
             take(in);
         } else {
@@ -89,9 +96,9 @@ static int integer(Input *in, int spec, unsigned long *result) {
     if (!base)
         base = 10;
     unsigned long value = 0;
-    while (isxdigit(peek(in))) {
+    while (isxdigit(ascii(peek(in)))) {
         int c = peek(in);
-        int d = isdigit(c) ? c - '0' : tolower(c) - 'a' + 10;
+        int d = isdigit(ascii(c)) ? c - '0' : tolower(ascii(c)) - 'a' + 10;
         if (d >= base)
             break;
         take(in);
@@ -128,7 +135,7 @@ static int append(Field *field, int c) {
 }
 static int word(Input *in, Field *field, const char *tail) {
     while (*tail) {
-        if (tolower(peek(in)) != *tail++ || !append(field, take(in)))
+        if (tolower(ascii(peek(in))) != *tail++ || !append(field, take(in)))
             return 0;
     }
     return 1;
@@ -136,19 +143,19 @@ static int word(Input *in, Field *field, const char *tail) {
 static int real_item(Input *in, Field *field) {
     if ((peek(in) == '+' || peek(in) == '-') && !append(field, take(in)))
         return 0;
-    if (tolower(peek(in)) == 'i') {
+    if (tolower(ascii(peek(in))) == 'i') {
         if (!word(in, field, "inf"))
             return 0;
-        return tolower(peek(in)) != 'i' || word(in, field, "inity");
+        return tolower(ascii(peek(in))) != 'i' || word(in, field, "inity");
     }
-    if (tolower(peek(in)) == 'n') {
+    if (tolower(ascii(peek(in))) == 'n') {
         if (!word(in, field, "nan"))
             return 0;
         if (peek(in) != '(')
             return 1;
         if (!append(field, take(in)))
             return 0;
-        while (isalnum(peek(in)) || peek(in) == '_')
+        while (isalnum(ascii(peek(in))) || peek(in) == '_')
             if (!append(field, take(in)))
                 return 0;
         return peek(in) == ')' && append(field, take(in));
@@ -158,7 +165,7 @@ static int real_item(Input *in, Field *field) {
         if (!append(field, take(in)))
             return 0;
         digits = 1;
-        if (tolower(peek(in)) == 'x') {
+        if (tolower(ascii(peek(in))) == 'x') {
             if (!append(field, take(in)))
                 return 0;
             digits = 0;
@@ -169,7 +176,7 @@ static int real_item(Input *in, Field *field) {
         int c = peek(in);
         if (c == '.' && !point)
             point = 1;
-        else if (hex ? isxdigit(c) : isdigit(c))
+        else if (hex ? isxdigit(ascii(c)) : isdigit(ascii(c)))
             digits = 1;
         else
             break;
@@ -178,14 +185,14 @@ static int real_item(Input *in, Field *field) {
     }
     if (!digits)
         return 0;
-    if (tolower(peek(in)) == (hex ? 'p' : 'e')) {
+    if (tolower(ascii(peek(in))) == (hex ? 'p' : 'e')) {
         if (!append(field, take(in)))
             return 0;
         if ((peek(in) == '+' || peek(in) == '-') && !append(field, take(in)))
             return 0;
-        if (!isdigit(peek(in)))
+        if (!isdigit(ascii(peek(in))))
             return 0;
-        while (isdigit(peek(in)))
+        while (isdigit(ascii(peek(in))))
             if (!append(field, take(in)))
                 return 0;
     }
@@ -209,71 +216,104 @@ static int real(Input *in, int length, int skip, va_list ap) {
     return ok;
 }
 
-static const char *scanset(const char *fmt, unsigned char *table) {
-    int invert = *fmt == '^';
-    fmt += invert;
-    memset(table, invert, 256);
-    if (*fmt == ']')
-        table[(unsigned char)*fmt++] = !invert;
-    while (*fmt && *fmt != ']') {
-        int first = (unsigned char)*fmt++;
-        int last = first;
-        if (*fmt == '-' && fmt[1] && fmt[1] != ']' && first <= (unsigned char)fmt[1]) {
-            last = (unsigned char)fmt[1];
-            fmt += 2;
+typedef struct {
+    unsigned char table[256];
+    Cursor ranges;
+    int invert;
+} ScanSet;
+static int range_end(Cursor *fmt, int first) {
+    if (fmt_peek(fmt) == '-') {
+        Cursor next = *fmt;
+        fmt_take(&next);
+        int last = fmt_peek(&next);
+        if (last && last != ']' && first <= last) {
+            fmt_take(&next);
+            *fmt = next;
+            return last;
         }
-        for (int j = first; j <= last; j++)
-            table[j] = !invert;
     }
-    return *fmt ? fmt + 1 : NULL;
+    return first;
+}
+// Cache the byte domain. Larger code points are tested against the
+// ranges in the format string, without expanding arbitrarily large ranges.
+static int scanset(Cursor *fmt, ScanSet *set) {
+    set->invert = fmt_peek(fmt) == '^';
+    if (set->invert)
+        fmt_take(fmt);
+    memset(set->table, set->invert, sizeof set->table);
+    if (fmt_peek(fmt) == ']')
+        set->table[fmt_take(fmt)] = !set->invert;
+    set->ranges = *fmt;
+    while (fmt_peek(fmt) && fmt_peek(fmt) != ']') {
+        int first = fmt_take(fmt);
+        if (first < 0)
+            return 0;
+        int last = range_end(fmt, first);
+        for (int j = first; j <= last && j < 256; j++)
+            set->table[j] = !set->invert;
+    }
+    return fmt_take(fmt) == ']';
+}
+static int contains(ScanSet *set, int c) {
+    if ((unsigned)c < 256)
+        return set->table[c];
+    Cursor fmt = set->ranges;
+    while (fmt_peek(&fmt) != ']') {
+        int first = fmt_take(&fmt);
+        int last = range_end(&fmt, first);
+        if (c >= first && c <= last)
+            return !set->invert;
+    }
+    return set->invert;
 }
 
-static int scan(Input *in, const char *fmt, va_list ap) {
+static int scan(Input *in, Cursor fmt, va_list ap) {
     int assignments = 0, completed = 0;
-    while (*fmt) {
+    while (fmt_peek(&fmt)) {
         in->left = (size_t)-1;
-        if (isspace((unsigned char)*fmt)) {
+        int literal = fmt_take(&fmt);
+        if (isspace(ascii(literal))) {
             space(in);
-            fmt++;
             continue;
         }
-        if (*fmt != '%' || fmt[1] == '%') {
-            if (*fmt == '%')
-                fmt++;
+        if (literal != '%' || fmt_peek(&fmt) == '%') {
+            if (literal == '%')
+                fmt_take(&fmt);
             if (peek(in) == EOF)
                 return completed ? assignments : EOF;
-            if (peek(in) != (unsigned char)*fmt++)
+            if (peek(in) != literal)
                 break;
             take(in);
             continue;
         }
-        fmt++;
-        int skip = *fmt == '*';
-        fmt += skip;
+        int skip = fmt_peek(&fmt) == '*';
+        if (skip)
+            fmt_take(&fmt);
         int width = 0;
-        while (isdigit((unsigned char)*fmt)) {
-            int d = *fmt++ - '0';
+        while (isdigit(ascii(fmt_peek(&fmt)))) {
+            int d = fmt_take(&fmt) - '0';
             if (width > (INT_MAX - d) / 10)
                 return assignments;
             width = 10 * width + d;
         }
-        int length = 0, wide = *fmt == 'l';
-        if (*fmt == 'h' || *fmt == 'l') {
-            int c = *fmt++;
+        int c = fmt_peek(&fmt);
+        int length = 0, wide = c == 'l';
+        if (c == 'h' || c == 'l') {
+            fmt_take(&fmt);
             length = c == 'h' ? SHORT : LONG;
-            if (*fmt == c) {
-                fmt++;
+            if (fmt_peek(&fmt) == c) {
+                fmt_take(&fmt);
                 length *= 2;
             }
-        } else if (*fmt == 'j' || *fmt == 't' || *fmt == 'z') {
+        } else if (c == 'j' || c == 't' || c == 'z') {
             length = LONG;
-            fmt++;
-        } else if (*fmt == 'L') {
+            fmt_take(&fmt);
+        } else if (c == 'L') {
             length = EXTENDED;
-            fmt++;
+            fmt_take(&fmt);
         }
-        int spec = *fmt++;
-        if (!spec)
+        int spec = fmt_take(&fmt);
+        if (spec <= 0 || spec > 127)
             break;
         if (spec == 'n') {
             if (!skip && length != EXTENDED)
@@ -288,14 +328,11 @@ static int scan(Input *in, const char *fmt, va_list ap) {
         if (width)
             in->left = width;
         if (spec == 's' || spec == 'c' || spec == '[') {
-            unsigned char table[256];
+            ScanSet set;
             if (length && !(wide && length == LONG))
                 break;
-            if (spec == '[') {
-                fmt = scanset(fmt, table);
-                if (!fmt)
-                    break;
-            }
+            if (spec == '[' && !scanset(&fmt, &set))
+                break;
             if (spec == 'c' && !width)
                 in->left = 1;
             char *dst = skip || wide ? NULL : va_arg(ap, char *);
@@ -303,10 +340,11 @@ static int scan(Input *in, const char *fmt, va_list ap) {
             size_t n = 0;
             for (;;) {
                 int c = peek(in);
-                if (c == EOF || (spec == 's' && isspace(c)) || (spec == '[' && !table[c]))
+                if (c == EOF || (spec == 's' && isspace(ascii(c))) ||
+                    (spec == '[' && !contains(&set, c)))
                     break;
                 if (wide) {
-                    wint_t wc = btowc(c);
+                    wint_t wc = in->wide ? (wint_t)c : btowc(c);
                     if (wc == WEOF) {
                         errno = EILSEQ;
                         return completed ? assignments : EOF;
@@ -314,8 +352,14 @@ static int scan(Input *in, const char *fmt, va_list ap) {
                     if (wdst)
                         wdst[n] = wc;
                 }
-                if (dst)
-                    dst[n] = c;
+                if (dst) {
+                    int byte = in->wide ? wctob(c) : c;
+                    if (byte == EOF) {
+                        errno = EILSEQ;
+                        return completed ? assignments : EOF;
+                    }
+                    dst[n] = byte;
+                }
                 n++;
                 take(in);
             }
@@ -349,12 +393,23 @@ static int scan(Input *in, const char *fmt, va_list ap) {
 }
 
 int vsscanf(const char *text, const char *fmt, va_list ap) {
-    Input in = {NULL, (const unsigned char *)text, EMPTY, 0, 0};
-    return scan(&in, fmt, ap);
+    Input in = {.text = (const unsigned char *)text, .look = EMPTY};
+    return scan(&in, (Cursor){fmt, NULL}, ap);
+}
+int vswscanf(const wchar_t *text, const wchar_t *fmt, va_list ap) {
+    Input in = {.wide = text, .look = EMPTY};
+    return scan(&in, (Cursor){NULL, fmt}, ap);
+}
+int swscanf(const wchar_t *text, const wchar_t *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vswscanf(text, fmt, ap);
+    va_end(ap);
+    return n;
 }
 int vfscanf(FILE *file, const char *fmt, va_list ap) {
-    Input in = {file, NULL, EMPTY, 0, 0};
-    int result = scan(&in, fmt, ap);
+    Input in = {.file = file, .look = EMPTY};
+    int result = scan(&in, (Cursor){fmt, NULL}, ap);
     if (in.look >= 0)
         ungetc(in.look, file);
     return result;

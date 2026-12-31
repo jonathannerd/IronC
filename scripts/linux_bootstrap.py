@@ -46,6 +46,7 @@ assert len({Path(p).stem for p in flags})==len(flags)
 
 def verify(stage):
     cases=[('tests/readonly.c',42,b''),('tests/wide_format.c',0,b''), ('tests/wide_output.c',0,b''),
+           ('tests/wide_input.c',0,b''),
            ('acceptance/01_pipeline/answer.c',42,b''),('acceptance/02_control/calls.c',144,b''),
            ('acceptance/05_language/varargs.c',36,b''),('examples/queens.c',0,b'1 0 0 2 10 4 40 92\n'),
            ('tests/runtime.c',0,b'hello\n'),('tests/format.c',0,b'4294967295 00AB test -19\n'),
@@ -68,6 +69,8 @@ def verify(stage):
             inputs={**headers,path:src.read_bytes()}
             if path=='tests/multibyte.c':
                 cmd.insert(0,'-DTEST_UCHAR')
+            if path=='tests/wide_input.c':
+                cmd.insert(0,'-DTEST_WIDE_INPUT')
             if path=='tests/wide_output.c':
                 cmd.insert(0,'-DTEST_WIDE_OUTPUT')
             if path=='tests/wide_format.c':

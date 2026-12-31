@@ -36,12 +36,19 @@ def compare(actual,columns=272):
 with tempfile.TemporaryDirectory(dir=build) as folder:
     work = Path(folder)
     for name,size in (('string_ops',0), ('string_compare',512*272*4), ('wide_class',129*12),
-                      ('multibyte',0), ('wide_format',4), ('wide_output',16+256*96*4)):
+                      ('multibyte',0), ('wide_format',4), ('wide_output',16+256*96*4),
+                      ('wide_input',256*4*8)):
         source=root/'tests'/(name+'.c')
-        reporting = ['-DREPORT'] if name in ('wide_class','wide_format','wide_output') else []
+        reporting = ['-DREPORT'] if name in ('wide_class','wide_format','wide_output','wide_input') else []
         run(ref,'-std=c17','-fno-builtin',*reporting,source,'-o','reference')
         expected=run(work/'reference',output=True)
         assert len(expected)==size
+        if name=='wide_input':
+            for i,row in enumerate(struct.iter_unpack('<4q',expected)):
+                value=i*123456789-20000000000
+                number=0xffffffff-i
+                count=len(f'{value}|{number:08x}|{(i-128)/8:.3f}')
+                assert row==(value,number,i-128,count),(i,row)
         if name=='wide_class':
             for i,row in enumerate(struct.iter_unpack('<III',expected)):
                 if i==128:
@@ -58,7 +65,8 @@ with tempfile.TemporaryDirectory(dir=build) as folder:
             flags=[cc,'--verify-each','-fintegrated-as',opt,*reporting,source]
             host=[root/'runtime/string.c'] if name.startswith('string_') else []
             target={'wide_class':['-DTARGET_ASCII'], 'multibyte':['-DTEST_UCHAR'],
-                    'wide_format':['-DTEST_ASCII'], 'wide_output':['-DTEST_WIDE_OUTPUT']}.get(name,[])
+                    'wide_format':['-DTEST_ASCII'], 'wide_output':['-DTEST_WIDE_OUTPUT'],
+                    'wide_input':['-DTEST_WIDE_INPUT']}.get(name,[])
             run(*flags,*host,'-o','host')
             compare(run(work/'host',output=True),96 if name=='wide_output' else 272)
             run(*flags,*target,'--linux-static','--ld='+str(build/'iron-ld'),build/'libiron.a','-o','linux')

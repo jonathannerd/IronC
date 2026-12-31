@@ -8,6 +8,7 @@
 #include <wchar.h>
 
 #include "files.h"
+#include "format_cursor.h"
 static FILE standard[3] = {{0}, {.fd = 1, .writable = 1}, {.fd = 2, .writable = 1}};
 FILE *stdin = &standard[0], *stdout = &standard[1], *stderr = &standard[2];
 
@@ -41,22 +42,10 @@ static void add(Output *p, int c) {
     }
     p->count++;
 }
-// Only conversion specifications are ASCII. Literal wide characters
-// pass directly through to the result without a multibyte round trip.
-typedef struct {
-    const char *bytes;
-    const wchar_t *wide;
-} Cursor;
-static int peek(Cursor *s) {
-    return s->wide ? *s->wide : (unsigned char)*s->bytes;
-}
-static int advance(Cursor *s) {
-    return s->wide ? *s->wide++ : (unsigned char)*s->bytes++;
-}
 static int decimal(Cursor *s) {
     int value = 0;
-    while (peek(s) >= '0' && peek(s) <= '9') {
-        int digit = advance(s) - '0';
+    while (fmt_peek(s) >= '0' && fmt_peek(s) <= '9') {
+        int digit = fmt_take(s) - '0';
         if (value > (INT_MAX - digit) / 10)
             return -1;
         value = value * 10 + digit;
@@ -326,34 +315,34 @@ static int encoding_error(Output *p) {
     return -1;
 }
 static int format(Output *p, Cursor s, va_list ap) {
-    while (peek(&s) && !p->failed) {
-        if (peek(&s) != '%') {
-            add(p, advance(&s));
+    while (fmt_peek(&s) && !p->failed) {
+        if (fmt_peek(&s) != '%') {
+            add(p, fmt_take(&s));
             continue;
         }
-        advance(&s);
-        if (peek(&s) == '%') {
-            add(p, advance(&s));
+        fmt_take(&s);
+        if (fmt_peek(&s) == '%') {
+            add(p, fmt_take(&s));
             continue;
         }
         Format f = {0};
-        for (;; advance(&s)) {
-            if (peek(&s) == '-')
+        for (;; fmt_take(&s)) {
+            if (fmt_peek(&s) == '-')
                 f.left = 1;
-            else if (peek(&s) == '+')
+            else if (fmt_peek(&s) == '+')
                 f.plus = 1;
-            else if (peek(&s) == ' ')
+            else if (fmt_peek(&s) == ' ')
                 f.space = 1;
-            else if (peek(&s) == '0')
+            else if (fmt_peek(&s) == '0')
                 f.zero = 1;
-            else if (peek(&s) == '#')
+            else if (fmt_peek(&s) == '#')
                 f.alt = 1;
             else
                 break;
         }
         int width, precision = -1;
-        if (peek(&s) == '*') {
-            advance(&s);
+        if (fmt_peek(&s) == '*') {
+            fmt_take(&s);
             width = va_arg(ap, int);
             if (width == INT_MIN)
                 return -1;
@@ -367,40 +356,40 @@ static int format(Output *p, Cursor s, va_list ap) {
                 return -1;
         }
         int left = f.left;
-        if (peek(&s) == '.') {
-            advance(&s);
-            if (peek(&s) == '*') {
+        if (fmt_peek(&s) == '.') {
+            fmt_take(&s);
+            if (fmt_peek(&s) == '*') {
                 precision = va_arg(ap, int);
-                advance(&s);
+                fmt_take(&s);
             } else {
                 precision = decimal(&s);
                 if (precision < 0)
                     return -1;
             }
         }
-        int length = 0, wide = peek(&s) == 'l';
-        if (peek(&s) == 'L') {
+        int length = 0, wide = fmt_peek(&s) == 'l';
+        if (fmt_peek(&s) == 'L') {
             length = 3;
-            advance(&s);
-        } else if (peek(&s) == 'h') {
+            fmt_take(&s);
+        } else if (fmt_peek(&s) == 'h') {
             length = -1;
-            advance(&s);
-            if (peek(&s) == 'h') {
+            fmt_take(&s);
+            if (fmt_peek(&s) == 'h') {
                 length = -2;
-                advance(&s);
+                fmt_take(&s);
             }
-        } else if (peek(&s) == 'z' || peek(&s) == 'j' || peek(&s) == 't') {
+        } else if (fmt_peek(&s) == 'z' || fmt_peek(&s) == 'j' || fmt_peek(&s) == 't') {
             length = 1;
-            advance(&s);
-        } else if (peek(&s) == 'l') {
+            fmt_take(&s);
+        } else if (fmt_peek(&s) == 'l') {
             length = 1;
-            advance(&s);
-            if (peek(&s) == 'l') {
+            fmt_take(&s);
+            if (fmt_peek(&s) == 'l') {
                 length = 2;
-                advance(&s);
+                fmt_take(&s);
             }
         }
-        int code = advance(&s);
+        int code = fmt_take(&s);
         wide = wide && length == 1;
         if (code <= 0 || code > 127)
             return -1;

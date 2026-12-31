@@ -112,7 +112,7 @@ typedef struct Binding Binding;
 struct Binding {
     char *name;
     Symbol *sym;
-    Type *alias;
+    Type *alias, *visible;
     Node *value;
     int level;
     Binding *next, *chain;
@@ -904,7 +904,7 @@ static int compatible(Type *a, Type *b) {
     if (a->kind == PTR)
         return same_declaration(a->base, b->base);
     if (a->kind == ARRAY)
-        return (!a->len || !b->len || a->len == b->len) && compatible(a->base, b->base);
+        return (!a->len || !b->len || a->len == b->len) && same_declaration(a->base, b->base);
     // Distinct enumeration tags remain incompatible with one another,
     // even when each is compatible with the same ordinary integer.
     if (a->kind == RECORD || (a->kind == INT && a->origin && b->origin))
@@ -936,6 +936,46 @@ static int compatible(Type *a, Type *b) {
     }
     return a->uns == b->uns && a->size == b->size && a->boolean == b->boolean &&
            a->flavor == b->flavor;
+}
+// Form the composite of two compatible types. Start with the current
+// declarator so parameter symbols and dynamic bounds belong to its scope.
+// A prior constant array bound or a prototype can supply missing detail
+// at any depth. Never modify a shared typedef or a previously parsed use.
+static Type *composite(Type *current, Type *previous) {
+    if (current == previous)
+        return current;
+    if (current->kind != ARRAY && current->kind != PTR && current->kind != FUNC)
+        return current;
+    if ((current->kind == ARRAY && !current->len && previous->len) ||
+        (current->kind == FUNC && current->unspecified && !previous->unspecified))
+        return composite(previous, current);
+    Type *base = composite(current->base, previous->base);
+    Param *params = current->params;
+    if (current->kind == FUNC && !current->unspecified && !previous->unspecified) {
+        Param *prior = previous->params, **next = &params;
+        for (Param *p = current->params; p; p = p->next, prior = prior->next) {
+            Type *t = composite(p->type, prior->type);
+            if (t == p->type)
+                continue;
+            // Copy only through the last changed parameter. Leave an
+            // unchanged suffix shared with the original declaration.
+            while (*next != p->next) {
+                Param *copy = alloc(sizeof(Param));
+                *copy = **next;
+                if (*next == p)
+                    copy->type = t;
+                *next = copy;
+                next = &copy->next;
+            }
+        }
+    }
+    if (base == current->base && params == current->params)
+        return current;
+    Type *result = alloc(sizeof(Type));
+    *result = *current;
+    result->base = base;
+    result->params = params;
+    return result;
 }
 static Node *convert(Node *x, Type *t) {
     Type *from = x->type;
@@ -1185,7 +1225,10 @@ static Node *atom(void) {
         error(name, "undeclared identifier '%s'", name->s);
     if (fn && b->sym->internal && !b->sym->owner)
         fn->inline_violation = name;
-    return var(b->sym);
+    Node *x = var(b->sym);
+    if (b->visible)
+        x->type = b->visible;
+    return x;
 }
 static Type *typename_paren(void);
 // Unlike sizeof, the alignment of a VLA never evaluates its bound.
@@ -1612,7 +1655,7 @@ static Node *unary(void) {
         Node *ap = decay(expr(2));
         need(",");
         if (start) {
-            if (!fn || !fn->sym->type->variadic)
+            if (!fn || !fn->signature->variadic)
                 error(tok, "va_start outside variadic function");
             expr(2);
             need(")");
@@ -1729,7 +1772,7 @@ static Type *conditional_type(Node *a, Node *b) {
         Type *p = u->base, *q = v->base;
         if (!compatible_pointees(p, q) && !object_void_pair(p, q))
             error(tok, "incompatible conditional pointers");
-        Type *base = q->kind == VOID || (p->kind == FUNC && p->unspecified) ? q : p;
+        Type *base = object_void_pair(p, q) ? (p->kind == VOID ? p : q) : composite(p, q);
         if (base->kind != VOID && (p->restricted || q->restricted))
             base = restrict_pointer(base);
         return ptr(qualify(base, p->ro || q->ro, p->vol || q->vol));
@@ -2173,7 +2216,8 @@ static Symbol *linked_symbol(Token *name, Type *t, Specifiers *d) {
         linked[k] = entry;
     }
     Symbol *s = entry->sym;
-    if (s->tls != tls || !same_declaration(s->type, t))
+    if (s->tls != tls || !same_declaration(s->type, t) ||
+        (entry->visible && !same_declaration(entry->visible, t)))
         error(name, "conflicting declaration of %s", name->s);
     if (t->kind == FUNC && ((t->unspecified && is("{") && s->type->params) ||
                             (s->type->unspecified && !s->type->params && s->defined && t->params)))
@@ -2181,13 +2225,21 @@ static Symbol *linked_symbol(Token *name, Type *t, Specifiers *d) {
     if ((internal && !s->internal) || (s->internal && !internal && !ext && t->kind != FUNC))
         error(name, "conflicting linkage of %s", name->s);
     Binding *b = lookup(name->s);
-    if (!b || b->level != depth)
-        bind(name)->sym = s;
-    else if (b->sym != s)
+    // Linkage determines which object is named. Only a visible prior
+    // declaration contributes to the type of expressions in this scope.
+    Type *visible = t;
+    if (b && b->sym == s)
+        visible = composite(t, b->visible ? b->visible : s->type);
+    if (!b || b->level != depth) {
+        b = bind(name);
+        b->sym = s;
+    } else if (b->sym != s)
         error(name, "conflicting declaration of %s", name->s);
-    if ((t->kind == FUNC && s->type->unspecified && !t->unspecified) ||
-        (t->kind == ARRAY && !s->type->len && t->len))
-        s->type = t;
+    entry->visible = entry->visible ? composite(visible, entry->visible) : visible;
+    if (depth)
+        b->visible = visible;
+    else
+        s->type = visible;
     if (t->kind != FUNC) {
         // Type compatibility ignores alignment. Keep the strongest valid
         // requirement even if an earlier declaration supplied the bound.
@@ -2476,7 +2528,7 @@ static Node *statement(void) {
         return x;
     }
     if (take("return")) {
-        Type *t = fn->sym->type->base;
+        Type *t = fn->signature->base;
         Node *x = node(RET, t, NULL, NULL);
         if (!is(";")) {
             Node *value = decay(expr(1));
@@ -2674,11 +2726,8 @@ Function *parse(Token *tokens) {
                     if (!t->size && !s->tentative)
                         s->tentative = name;
                 }
-                if (take("=")) {
-                    if (t->kind != ARRAY || t->len)
-                        s->type = t;
+                if (take("="))
                     static_init(s);
-                }
                 continue;
             }
             if (d.no_return)
@@ -2700,12 +2749,16 @@ Function *parse(Token *tokens) {
                 error(name, "expected a single function declarator in definition");
             if (s->defined)
                 error(name, "function redefinition");
-            if (t->unspecified && !s->type->unspecified)
-                t = s->type;
-            s->type = t;
+            // The function symbol has its composite prototype. Parameter
+            // objects in the body use the definition's own declarators.
+            if (legacy && s->type->unspecified)
+                s->type = t;
             s->defined = definition = 1;
             fn = alloc(sizeof(Function));
             fn->sym = s;
+            // Later compatible declarations can refine the public symbol
+            // without changing the typed body or its return instructions.
+            fn->signature = s->type;
             fn->name = s->name;
             *tail = fn;
             tail = &fn->next;

@@ -541,9 +541,9 @@ static int lower_node(Node *n) {
 void lower(Function *f) {
     for (; f; f = f->next) {
         fun = f;
-        if (indirect_return(f->sym->type->base))
+        if (indirect_return(f->signature->base))
             f->sret = slot(f, 8, 8);
-        if (f->sym->type->variadic)
+        if (f->signature->variadic)
             f->save = slot(f, 176, 16);
         f->frame = f->slots;
         mark(label());
@@ -551,7 +551,7 @@ void lower(Function *f) {
         if (!ended() && f->sym->no_return)
             emit(TRAP, tvoid, 0, 0);
         if (!ended()) {
-            Type *t = f->sym->type->base;
+            Type *t = f->signature->base;
             int x = t->kind == VOID ? 0 : constant(t, 0);
             emit(RET, t, x, 0);
         }
@@ -705,7 +705,7 @@ static void dump_node(Node *node, int depth) {
 }
 void dump_ast(Function *f) {
     for (; f; f = f->next) {
-        fprintf(out, "%s : %s\n", f->name, describe(f->sym->type));
+        fprintf(out, "%s : %s\n", f->name, describe(f->signature));
         dump_node(f->body, 1);
     }
 }

@@ -162,8 +162,8 @@ static void verify(Function *f) {
         }
         if (i->op == TRAP && (i->type != tvoid || i->dst || i->x || i->y))
             fail("IR: invalid trap");
-        if (i->op == RET && i->type != f->sym->type->base)
-            fail("IR: incorrect return");
+        if (i->op == RET && i->type != f->signature->base)
+            fail("IR: incorrect return in %s", f->name);
         if (i->op == CALL && (!i->from || i->from->kind != FUNC || i->from->base != i->type))
             fail("IR: invalid call signature");
         for (int j = 0; j < i->argc; j++) {

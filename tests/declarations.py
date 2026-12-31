@@ -50,6 +50,9 @@ _Static_assert(sizeof(grid)==24 && sizeof(nested)==96, "array parentheses");
 static int invoke(int (int), int);
 static int invoke(int operation(int), int input) {return operation(input);}
 static int twice(int x) {return x*2;}
+// A later compatible prototype must leave the definition's IR signature intact.
+int *identity(int *x) {return x;}
+extern int *identity(int *);
 struct Layout {
     char head;
     int _Alignas(8) first;
@@ -69,7 +72,7 @@ static int inspect(int n) {
     int (v[2])[n++];
     v[1][2]=40;
     another[3]=2;
-    return access(&another[3])!=42 || (unsigned long)&first_global%16 ||
+    return access(identity(&another[3]))!=42 || (unsigned long)&first_global%16 ||
         (unsigned long)another%16 || sizeof(another)!=16 || n!=4 || sizeof(v)!=24 || v[1][2]!=40 || sizeof(a)!=4 || sizeof(b)!=12 ||
         b[1]!=7 || invoke(twice,grid[2][1])!=10 || two[1]!=5 || (unsigned long)&c%8 || (unsigned long)&x%4 ||
         sizeof(*top.next)!=sizeof(top) || top.next->tail!=42;
@@ -174,6 +177,22 @@ cases += ['enum Missing *p;', 'enum Incomplete;', 'int f(enum Missing x);',
           'int f(int x){int x;return x;}',
           'typedef int F(int x); F f {return x;}', 'int x,f(void){return 1;}']
 
+cases += ['extern const int a[3]; int a[3];',
+          'extern int a[3]; volatile int a[3];',
+          'extern _Atomic int a[3]; int a[3];',
+          'typedef const int Row[3]; extern Row a[2]; int a[2][3];',
+          'extern int (*p)[3]; const int (*p)[3];',
+          'void f(int (*)[3]); void g(void){const int a[3]={0}; f(&a);}',
+          'void f(volatile int (*p)[3]){int (*a)[3]=p;}',
+          'extern int a[]; void f(void){extern int a[3];} int x=sizeof a;',
+          'void f(void){extern int a[2];} extern int a[]; int x=sizeof a;',
+          'extern int (*p)[]; void f(void){extern int (*p)[4];} int n=sizeof *p;',
+          'int f(void){extern int a[2]; return 1;} void g(void){extern int a[3];}',
+          'extern int (*p)[]; extern int (*p)[3]; extern int (*p)[4];',
+          'extern int (*p)(int); extern int (*p)(); int f(void){return p();}',
+          'int f(int (*)(int)); int f(int (*)()); int g(void){return f((double (*)(int))0);}',
+          'int f(int (*)[3]); int f(int (*p)[]){return sizeof *p;}']
+
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
     assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.returncode,p.stderr[:800])
@@ -187,6 +206,12 @@ with tempfile.TemporaryDirectory() as tmp:
     for level in ('-O0','-O1'):
         run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
         run(work/'program')
+    joined = Path(__file__).resolve().with_name('composite.c')
+    run(ref,'-std=c17','-pedantic-errors',joined,'-o','composite-ref')
+    run(work/'composite-ref')
+    for level in ('-O0', '-O1'):
+        run(cc,level,'--verify-each','-fintegrated-as',joined,'-o','composite')
+        run(work/'composite')
     # The tag visibility warning describes the scope under test.
     scope = Path(__file__).resolve().with_name('parameter_scope.c')
     run(ref,'-std=c17','-pedantic-errors','-Wno-visibility',scope,'-o','scope-ref')

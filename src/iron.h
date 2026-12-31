@@ -135,6 +135,7 @@ struct Node {
 struct Function {
     char *name;
     Symbol *sym, *params;
+    Type *signature;
     Node *body;
     Token *inline_violation;
     Inst *first, *last;

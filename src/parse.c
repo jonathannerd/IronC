@@ -1722,7 +1722,7 @@ static Node *unary(void) {
             !t->size || (t->kind == REAL && t->size == 4) || (t->kind == INT && t->size < 4))
             error(tok, "expected complete, promoted va_arg type");
         need(")");
-        return with_bounds(t, node(VAARG, t, ap, NULL));
+        return postfix(with_bounds(t, node(VAARG, t, ap, NULL)));
     }
     if (take("_Alignof"))
         return num(type_alignment(), tulong);

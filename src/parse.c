@@ -10,7 +10,13 @@ static Symbol *func_name;
 Symbol *globals;
 static int brk, cont, serial;
 enum { FIXED_BOUND, BLOCK_BOUND, PARAM_BOUND };
-enum { PARAM_CONST = 1, PARAM_VOLATILE = 2, PARAM_RESTRICT = 4, PARAM_STATIC = 8 };
+enum {
+    PARAM_CONST = 1,
+    PARAM_VOLATILE = 2,
+    PARAM_RESTRICT = 4,
+    PARAM_STATIC = 8,
+    PARAM_ATOMIC = 16
+};
 static int local_bound;
 static Symbol *vla, *break_vla, *continue_vla, *switch_vla;
 int label(void) {
@@ -412,14 +418,16 @@ static Type *declaration_type(Specifiers *d) {
                    : (u ? tuint : tint);
     if (imaginary)
         t = complex_type(t);
-    if (atomic) {
+    // Repeating a qualifier through a typedef has no further effect.
+    // The _Atomic(type-name) form separately forbids a qualified operand.
+    if (atomic && !t->atomic) {
         int record =
             t->kind == RECORD && !t->flexible &&
             (t->size == 1 || t->size == 2 || t->size == 4 || t->size == 8 || t->size == 16);
         if (record && t->size == 16 && !cx16)
             error(tok, "16-byte atomic records require -mcx16");
         int real = t->kind == REAL && !extended(t);
-        if (t->atomic || (!record && !real && t->kind != INT && t->kind != PTR))
+        if (!record && !real && t->kind != INT && t->kind != PTR)
             error(tok, "unsupported atomic type or width");
         Type *copy = alloc(sizeof(Type));
         *copy = *t;
@@ -498,6 +506,7 @@ static void adjust_parameter(Param *p, int reg) {
         p->type->ro = (written->param_flags & PARAM_CONST) != 0;
         p->type->vol = (written->param_flags & PARAM_VOLATILE) != 0;
         p->type->restricted = (written->param_flags & PARAM_RESTRICT) != 0;
+        p->type->atomic = (written->param_flags & PARAM_ATOMIC) != 0;
     }
     if (p->name) {
         p->symbol = alloc(sizeof(Symbol));
@@ -520,10 +529,15 @@ static Type *suffix(Type *base) {
                     flags |= PARAM_VOLATILE;
                 else if (take("restrict"))
                     flags |= PARAM_RESTRICT;
+                else if (take("_Atomic"))
+                    flags |= PARAM_ATOMIC;
                 else if (take("static")) {
                     if (flags & PARAM_STATIC)
                         error(tok, "duplicate static bound");
                     flags |= PARAM_STATIC;
+                    // A single qualifier list can precede or follow static.
+                    if (flags != PARAM_STATIC)
+                        break;
                 } else
                     break;
             }

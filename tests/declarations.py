@@ -207,6 +207,13 @@ cases += ['void f(void){if(1) int x=1;}', 'void f(void){if(0);else int x=2;}',
           'int f(void){do (void)sizeof(enum{A});while(A);return 1;}',
           'int f(void){for(register int i=0;i<3;i++){}return i;}']
 
+cases += ['int f(int a[static _Atomic]);', 'int f(int a[_Atomic static *]);',
+          'int f(int a[const static volatile 2]);', 'int f(int a[_Atomic static restrict 2]);',
+          'int f(int a[3][_Atomic 2]);', 'int f(int (*a)[_Atomic 3]);',
+          'int f(int a[_Atomic const 2]){a++;return 0;}',
+          'int a[_Atomic 3];', 'typedef _Atomic int A; _Atomic(A) value;',
+          'int f(_Atomic int a[2]); int f(int a[_Atomic 2]);']
+
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)
     assert (p.returncode,p.stdout,p.stderr)==(0,b'',b''),(cmd,p.returncode,p.stderr[:800])
@@ -249,6 +256,15 @@ int main(void){return call()!=42;}
     for level in ('-O0','-O1'):
         run(cc,level,'-fintegrated-as','--verify-each',path,'-o','program')
         run(work/'program')
+    arrays = Path(__file__).with_name('array_qualifiers.c').resolve()
+    for level in ('-O0','-O1'):
+        run(ref,level,'-std=c17','-pedantic-errors','-DEXPLICIT_POINTER',arrays,'-o','partner')
+        run(work/'partner')
+        run(cc,level,'-fintegrated-as','--verify-each',arrays,'-o','program')
+        run(work/'program')
+        run(cc,level,'-S',arrays,'-o','arrays.s')
+        asm=(work/'arrays.s').read_text()
+        assert asm.count('lock xaddq')==2 and 'lock cmpxchgq' in asm and 'lock xaddl' in asm
     # A C17 identifier-list definition receives promoted values even
     # when the parameter in the body has narrower storage.
     legacy = Path(__file__).resolve().with_name('legacy.c')

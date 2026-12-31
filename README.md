@@ -69,7 +69,9 @@ Run `build/demo-linux` on Linux x86-64. On other systems use a compatible runner
 
 The default hosted path delegates assembly and linking to the platform driver. Integrated assembly removes the external assembler. The freestanding route above uses IronC code for every compilation, assembly and link step. Neither path invokes another C frontend or preprocessor on candidate source. The supplied [acceptance pack](acceptance/) remains unchanged.
 
-Use `build/iron-ld -r a.o b.o -o pair.o` to keep unresolved references for a later Linux link. It accepts the ELF section subset described in [the design notes](docs/DESIGN.md). Both the direct and partial links are tested during Linux bootstrap. The standalone assembler supports `.comm`, `.bss` and `.section .tbss,"awT",@nobits`.
+Use `build/iron-ld -r a.o b.o -o pair.o` to keep unresolved references for a later Linux link. It accepts the ELF section subset described in [the design notes](docs/DESIGN.md). Both the direct and partial links are tested during Linux bootstrap. The standalone assembler supports `.comm`, `.bss`, `.section .rodata`, and `.section .tbss,"awT",@nobits`.
+
+Linux executables put headers, code, read-only literals and writable storage on separate pages. The Mach-O writer places string literals in `__TEXT,__const`. Arrays initialized from those literals still have their own writable storage unless declared const.
 
 ## Bootstrap and real workloads
 
@@ -89,6 +91,8 @@ python3.12 scripts/elf_runner.py --large --files build/upstream/lua-cli-linux -E
 python3.12 scripts/elf_runner.py --large --files build/upstream/lz4-linux
 ```
 
+The optional `--sqlite-changes` demo uses the SQLite Session extension to replicate changes, handle a conflict and undo the transaction. See [reproduction commands](docs/STATUS.md#replicating-changes-with-sqlite).
+
 The optional `--sqlite-indexes` test builds the original SQLite amalgamation with FTS5 and R*Tree. It binds 100 rows with UTF-8 titles and binary payloads, indexes them, rolls back a change, and checks phrase, prefix, region, spatial join and window queries. One process serializes the database and a second reopens a read-only copy. Both check integrity. Run `build/upstream/indexes save` from a fresh working directory to create index.db, then `build/upstream/indexes read` from that directory. The example uses SQLite's serialization API and an in-memory VFS. It cannot open an ordinary disk database through that VFS.
 
 The hosted bootstrap needs no emulator. The optional ELF bootstrap uses Unicorn and an in-memory filesystem. It rebuilds the compiler, assembler, linker and runtime using the previous generation's x86-64 ELF binaries. The compile-only variant cannot spawn subprocesses. Python runs the compiler, assembler and linker separately.
@@ -103,6 +107,8 @@ Identifiers support UTF-8 and universal character names. The lexer processes C17
 
 The Linux library includes aligned_alloc, qsort, bsearch, checked narrow and wide integer conversions, timespec_get, strftime and Gregorian time conversion. Local time is always UTC. The compiler expands __DATE__ and __TIME__ in UTC. For reproducible timestamps, run either compiler with `SOURCE_DATE_EPOCH=0` or another nonnegative Unix timestamp through year 9999.
 
+Use `build/ironc -O1 --opt-report --verify-each --emit-ir tests/parallel_copy.c` to see how many same-type moves were eliminated and how many temporary saves were needed to resolve cyclic assignments. The verifier checks the final values on each affected edge.
+
 Try a multidimensional array parameter, observe its dynamic stack operations and compare the optimized frames.
 
 ```sh
@@ -113,4 +119,4 @@ build/vla
 
 The freestanding Linux runtime provides C-locale floating conversions and decimal and hexadecimal formatting, a subset of libm, clocks and nonlocal jumps. The math header provides real classification and ordered comparison macros for all three precisions. The math routines assume default rounding. See the [test ledger](docs/STATUS.md) for the sampled errors and scope.
 
-In the freestanding runtime, output files default to unbuffered writes. Use `setvbuf` for line or full buffering and `setbuf` for a fixed buffer or unbuffered operation. Redirected standard streams use the same path. The scanf family supports narrow integer, real, string, character and scanset conversions in the C locale. Returning from main and calling `exit` run registered handlers before flushing pending writes. The separate `quick_exit` path runs only quick handlers. Both `quick_exit` and `_Exit` discard pending buffered writes. The freestanding compiler explicitly flushes and closes its intermediate files. Streams support update and append modes, exclusive creation, one byte of pushback, saved positions and temporary files. Use tmpfile or mkstemp to retain ownership of a new file. A path returned by tmpnam is unreserved. The tests exercise seek positions, short writes and error recovery.
+In the freestanding runtime, output files default to unbuffered writes. Use `setvbuf` for line or full buffering and `setbuf` for a fixed buffer or unbuffered operation. Redirected standard streams use the same path. The scanf family supports integer, real, string, character and scanset conversions in the C locale. Byte-oriented formatted I/O supports `%lc`, `%ls` and `%n`, and scanf accepts wide scansets. The library includes wide string, memory and classification functions. C-locale multibyte conversions use single-byte ASCII and report EILSEQ on invalid input. General locales and wide-oriented streams remain open. Returning from main and calling `exit` run registered handlers before flushing pending writes. The separate `quick_exit` path runs only quick handlers. Both `quick_exit` and `_Exit` discard pending buffered writes. The freestanding compiler explicitly flushes and closes its intermediate files. Streams support update and append modes, exclusive creation, one byte of pushback, saved positions and temporary files. Use tmpfile or mkstemp to retain ownership of a new file. A path returned by tmpnam is unreserved. The tests exercise seek positions, short writes and error recovery.

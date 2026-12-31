@@ -77,6 +77,7 @@ struct Site {
 };
 struct Variable {
     int key, local, version;
+    Symbol *input;
     Type *type;
     Site *definitions, *reads;
     Variable *next;
@@ -235,13 +236,10 @@ static void rename_tree(Promotion *p, int j) {
     for (Change *c = log; c; c = c->next)
         c->variable->version = c->previous;
 }
-static int candidate(Function *f, Symbol *s) {
+static int candidate(Symbol *s) {
     if (!s->local || s->type->vol || s->type->atomic || extended(s->type) ||
         (s->type->kind != INT && s->type->kind != PTR && s->type->kind != REAL))
         return 0;
-    for (Symbol *p = f->params; p; p = p->param)
-        if (p == s)
-            return 0;
     return 1;
 }
 static void check_use(Graph *g, int *def, int *pos, int slot_id, int block, int order) {
@@ -297,7 +295,7 @@ static void promote(Graph *g) {
     Symbol **address = alloc(n * sizeof(Symbol *));
     int *defs = alloc(n * sizeof(int));
     for (Inst *i = f->first; i; i = i->next) {
-        if (i->op == ADDR && candidate(f, i->sym))
+        if (i->op == ADDR && candidate(i->sym))
             address[i->dst / 8] = i->sym;
         if (i->dst)
             defs[i->dst / 8]++;
@@ -345,16 +343,31 @@ static void promote(Graph *g) {
         list = v;
         p.map[key] = v;
     }
+    for (Symbol *s = f->params; s; s = s->param)
+        if (s->promotion)
+            p.map[s->promotion]->input = s;
     sites(&p);
     for (Variable *v = list; v; v = v->next) {
         place_phis(&p, v);
-        // An indeterminate read still needs a dominating IR definition.
-        Inst *init = make(NUM, v->type, slot(f, 8, 8), 0);
-        if (extended(v->type))
-            init->result = object_home(f, v->type);
-        init->next = f->first->next;
+        // ABI lowering stores incoming arguments in their local homes.
+        // Read an eligible home once at entry. Both new slots are beyond
+        // the promotion map, so renaming cannot rewrite this initial load.
+        v->version = slot(f, 8, 8);
+        Inst *init;
+        if (v->input) {
+            int at = slot(f, 8, 8);
+            init = make(ADDR, ptr(v->type), at, 0);
+            init->sym = v->input;
+            init->next = make(LOAD, v->type, v->version, at);
+            init->next->next = f->first->next;
+        } else {
+            // Indeterminate locals still need a dominating IR definition.
+            init = make(NUM, v->type, v->version, 0);
+            if (extended(v->type))
+                init->result = object_home(f, v->type);
+            init->next = f->first->next;
+        }
         f->first->next = init;
-        v->version = init->dst;
         promoted++;
     }
     rename_tree(&p, 0);

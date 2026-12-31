@@ -65,6 +65,9 @@ with tempfile.TemporaryDirectory() as tmp:
             (o, [cc, o, '-fintegrated-as', '--verify-each']) for o in ('-O0', '-O1')]:
         run(*flags, Path(__file__).with_suffix('.c').resolve(), '-o', 'mixed')
         run(work/'mixed')
+        arguments = Path(__file__).resolve().with_name('parameter_promotion.c')
+        run(*flags, arguments, '-o', 'arguments')
+        run(work/'arguments')
         report = ['--opt-report'] if name == '-O1' else []
         stats = run(*flags, *report, 'maps.c', '-o', 'maps', report=bool(report))
         run(work/'maps', want=expected)
@@ -73,5 +76,22 @@ with tempfile.TemporaryDirectory() as tmp:
             assert re.findall(rb'cycle saves (\d+)', stats) == [str(saves).encode()], stats
             run(*flags, '--emit-ir', 'swap.c', '-o', 'swap.ir')
             ir = (work/'swap.ir').read_text()
-            assert ir.count('mov.i32') == 5, ir
+            # Two additional edge moves carry the loop counter. The swap
+            # itself still uses five moves and one cycle save.
+            assert ir.count('mov.i32') == 7 and 'store.' not in ir, ir
+            assert ir.count('load.i32') == 3, ir
+            (work/'volatile.c').write_text((work/'swap.c').read_text().replace(
+                'int n,', 'volatile int n,'))
+            run(*flags, '--emit-ir', 'volatile.c', '-o', 'volatile.ir')
+            ir = (work/'volatile.ir').read_text()
+            assert ir.count('mov.i32') == 5 and ir.count('store.i32') == 1, ir
+            run(*flags, '--emit-ir', arguments, '-o', 'args.ir')
+            bodies = {part.splitlines()[0]: part for part in (work/'args.ir').read_text().split('func ')[1:]}
+            for name, count in [('around', 2), ('last', 8), ('replace', 0), ('real', 2)]:
+                body = bodies[name]
+                assert body.count('load.') == count and 'store.' not in body, body
+            for name in ('vol', 'atom'):
+                body = bodies[name]
+                assert body.count('load.i32') == 2 and body.count('store.i32') == 1, body
+            assert 'load.i32' in bodies['escape'].split('call.', 1)[1], bodies['escape']
             print(len(maps), 'maps,', len(expected), 'outputs,', saves, 'cycle saves and swap IR passed')

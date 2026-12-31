@@ -1,6 +1,7 @@
 """Compare varying stack shapes, dynamic strides and scope exits with a C17 partner."""
 from pathlib import Path
 import random
+import re
 import subprocess
 import sys
 import tempfile
@@ -22,11 +23,15 @@ static unsigned work{seed}(int rows, int cols, unsigned a[{style}][cols], unsign
     int width=cols;
     cols++;
     unsigned (*p)[width]=a;
+    void *base=a;
+    unsigned seen=0;
     v += sizeof *p;
     for(int i=0;i<rows;i++){{
         unsigned buf[width + (i%3)];
         for(int j=0;j<width;j++)
             buf[j]=p[i][j]+{coeff}u*(unsigned)i+(unsigned)j;
+        seen+=((unsigned (*)[width])base)[i][v%width];
+        v^=seen+(unsigned)sizeof *(unsigned (*)[width])base;
         v += buf[i%width];
         if ((v%5u)==0) continue;
         if ((v%11u)==0) break;
@@ -77,6 +82,33 @@ with tempfile.TemporaryDirectory() as tmp:
             run(cc,level,"--verify-each","-fintegrated-as",static,"-o","actual")
             assert run("./actual")==b''
         print("block static pointers with runtime bounds passed at both levels")
+        fixture=static.with_name("vm_expression.c")
+        for level in ("-O0","-O1"):
+            run(ref,"-std=c17","-pedantic-errors",level,fixture,"-o","ref-vm")
+            assert run("./ref-vm")==b""
+            for mode in ("c99","c11","c17"):
+                run(cc,level,"-std="+mode,"--verify-each","-fintegrated-as",fixture,"-o","vm")
+                assert run("./vm")==b""
+        print("six expression-bound runs with 168 counted evaluations each passed")
+        invalid=[
+            "int n;void *p=(int (*)[n])0;",
+            "int f(int n){return ((int [n]){1})[0];}",
+            "int f(int n,void *p){return ((int (*)[n][0])p)[0][0][0];}",
+            "int f(int n,void *p){return ((int (*)[1.25])p)[0][0];}",
+            "int f(int n,void *p){return ((int (*)[*])p)[0][0];}",
+            "int f(int n){return _Generic(0,int (*)[n]:1,default:0);}",
+            "int f(int n){struct S{int (*p)[n];};return 0;}",
+            "int f(int n,void *p){return ((int (*)[static n])p)[0][0];}",
+        ]
+        out=work/'kept.o'
+        for text in invalid:
+            (work/'reject.c').write_text(text+'\n')
+            out.write_bytes(b'original')
+            r=subprocess.run([cc,'-O1','--verify-each','-fintegrated-as','-c','reject.c','-o',out],
+                             cwd=work,capture_output=True,timeout=15)
+            assert r.returncode==1 and not r.stdout and re.search(rb'reject.c:\d+:\d+: error:',r.stderr),(text,r)
+            assert out.read_bytes()==b'original' and not list(work.glob('.ironc.*'))
+        print(len(invalid),"invalid variably modified types rejected with output preserved")
         run(ref,"-std=c17","-O0","matrix.c","-o","reference")
         expected=run("./reference").splitlines()
         assert len(expected)==count*16

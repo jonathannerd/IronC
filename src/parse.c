@@ -1277,10 +1277,7 @@ static Node *atom(void) {
 static Type *typename_paren(void);
 // Unlike sizeof, the alignment of a VLA never evaluates its bound.
 static int type_alignment(void) {
-    int previous = local_bound;
-    local_bound = fn ? BLOCK_BOUND : FIXED_BOUND;
     Type *t = typename_paren();
-    local_bound = previous;
     if (!t->align || (!t->size && !t->bound))
         error(tok, "alignment requires a complete object type");
     return t->align;
@@ -1571,11 +1568,31 @@ static int paren_type(void) {
     tok = save;
     return ok;
 }
+// Only expression type names get block bounds here. Fields, linkage
+// declarations and generic associations keep their own constraints.
+static Type *expression_type(void) {
+    int previous = local_bound;
+    local_bound = fn ? BLOCK_BOUND : FIXED_BOUND;
+    Type *t = declarator(spec(), NULL);
+    local_bound = previous;
+    return t;
+}
 static Type *typename_paren(void) {
     need("(");
-    Type *t = declarator(spec(), NULL);
+    Type *t = expression_type();
     need(")");
     return t;
+}
+static Node **extents(Node **tail, Type *t);
+// Attach new extents to the expression that evaluates the type name.
+// They must run on each visit, including every loop iteration, but never
+// on an unselected branch. Typedefs already have their saved extents.
+static Node *with_bounds(Type *t, Node *value) {
+    if (!variable_type(t))
+        return value;
+    Node *first = NULL;
+    extents(&first, t);
+    return first ? node(',', value->type, node(BLOCK, tvoid, first, NULL), value) : value;
 }
 static void static_init(Symbol *s);
 static Node *auto_init(Symbol *s);
@@ -1592,7 +1609,7 @@ static Node *literal(Type *t) {
     s->name = fmt("compound%d", label());
     s->local = 1;
     s->type = t;
-    Node *x = node(LITERAL, t, auto_init(s), var(s));
+    Node *x = node(LITERAL, t, with_bounds(t, auto_init(s)), var(s));
     return x;
 }
 static Node *unary(void) {
@@ -1700,12 +1717,12 @@ static Node *unary(void) {
             need(")");
             return node(VASTART, tvoid, ap, NULL);
         }
-        Type *t = declarator(spec(), NULL);
+        Type *t = expression_type();
         if ((t->kind != INT && t->kind != PTR && t->kind != REAL && t->kind != RECORD) ||
             !t->size || (t->kind == REAL && t->size == 4) || (t->kind == INT && t->size < 4))
             error(tok, "expected complete, promoted va_arg type");
         need(")");
-        return node(VAARG, t, ap, NULL);
+        return with_bounds(t, node(VAARG, t, ap, NULL));
     }
     if (take("_Alignof"))
         return num(type_alignment(), tulong);
@@ -1713,10 +1730,7 @@ static Node *unary(void) {
         Node *operand = NULL;
         Type *t;
         if (paren_type()) {
-            int allow = local_bound;
-            local_bound = fn != NULL;
             t = typename_paren();
-            local_bound = allow;
             // The parentheses can start a compound literal. Its initializer
             // completes unknown bounds, and a suffix can change the type.
             if (is("{")) {
@@ -1744,7 +1758,7 @@ static Node *unary(void) {
         // An explicit cast never yields a C lvalue, even at equal types.
         if (value->type == t && lvalue(value))
             return node(CAST, t, value, NULL);
-        return cast(value, t);
+        return with_bounds(t, cast(value, t));
     }
     if (take("&")) {
         Node *x = unary();

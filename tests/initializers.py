@@ -18,9 +18,16 @@ for i in range(320):
     value=rng.randrange(0,32) if i%9 else None
     values[index]=value
     expr='data+'+str(value) if value is not None else '0'
+    # Reject a relocation to the wrong arm, including at overwritten indices.
+    if value is None and i%2:
+        expr='(int *)(unsigned char)256'
+    if i%3 == 1:
+        expr=f'(1 ? {expr} : &unused)'
+    elif i%3 == 2:
+        expr=f'(0 ? &unused : {expr})'
     assignments.append(f'[{index}]={expr}')
 expected=[(i*8,v*4) for i,v in sorted(values.items()) if v is not None]
-src='extern int data[32];\nint *slots[%d]={\n'%count+',\n'.join(assignments)+'\n};\n'
+src='extern int data[32], unused;\nint *slots[%d]={\n'%count+',\n'.join(assignments)+'\n};\n'
 
 def run(*cmd):
     result=subprocess.run(cmd,cwd=work,capture_output=True,timeout=30)
@@ -114,11 +121,15 @@ invalid=[
     'struct X{int i;struct{int a,b;};} x={.other=1};',
     'int x[]={};',
     'int x={};',
+    'int x; int f(void); int *p = f() ? &x : 0;',
+    'int f(void){int x;static int *p=1 ? &x : 0;return *p;}',
+    'int x; int *p = (int *)(unsigned char)(unsigned long)&x;',
+    'int a[3]; int n; int *p = (0 ? 0 : a) + n;',
 ]
 with tempfile.TemporaryDirectory() as tmp:
     work=Path(tmp)
     (work/'packets.c').write_text(packets())
-    for source in [fixture.with_name('designators.c'),'packets.c']:
+    for source in [fixture.with_name('designators.c'),fixture.with_name('static_addresses.c'),'packets.c']:
         run(reference,'-std=c17','-pedantic-errors',quiet,source,'-o','ref')
         run(work/'ref')
         for level in ('-O0','-O1'):

@@ -2128,10 +2128,20 @@ static void initializer(InitList *list, Type *t, int off) {
     need("}");
 }
 static long address_expr(Node *n, Symbol **sym) {
-    if (n->op == CAST)
+    // A relocation names only the chosen object. Do not visit or retain
+    // a symbol from the unselected arm of a constant conditional.
+    if (n->op == COND)
+        return address_expr(constant_truth(n->a) ? n->b : n->c, sym);
+    // Only representation-preserving conversions can carry a relocation
+    // unchanged. Evaluate narrowing and floating conversions numerically.
+    if (n->op == CAST && n->type->size == 8 && n->a->type->size == 8 &&
+        (n->a->type->kind == PTR || n->a->type->kind == INT))
         return address_expr(n->a, sym);
     if (n->op == '+' || n->op == '-') {
-        unsigned long a = address_expr(n->a, sym), b = constant_expr(n->b);
+        unsigned long a = address_expr(n->a, sym);
+        if (!*sym)
+            return constant_expr(n);
+        unsigned long b = constant_expr(n->b);
         return n->op == '+' ? a + b : a - b;
     }
     if (n->op == ADDR) {

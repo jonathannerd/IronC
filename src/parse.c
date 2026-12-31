@@ -822,10 +822,12 @@ static Node *scale(Node *x, Type *p) {
     return node('*', tlong, cast(x, tlong),
                 p->base->extent ? cast(object_bytes(p->base), tlong) : num(p->base->size, tlong));
 }
-static int compatible(Type *a, Type *b);
+static int match_types(Type *a, Type *b, int exact, int qualified);
+static int compatible(Type *a, Type *b) {
+    return match_types(a, b, 0, 0);
+}
 static int same_declaration(Type *a, Type *b) {
-    return a->ro == b->ro && a->vol == b->vol && a->atomic == b->atomic &&
-           a->restricted == b->restricted && compatible(a, b);
+    return match_types(a, b, 0, 1);
 }
 static int compatible_pointees(Type *a, Type *b) {
     return a->atomic == b->atomic && compatible(a, b);
@@ -908,21 +910,34 @@ static Node *increment(Node *x, int op, int post) {
         error(tok, "invalid complex increment");
     return update(x, op, num(1, tint), post);
 }
-static int compatible(Type *a, Type *b) {
+// A repeated typedef must denote the same type. Ordinary declarations
+// may instead provide compatible refinements such as a missing array bound.
+// Ignore top-level parameter qualifiers after adjustment in either mode.
+static int match_types(Type *a, Type *b, int exact, int qualified) {
     if (a == b)
         return 1;
     if (a->kind != b->kind)
         return 0;
+    if (qualified && (a->ro != b->ro || a->vol != b->vol || a->atomic != b->atomic ||
+                      a->restricted != b->restricted))
+        return 0;
     if (a->kind == PTR)
-        return same_declaration(a->base, b->base);
-    if (a->kind == ARRAY)
-        return (!a->len || !b->len || a->len == b->len) && same_declaration(a->base, b->base);
+        return match_types(a->base, b->base, exact, 1);
+    if (a->kind == ARRAY) {
+        if (a->len != b->len && (exact || (a->len && b->len)))
+            return 0;
+        if (exact && (a->star || a->bound) != (b->star || b->bound))
+            return 0;
+        return match_types(a->base, b->base, exact, 1);
+    }
     // Distinct enumeration tags remain incompatible with one another,
     // even when each is compatible with the same ordinary integer.
-    if (a->kind == RECORD || (a->kind == INT && a->origin && b->origin))
+    if (a->kind == RECORD)
         return a->origin == b->origin;
+    if (a->kind == INT && a->origin != b->origin && (exact || (a->origin && b->origin)))
+        return 0;
     if (a->kind == FUNC) {
-        if (!compatible(a->base, b->base))
+        if (!match_types(a->base, b->base, exact, 1) || (exact && a->unspecified != b->unspecified))
             return 0;
         if ((a->unspecified && !a->params) || (b->unspecified && !b->params)) {
             // A call without a prototype applies the default promotions.
@@ -939,7 +954,7 @@ static int compatible(Type *a, Type *b) {
             return 0;
         Param *p = a->params, *q = b->params;
         while (p && q) {
-            if (!compatible(p->type, q->type))
+            if (!match_types(p->type, q->type, exact, 0))
                 return 0;
             p = p->next;
             q = q->next;
@@ -2206,8 +2221,11 @@ static Node *auto_init(Symbol *s) {
 
 static void alias_type(Token *name, Type *t) {
     Binding *old = lookup(name->s);
-    if (old && old->level == depth && old->alias && same_declaration(old->alias, t))
+    if (old && old->level == depth && old->alias) {
+        if (variable_type(old->alias) || variable_type(t) || !match_types(old->alias, t, 1, 1))
+            error(name, "conflicting typedef for %s", name->s);
         return;
+    }
     bind(name)->alias = t;
 }
 // Lexical visibility ends at the closing brace. Objects and functions with
@@ -2347,10 +2365,7 @@ static Node *declaration(int loop) {
             }
         }
         if (alias) {
-            if (dynamic)
-                bind(name)->alias = t;
-            else
-                alias_type(name, t);
+            alias_type(name, t);
         } else if (ext || t->kind == FUNC) {
             if (internal || is("="))
                 error(name, "invalid block linkage declaration");

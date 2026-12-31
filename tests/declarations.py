@@ -42,6 +42,15 @@ static struct Later (*forward);
 struct Later {int value;};
 _Static_assert(sizeof(*forward)==4, "forward tag");
 typedef int Sequence[];
+typedef signed int Sequence[];
+typedef int Numbers[2];
+typedef int Numbers[2];
+typedef int Function(int *, const int);
+typedef signed Function(int data[static 2], int);
+typedef int (*Callback)(int (*)[4]);
+typedef int (*Callback)(int (*)[4]);
+typedef enum Code { SUCCESS, FAILURE } Code;
+typedef enum Code Code;
 static Sequence one = {3}, two = {4,5};
 static int (grid[3])[2] = {{0,1},{2,3},{4,5}};
 static int ((nested[2])[3])[4];
@@ -213,6 +222,23 @@ cases += ['int f(int a[static _Atomic]);', 'int f(int a[_Atomic static *]);',
           'int f(int a[_Atomic const 2]){a++;return 0;}',
           'int a[_Atomic 3];', 'typedef _Atomic int A; _Atomic(A) value;',
           'int f(_Atomic int a[2]); int f(int a[_Atomic 2]);']
+
+cases += ['typedef int Row[]; typedef int Row[4];',
+          'typedef int Row[4]; typedef int Row[];',
+          'typedef int (*Row)[]; typedef int (*Row)[3];',
+          'typedef int F(); typedef int F(void);',
+          'typedef int F(int); typedef int F();',
+          'typedef int F(int (*)[]); typedef int F(int (*)[4]);',
+          'typedef int F(int (*)[*]); typedef int F(int (*)[]);',
+          'typedef int (*F)(int); typedef int (*F)();',
+          'typedef enum E{X} T; typedef unsigned T;',
+          'typedef enum E{X=-1} T; typedef int T;',
+          'typedef enum E{X} *T; typedef unsigned *T;',
+          'typedef int F(void); typedef const int F(void);',
+          'int f(void); const int f(void);',
+          'int *const f(void); int *f(void);',
+          'void f(int n){typedef int V[n];typedef int V[n];}',
+          'void f(int n){typedef int (*V)[n];typedef int (*V)[4];}']
 
 def run(*cmd):
     p = subprocess.run(cmd,cwd=work,capture_output=True,timeout=35)

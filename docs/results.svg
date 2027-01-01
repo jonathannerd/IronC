@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1000" height="458" viewBox="0 0 1000 458" role="img" aria-labelledby="title">
+<title id="title">Median elapsed time and linked code size by compiler</title>
+<style>text{font:15px system-ui,sans-serif;fill:#162942}.meta{font-size:13px;fill:#4c6177}.title{font-weight:700;font-size:22px}.num{font:14px monospace}.axis{font-size:14px;font-weight:650}</style>
+<rect width="1000" height="458" rx="12" fill="#f3f6fb"/>
+<text class="title" x="26" y="37">Eight C kernels  /  Hosted x86-64</text>
+<text class="meta" x="26" y="63">Apple M4  ·  Darwin 27.0.0  ·  x86-64 via Rosetta  ·  128 iterations  ·  5 samples</text>
+<text class="axis" x="26" y="98">Compiler</text>
+<text class="axis" x="188" y="98">Elapsed time (ms)</text>
+<text class="axis" x="600" y="98">Code section (bytes)</text>
+<text class="" x="26" y="136">IronC  -O0</text>
+<rect x="188" y="121" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="188" y="121" width="243.10" height="20" rx="3" fill="#2258dc"/>
+<text class="num" x="445" y="136">820.4 ± 1.6</text>
+<rect x="600" y="121" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="600" y="121" width="245.00" height="20" rx="3" fill="#2258dc"/>
+<text class="num" x="857" y="136">23,426</text>
+<text class="" x="26" y="184">IronC  -O1</text>
+<rect x="188" y="169" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="188" y="169" width="79.61" height="20" rx="3" fill="#2258dc"/>
+<text class="num" x="445" y="184">268.7 ± 1.3</text>
+<rect x="600" y="169" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="600" y="169" width="89.87" height="20" rx="3" fill="#2258dc"/>
+<text class="num" x="857" y="184">8,593</text>
+<text class="" x="26" y="232">Baseline  -O0</text>
+<rect x="188" y="217" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="188" y="217" width="244.27" height="20" rx="3" fill="#76869f"/>
+<text class="num" x="445" y="232">824.3 ± 2.5</text>
+<rect x="600" y="217" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="600" y="217" width="245.00" height="20" rx="3" fill="#76869f"/>
+<text class="num" x="857" y="232">23,426</text>
+<text class="" x="26" y="280">Baseline  -O1</text>
+<rect x="188" y="265" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="188" y="265" width="81.02" height="20" rx="3" fill="#76869f"/>
+<text class="num" x="445" y="280">273.4 ± 1.2</text>
+<rect x="600" y="265" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="600" y="265" width="105.99" height="20" rx="3" fill="#76869f"/>
+<text class="num" x="857" y="280">10,134</text>
+<text class="" x="26" y="328">Clang  -O0</text>
+<rect x="188" y="313" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="188" y="313" width="63.48" height="20" rx="3" fill="#057769"/>
+<text class="num" x="445" y="328">214.2 ± 1.3</text>
+<rect x="600" y="313" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="600" y="313" width="36.46" height="20" rx="3" fill="#057769"/>
+<text class="num" x="857" y="328">3,486</text>
+<text class="" x="26" y="376">Clang  -O1</text>
+<rect x="188" y="361" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="188" y="361" width="27.89" height="20" rx="3" fill="#057769"/>
+<text class="num" x="445" y="376">94.1 ± 0.2</text>
+<rect x="600" y="361" width="245" height="20" rx="3" fill="#e2e8f3"/>
+<rect x="600" y="361" width="20.54" height="20" rx="3" fill="#057769"/>
+<text class="num" x="857" y="376">1,964</text>
+<text class="meta" x="26" y="440">Bars start at zero. Labels show the median and, for time, the median absolute deviation. Lower is better.</text>
+</svg>

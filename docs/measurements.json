@@ -1,0 +1,965 @@
+{
+  "cpu": "Apple M4",
+  "os": "Darwin 27.0.0",
+  "execution": "x86-64 via Rosetta",
+  "warmups": 1,
+  "repeats": 5,
+  "seed": 47691,
+  "iterations": 128,
+  "versions": {
+    "IronC": "IronC 0.1.0-rc.1 (x86-64)",
+    "Baseline": "69a7c2f",
+    "Clang": "Apple clang version 21.0.0 (clang-2100.5.3.3)"
+  },
+  "results": [
+    {
+      "case": "kernels",
+      "tool": "IronC",
+      "flags": [
+        "-std=c17",
+        "-O0",
+        "--verify-each",
+        "-fintegrated-as"
+      ],
+      "samples": [
+        {
+          "build_ms": 30.607,
+          "run_ms": 818.749,
+          "build_kib": 38256,
+          "run_kib": 3400,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 29.372,
+          "run_ms": 821.99,
+          "build_kib": 38640,
+          "run_kib": 3480,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 30.126,
+          "run_ms": 820.371,
+          "build_kib": 38256,
+          "run_kib": 3400,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 30.263,
+          "run_ms": 820.572,
+          "build_kib": 38240,
+          "run_kib": 3404,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 30.278,
+          "run_ms": 813.706,
+          "build_kib": 38240,
+          "run_kib": 3400,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          30.263,
+          0.137
+        ],
+        "run_ms": [
+          820.371,
+          1.619
+        ],
+        "build_kib": [
+          38256,
+          16
+        ],
+        "run_kib": [
+          3400,
+          0
+        ],
+        "file_bytes": [
+          29312,
+          0
+        ],
+        "text_bytes": [
+          23426,
+          0
+        ]
+      }
+    },
+    {
+      "case": "kernels",
+      "tool": "IronC",
+      "flags": [
+        "-std=c17",
+        "-O1",
+        "--verify-each",
+        "-fintegrated-as"
+      ],
+      "samples": [
+        {
+          "build_ms": 30.22,
+          "run_ms": 267.37,
+          "build_kib": 38064,
+          "run_kib": 3304,
+          "file_bytes": 17024,
+          "text_bytes": 8593
+        },
+        {
+          "build_ms": 29.476,
+          "run_ms": 268.672,
+          "build_kib": 38416,
+          "run_kib": 3304,
+          "file_bytes": 17024,
+          "text_bytes": 8593
+        },
+        {
+          "build_ms": 30.466,
+          "run_ms": 267.983,
+          "build_kib": 38144,
+          "run_kib": 3224,
+          "file_bytes": 17024,
+          "text_bytes": 8593
+        },
+        {
+          "build_ms": 31.068,
+          "run_ms": 282.709,
+          "build_kib": 38256,
+          "run_kib": 3304,
+          "file_bytes": 17024,
+          "text_bytes": 8593
+        },
+        {
+          "build_ms": 30.651,
+          "run_ms": 271.958,
+          "build_kib": 38144,
+          "run_kib": 3304,
+          "file_bytes": 17024,
+          "text_bytes": 8593
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          30.466,
+          0.246
+        ],
+        "run_ms": [
+          268.672,
+          1.302
+        ],
+        "build_kib": [
+          38144,
+          80
+        ],
+        "run_kib": [
+          3304,
+          0
+        ],
+        "file_bytes": [
+          17024,
+          0
+        ],
+        "text_bytes": [
+          8593,
+          0
+        ]
+      }
+    },
+    {
+      "case": "kernels",
+      "tool": "Baseline",
+      "flags": [
+        "-std=c17",
+        "-O0",
+        "--verify-each",
+        "-fintegrated-as"
+      ],
+      "samples": [
+        {
+          "build_ms": 29.212,
+          "run_ms": 824.321,
+          "build_kib": 38160,
+          "run_kib": 3480,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 29.839,
+          "run_ms": 847.094,
+          "build_kib": 38224,
+          "run_kib": 3556,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 30.722,
+          "run_ms": 821.494,
+          "build_kib": 38272,
+          "run_kib": 3476,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 31.874,
+          "run_ms": 825.292,
+          "build_kib": 38176,
+          "run_kib": 3480,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        },
+        {
+          "build_ms": 30.624,
+          "run_ms": 821.855,
+          "build_kib": 38160,
+          "run_kib": 3480,
+          "file_bytes": 29312,
+          "text_bytes": 23426
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          30.624,
+          0.785
+        ],
+        "run_ms": [
+          824.321,
+          2.466
+        ],
+        "build_kib": [
+          38176,
+          16
+        ],
+        "run_kib": [
+          3480,
+          0
+        ],
+        "file_bytes": [
+          29312,
+          0
+        ],
+        "text_bytes": [
+          23426,
+          0
+        ]
+      }
+    },
+    {
+      "case": "kernels",
+      "tool": "Baseline",
+      "flags": [
+        "-std=c17",
+        "-O1",
+        "--verify-each",
+        "-fintegrated-as"
+      ],
+      "samples": [
+        {
+          "build_ms": 30.33,
+          "run_ms": 274.637,
+          "build_kib": 38144,
+          "run_kib": 3384,
+          "file_bytes": 17024,
+          "text_bytes": 10134
+        },
+        {
+          "build_ms": 30.598,
+          "run_ms": 281.644,
+          "build_kib": 38032,
+          "run_kib": 3384,
+          "file_bytes": 17024,
+          "text_bytes": 10134
+        },
+        {
+          "build_ms": 30.54,
+          "run_ms": 272.042,
+          "build_kib": 38112,
+          "run_kib": 3308,
+          "file_bytes": 17024,
+          "text_bytes": 10134
+        },
+        {
+          "build_ms": 31.137,
+          "run_ms": 273.416,
+          "build_kib": 38368,
+          "run_kib": 3308,
+          "file_bytes": 17024,
+          "text_bytes": 10134
+        },
+        {
+          "build_ms": 30.524,
+          "run_ms": 272.607,
+          "build_kib": 38288,
+          "run_kib": 3308,
+          "file_bytes": 17024,
+          "text_bytes": 10134
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          30.54,
+          0.058
+        ],
+        "run_ms": [
+          273.416,
+          1.221
+        ],
+        "build_kib": [
+          38144,
+          112
+        ],
+        "run_kib": [
+          3308,
+          0
+        ],
+        "file_bytes": [
+          17024,
+          0
+        ],
+        "text_bytes": [
+          10134,
+          0
+        ]
+      }
+    },
+    {
+      "case": "kernels",
+      "tool": "Clang",
+      "flags": [
+        "-std=c17",
+        "-O0",
+        "-arch",
+        "x86_64"
+      ],
+      "samples": [
+        {
+          "build_ms": 39.112,
+          "run_ms": 215.549,
+          "build_kib": 37984,
+          "run_kib": 3360,
+          "file_bytes": 13152,
+          "text_bytes": 3486
+        },
+        {
+          "build_ms": 38.053,
+          "run_ms": 213.874,
+          "build_kib": 38192,
+          "run_kib": 3220,
+          "file_bytes": 13152,
+          "text_bytes": 3486
+        },
+        {
+          "build_ms": 38.882,
+          "run_ms": 214.219,
+          "build_kib": 38352,
+          "run_kib": 3220,
+          "file_bytes": 13152,
+          "text_bytes": 3486
+        },
+        {
+          "build_ms": 38.888,
+          "run_ms": 215.597,
+          "build_kib": 38544,
+          "run_kib": 3452,
+          "file_bytes": 13152,
+          "text_bytes": 3486
+        },
+        {
+          "build_ms": 37.343,
+          "run_ms": 212.946,
+          "build_kib": 38224,
+          "run_kib": 3220,
+          "file_bytes": 13152,
+          "text_bytes": 3486
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          38.882,
+          0.23
+        ],
+        "run_ms": [
+          214.219,
+          1.273
+        ],
+        "build_kib": [
+          38224,
+          128
+        ],
+        "run_kib": [
+          3220,
+          0
+        ],
+        "file_bytes": [
+          13152,
+          0
+        ],
+        "text_bytes": [
+          3486,
+          0
+        ]
+      }
+    },
+    {
+      "case": "kernels",
+      "tool": "Clang",
+      "flags": [
+        "-std=c17",
+        "-O1",
+        "-arch",
+        "x86_64"
+      ],
+      "samples": [
+        {
+          "build_ms": 54.212,
+          "run_ms": 94.185,
+          "build_kib": 46384,
+          "run_kib": 3220,
+          "file_bytes": 8952,
+          "text_bytes": 1964
+        },
+        {
+          "build_ms": 55.02,
+          "run_ms": 93.255,
+          "build_kib": 46496,
+          "run_kib": 3220,
+          "file_bytes": 8952,
+          "text_bytes": 1964
+        },
+        {
+          "build_ms": 53.589,
+          "run_ms": 94.107,
+          "build_kib": 46464,
+          "run_kib": 3220,
+          "file_bytes": 8952,
+          "text_bytes": 1964
+        },
+        {
+          "build_ms": 54.01,
+          "run_ms": 94.267,
+          "build_kib": 46496,
+          "run_kib": 3220,
+          "file_bytes": 8952,
+          "text_bytes": 1964
+        },
+        {
+          "build_ms": 54.08,
+          "run_ms": 93.426,
+          "build_kib": 46480,
+          "run_kib": 3220,
+          "file_bytes": 8952,
+          "text_bytes": 1964
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          54.08,
+          0.132
+        ],
+        "run_ms": [
+          94.107,
+          0.16
+        ],
+        "build_kib": [
+          46480,
+          16
+        ],
+        "run_kib": [
+          3220,
+          0
+        ],
+        "file_bytes": [
+          8952,
+          0
+        ],
+        "text_bytes": [
+          1964,
+          0
+        ]
+      }
+    },
+    {
+      "case": "self",
+      "tool": "IronC",
+      "flags": [
+        "-std=c17",
+        "-O0",
+        "--verify-each",
+        "-fintegrated-as",
+        "-DIRON_HEADERS=\"$ROOT/include\"",
+        "-DNDEBUG"
+      ],
+      "samples": [
+        {
+          "build_ms": 144.102,
+          "run_ms": 43.52,
+          "build_kib": 42304,
+          "run_kib": 38128,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 148.771,
+          "run_ms": 41.861,
+          "build_kib": 42496,
+          "run_kib": 38464,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 148.3,
+          "run_ms": 42.313,
+          "build_kib": 42688,
+          "run_kib": 38240,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 143.073,
+          "run_ms": 43.129,
+          "build_kib": 42704,
+          "run_kib": 38320,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 144.955,
+          "run_ms": 43.081,
+          "build_kib": 42352,
+          "run_kib": 38096,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          144.955,
+          1.882
+        ],
+        "run_ms": [
+          43.081,
+          0.439
+        ],
+        "build_kib": [
+          42496,
+          192
+        ],
+        "run_kib": [
+          38240,
+          112
+        ],
+        "file_bytes": [
+          1729928,
+          0
+        ],
+        "text_bytes": [
+          1431777,
+          0
+        ]
+      }
+    },
+    {
+      "case": "self",
+      "tool": "IronC",
+      "flags": [
+        "-std=c17",
+        "-O1",
+        "--verify-each",
+        "-fintegrated-as",
+        "-DIRON_HEADERS=\"$ROOT/include\"",
+        "-DNDEBUG"
+      ],
+      "samples": [
+        {
+          "build_ms": 125.648,
+          "run_ms": 41.09,
+          "build_kib": 40464,
+          "run_kib": 38080,
+          "file_bytes": 859184,
+          "text_bytes": 582577
+        },
+        {
+          "build_ms": 129.661,
+          "run_ms": 41.171,
+          "build_kib": 40416,
+          "run_kib": 38288,
+          "file_bytes": 859184,
+          "text_bytes": 582577
+        },
+        {
+          "build_ms": 125.772,
+          "run_ms": 42.445,
+          "build_kib": 40256,
+          "run_kib": 37984,
+          "file_bytes": 859184,
+          "text_bytes": 582577
+        },
+        {
+          "build_ms": 132.679,
+          "run_ms": 41.235,
+          "build_kib": 40496,
+          "run_kib": 38032,
+          "file_bytes": 859184,
+          "text_bytes": 582577
+        },
+        {
+          "build_ms": 127.199,
+          "run_ms": 40.604,
+          "build_kib": 40128,
+          "run_kib": 38080,
+          "file_bytes": 859184,
+          "text_bytes": 582577
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          127.199,
+          1.551
+        ],
+        "run_ms": [
+          41.171,
+          0.081
+        ],
+        "build_kib": [
+          40416,
+          80
+        ],
+        "run_kib": [
+          38080,
+          48
+        ],
+        "file_bytes": [
+          859184,
+          0
+        ],
+        "text_bytes": [
+          582577,
+          0
+        ]
+      }
+    },
+    {
+      "case": "self",
+      "tool": "Baseline",
+      "flags": [
+        "-std=c17",
+        "-O0",
+        "--verify-each",
+        "-fintegrated-as",
+        "-DIRON_HEADERS=\"$ROOT/include\"",
+        "-DNDEBUG"
+      ],
+      "samples": [
+        {
+          "build_ms": 142.472,
+          "run_ms": 42.85,
+          "build_kib": 42272,
+          "run_kib": 38160,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 143.486,
+          "run_ms": 43.169,
+          "build_kib": 42416,
+          "run_kib": 38288,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 143.854,
+          "run_ms": 42.93,
+          "build_kib": 42752,
+          "run_kib": 38368,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 142.953,
+          "run_ms": 42.235,
+          "build_kib": 42528,
+          "run_kib": 38352,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        },
+        {
+          "build_ms": 150.471,
+          "run_ms": 43.171,
+          "build_kib": 42400,
+          "run_kib": 38224,
+          "file_bytes": 1729928,
+          "text_bytes": 1431777
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          143.486,
+          0.533
+        ],
+        "run_ms": [
+          42.93,
+          0.239
+        ],
+        "build_kib": [
+          42416,
+          112
+        ],
+        "run_kib": [
+          38288,
+          64
+        ],
+        "file_bytes": [
+          1729928,
+          0
+        ],
+        "text_bytes": [
+          1431777,
+          0
+        ]
+      }
+    },
+    {
+      "case": "self",
+      "tool": "Baseline",
+      "flags": [
+        "-std=c17",
+        "-O1",
+        "--verify-each",
+        "-fintegrated-as",
+        "-DIRON_HEADERS=\"$ROOT/include\"",
+        "-DNDEBUG"
+      ],
+      "samples": [
+        {
+          "build_ms": 126.512,
+          "run_ms": 41.335,
+          "build_kib": 40208,
+          "run_kib": 38048,
+          "file_bytes": 920632,
+          "text_bytes": 642298
+        },
+        {
+          "build_ms": 131.478,
+          "run_ms": 48.639,
+          "build_kib": 40336,
+          "run_kib": 38176,
+          "file_bytes": 920632,
+          "text_bytes": 642298
+        },
+        {
+          "build_ms": 128.356,
+          "run_ms": 41.414,
+          "build_kib": 40352,
+          "run_kib": 38224,
+          "file_bytes": 920632,
+          "text_bytes": 642298
+        },
+        {
+          "build_ms": 126.858,
+          "run_ms": 40.606,
+          "build_kib": 40512,
+          "run_kib": 38144,
+          "file_bytes": 920632,
+          "text_bytes": 642298
+        },
+        {
+          "build_ms": 127.748,
+          "run_ms": 40.236,
+          "build_kib": 40416,
+          "run_kib": 38112,
+          "file_bytes": 920632,
+          "text_bytes": 642298
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          127.748,
+          0.89
+        ],
+        "run_ms": [
+          41.335,
+          0.729
+        ],
+        "build_kib": [
+          40352,
+          64
+        ],
+        "run_kib": [
+          38144,
+          32
+        ],
+        "file_bytes": [
+          920632,
+          0
+        ],
+        "text_bytes": [
+          642298,
+          0
+        ]
+      }
+    },
+    {
+      "case": "self",
+      "tool": "Clang",
+      "flags": [
+        "-std=c17",
+        "-O0",
+        "-arch",
+        "x86_64",
+        "-DIRON_HEADERS=\"$ROOT/include\"",
+        "-DNDEBUG"
+      ],
+      "samples": [
+        {
+          "build_ms": 283.056,
+          "run_ms": 39.235,
+          "build_kib": 42480,
+          "run_kib": 38592,
+          "file_bytes": 240768,
+          "text_bytes": 185667
+        },
+        {
+          "build_ms": 315.408,
+          "run_ms": 39.699,
+          "build_kib": 42480,
+          "run_kib": 38240,
+          "file_bytes": 240768,
+          "text_bytes": 185667
+        },
+        {
+          "build_ms": 280.59,
+          "run_ms": 40.051,
+          "build_kib": 42432,
+          "run_kib": 38144,
+          "file_bytes": 240768,
+          "text_bytes": 185667
+        },
+        {
+          "build_ms": 282.269,
+          "run_ms": 40.011,
+          "build_kib": 42448,
+          "run_kib": 38080,
+          "file_bytes": 240768,
+          "text_bytes": 185667
+        },
+        {
+          "build_ms": 282.161,
+          "run_ms": 38.943,
+          "build_kib": 42448,
+          "run_kib": 38176,
+          "file_bytes": 240768,
+          "text_bytes": 185667
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          282.269,
+          0.787
+        ],
+        "run_ms": [
+          39.699,
+          0.352
+        ],
+        "build_kib": [
+          42448,
+          16
+        ],
+        "run_kib": [
+          38176,
+          64
+        ],
+        "file_bytes": [
+          240768,
+          0
+        ],
+        "text_bytes": [
+          185667,
+          0
+        ]
+      }
+    },
+    {
+      "case": "self",
+      "tool": "Clang",
+      "flags": [
+        "-std=c17",
+        "-O1",
+        "-arch",
+        "x86_64",
+        "-DIRON_HEADERS=\"$ROOT/include\"",
+        "-DNDEBUG"
+      ],
+      "samples": [
+        {
+          "build_ms": 1058.561,
+          "run_ms": 39.792,
+          "build_kib": 60368,
+          "run_kib": 38336,
+          "file_bytes": 247864,
+          "text_bytes": 196466
+        },
+        {
+          "build_ms": 1139.596,
+          "run_ms": 41.721,
+          "build_kib": 60592,
+          "run_kib": 38320,
+          "file_bytes": 247864,
+          "text_bytes": 196466
+        },
+        {
+          "build_ms": 1080.357,
+          "run_ms": 41.242,
+          "build_kib": 59520,
+          "run_kib": 38208,
+          "file_bytes": 247864,
+          "text_bytes": 196466
+        },
+        {
+          "build_ms": 1060.993,
+          "run_ms": 40.0,
+          "build_kib": 59632,
+          "run_kib": 38176,
+          "file_bytes": 247864,
+          "text_bytes": 196466
+        },
+        {
+          "build_ms": 1057.779,
+          "run_ms": 40.013,
+          "build_kib": 60480,
+          "run_kib": 38272,
+          "file_bytes": 247864,
+          "text_bytes": 196466
+        }
+      ],
+      "median_mad": {
+        "build_ms": [
+          1060.993,
+          3.214
+        ],
+        "run_ms": [
+          40.013,
+          0.221
+        ],
+        "build_kib": [
+          60368,
+          224
+        ],
+        "run_kib": [
+          38272,
+          64
+        ],
+        "file_bytes": [
+          247864,
+          0
+        ],
+        "text_bytes": [
+          196466,
+          0
+        ]
+      }
+    }
+  ],
+  "kernels_sha256": "cfcc2b12f9d662ea426aebb77fc569684ff49a031f8d3ee04985c0098878aa1a"
+}

@@ -39,7 +39,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
         path=root/source
         demo=work/path.stem
         elf=work/(path.stem+'-linux')
-        run(cc,*flags,path,*parts,'-o',demo)
+        run(cc,*flags,path,*parts,"-lm",'-o',demo)
         run(demo,output=expected)
         run(cc,*flags,'--linux-static',f'--ld={ld}',path,lib,'-o',elf)
         assert elf.read_bytes()[:7]==b'\x7fELF\2\1\1'

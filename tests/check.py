@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from reference import is_gcc
 
 cc = pathlib.Path(sys.argv[1]).resolve()
 ref = sys.argv[2]
@@ -149,10 +150,13 @@ with tempfile.TemporaryDirectory() as tmp:
     obj=(work/'cross.o').read_bytes()
     assert obj[:6]==b'\x7fELF\x02\x01' and obj[16:20]==b'\1\0>\0'
     cases += 2
+    # GCC emits a historical ABI migration note for unions with long double.
+    # Both implementations still have to interoperate in both directions.
+    abi_partner = [ref, '-Wno-psabi'] if is_gcc(ref) else [ref]
     for direction in (0,1):
         objs=[]
         for j,part in enumerate(('caller','callee')):
-            tool=[cc,*flags] if direction==j else [ref]
+            tool=[cc,*flags] if direction==j else abi_partner
             obj=f'{part}{direction}.o'
             run(*tool,'-c',pathlib.Path(__file__).resolve().with_name(f'abi_{part}.c'),'-o',obj)
             objs.append(obj)

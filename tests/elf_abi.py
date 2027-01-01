@@ -32,6 +32,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
     run(candidate,target,"-fintegrated-as","-O1","-c",root/"runtime/string.c","-o","memory.o")
     ours=[candidate,target,"-fintegrated-as","--verify-each"]
     theirs=["clang",target,"-ffreestanding","-std=c17"]
+    run(*theirs,'-c',root/'tests/complex_product.c','-o','product.o')
     count=0
     for source,prefix_name in [(root/"acceptance/03_memory",""), (root/"tests","abi_"),
                                (root/"tests","pair_"),(root/"tests","legacy"),
@@ -61,7 +62,7 @@ with tempfile.TemporaryDirectory(dir=build) as tmp:
                 b=f"unit{prefix_name}{level}{callee}callee.o"
                 exe=work/f"check{count}"
                 run(candidate,"--linux-static",f"--ld={build/'iron-ld'}","-fintegrated-as",
-                    a,b,"memory.o","-o",exe)
+                    a,b,"memory.o","product.o","-o",exe)
                 run(*prefix,exe)
                 count+=1
     print(count,"mixed Linux ELF runs passed with Clang callers and callees")

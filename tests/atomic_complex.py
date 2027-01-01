@@ -4,6 +4,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from reference import is_gcc
 
 cc = Path(sys.argv[1]).resolve()
 ref = Path(sys.argv[2]).resolve() if '/' in sys.argv[2] else sys.argv[2]
@@ -20,10 +21,11 @@ def run(*args):
 
 with tempfile.TemporaryDirectory() as tmp:
     work = Path(tmp)
+    gcc = is_gcc(ref)
     for level in ('-O0', '-O1'):
         flags = [cc, level, '--verify-each', '-fintegrated-as']
         for tool in (flags, [ref, level, '-std=c17']):
-            run(*tool, tests/'atomic_operand.c', '-o', 'scalar')
+            run(*tool, tests/'atomic_operand.c', '-lm', '-o', 'scalar')
             run(work/'scalar')
         for wide in (False, True):
             if wide and not cx16:
@@ -37,7 +39,12 @@ with tempfile.TemporaryDirectory() as tmp:
             for caller, callee in ((iron, partner), (partner, iron)):
                 run(*caller, '-DCALLER_ONLY', '-c', unit, '-o', 'caller.o')
                 run(*callee, '-DCALLEE_ONLY', '-c', unit, '-o', 'callee.o')
-                run(cc, 'caller.o', 'callee.o', '-o', 'mixed')
+                # GNU atomic operations may call libatomic for 16-byte
+                # transfers and libm for floating environment helpers.
+                if gcc:
+                    run(ref, 'caller.o', 'callee.o', '-latomic', '-lm', '-o', 'mixed')
+                else:
+                    run(cc, 'caller.o', 'callee.o', '-o', 'mixed')
                 run(work/'mixed')
             run(*iron, '-DTHREADED', '-c', unit, '-o', 'worker.o')
             run(ref, '-pthread', tests/'threads.c', 'worker.o', '-o', 'threads')

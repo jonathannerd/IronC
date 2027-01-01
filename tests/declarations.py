@@ -5,6 +5,7 @@ import re
 import subprocess
 import sys
 import tempfile
+from reference import clang_reference
 
 cc = Path(sys.argv[1]).resolve()
 ref = sys.argv[2]
@@ -267,7 +268,7 @@ with tempfile.TemporaryDirectory() as tmp:
         run(work/'control')
     # The tag visibility warning describes the scope under test.
     scope = Path(__file__).resolve().with_name('parameter_scope.c')
-    run(ref,'-std=c17','-pedantic-errors','-Wno-visibility',scope,'-o','scope-ref')
+    run(clang_reference(ref),'-std=c17','-pedantic-errors','-Wno-visibility',scope,'-o','scope-ref')
     run(work/'scope-ref')
     for level in ('-O0', '-O1'):
         run(cc,level,'--verify-each','-fintegrated-as',scope,'-o','scope')

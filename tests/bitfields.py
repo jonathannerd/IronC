@@ -5,9 +5,12 @@ import re
 import subprocess
 import sys
 import tempfile
+from reference import clang_reference
 
 cc = Path(sys.argv[1]).resolve()
-ref = sys.argv[2]
+# IronC follows Clang's wide bit-field promotion policy. GCC has distinct
+# extended types such as long:63, which cannot match a standard _Generic arm.
+ref = clang_reference(sys.argv[2])
 rng = random.Random(41389)
 units = [('char',8),('short',16),('int',32),('long',64),('long long',64)]
 source = ['''#include <stddef.h>

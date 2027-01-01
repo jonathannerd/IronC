@@ -67,7 +67,7 @@ source.append('int main(void) {\n' + '\n'.join(calls) + '\nreturn 0; }')
 with tempfile.TemporaryDirectory() as tmp:
     unit = Path(tmp)/'powers.c'
     exe = Path(tmp)/'result'
-    unit.write_text('\n'.join(source))
+    unit.write_text('\n'.join(source)+'\n')
     for label, args in [('reference',[reference,'-std=c17','-pedantic-errors']),
                         *[(level,[candidate,level,'--verify-each','-fintegrated-as'])
                           for level in ('-O0','-O1')]]:

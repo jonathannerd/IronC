@@ -3,6 +3,7 @@
 #include <string.h>
 #include <stdint.h>
 #include <errno.h>
+#include <limits.h>
 
 // x86-64 binary64. Preserve signed zero when splitting or scaling.
 #define SIGN (1UL << 63)
@@ -228,6 +229,141 @@ double ldexp(double x, int power) {
         errno = ERANGE;
     return result;
 }
+
+float frexpf(float x, int *exp) {
+    return (float)frexp(x, exp);
+}
+long double frexpl(long double x, int *exp) {
+#ifdef __LONG_DOUBLE_64__
+    return frexp(x, exp);
+#else
+    *exp = 0;
+    if (!x || !isfinite(x))
+        return x;
+    Extended a = {x};
+    int e = (a.parts.se & 0x7fff) - 16382;
+    if (e == -16382) {
+        // Subnormals use the smallest normal exponent without its
+        // integer bit. Normalize the significand using exact shifts.
+        e++;
+        while (!(a.parts.sig & SIGN)) {
+            a.parts.sig <<= 1;
+            e--;
+        }
+    }
+    *exp = e;
+    a.parts.se = (a.parts.se & 0x8000) | 16382;
+    return a.value;
+#endif
+}
+float ldexpf(float x, int power) {
+    if (!x || !isfinite(x))
+        return x;
+    int e;
+    frexpf(x, &e);
+    if ((long)e + power > 128) {
+        errno = ERANGE;
+        return copysignf(INFINITY, x);
+    }
+    // The exact scaled value fits in binary64 throughout the binary32
+    // rounding interval, including halfway to the least subnormal.
+    float f = (float)ldexp(x, power);
+    if (!f)
+        errno = ERANGE;
+    return f;
+}
+long double ldexpl(long double x, int power) {
+#ifdef __LONG_DOUBLE_64__
+    return ldexp(x, power);
+#else
+    if (!x || !isfinite(x))
+        return x;
+    int e;
+    Extended a = {frexpl(x, &e)};
+    long target = (long)e + power + 16382;
+    if (target >= 32767) {
+        errno = ERANGE;
+        return copysignl(INFINITY, x);
+    }
+    if (target <= 0) {
+        uint64_t u = a.parts.sig;
+        long shift = 1 - target;
+        // Round once to nearest, breaking ties to even. A shift by
+        // exactly 64 can still round a value above halfway up to one.
+        if (shift >= 64)
+            u = shift == 64 && u > SIGN;
+        else {
+            uint64_t half = 1UL << (shift - 1);
+            uint64_t rem = u & ((half << 1) - 1);
+            u >>= shift;
+            if (rem > half || (rem == half && (u & 1)))
+                u++;
+        }
+        if (!u)
+            errno = ERANGE;
+        a.parts.sig = u;
+        target = u == SIGN;
+    }
+    a.parts.se = (a.parts.se & 0x8000) | target;
+    return a.value;
+#endif
+}
+
+// Even the x87 format spans fewer than 32768 powers of two. Saturate
+// before converting the long exponent to avoid wrapping at LONG_MIN.
+static int bounded_power(long power) {
+    return power > 65536 ? 65536 : power < -65536 ? -65536 : (int)power;
+}
+float scalbnf(float x, int n) {
+    return ldexpf(x, n);
+}
+double scalbn(double x, int n) {
+    return ldexp(x, n);
+}
+long double scalbnl(long double x, int n) {
+    return ldexpl(x, n);
+}
+float scalblnf(float x, long n) {
+    return ldexpf(x, bounded_power(n));
+}
+double scalbln(double x, long n) {
+    return ldexp(x, bounded_power(n));
+}
+long double scalblnl(long double x, long n) {
+    return ldexpl(x, bounded_power(n));
+}
+
+int ilogbl(long double x) {
+    if (!x || !isfinite(x)) {
+        errno = EDOM;
+        return !x ? FP_ILOGB0 : isnan(x) ? FP_ILOGBNAN : INT_MAX;
+    }
+    int e;
+    frexpl(x, &e);
+    return e - 1;
+}
+int ilogbf(float x) {
+    return ilogbl(x);
+}
+int ilogb(double x) {
+    return ilogbl(x);
+}
+long double logbl(long double x) {
+    if (!x) {
+        errno = ERANGE;
+        return -INFINITY;
+    }
+    if (!isfinite(x))
+        return fabsl(x);
+    return ilogbl(x);
+}
+float logbf(float x) {
+    return (float)logbl(x);
+}
+double logb(double x) {
+    return (double)logbl(x);
+}
+
 double fmod(double x, double y) {
     if (x != x || y != y)
         return x + y;
@@ -472,16 +608,10 @@ long double sqrtl(long double x) {
         return domain();
     if (x == 0 || !isfinite(x))
         return x;
-    Extended a = {x};
-    int e = a.parts.se - 16383;
+    int e;
+    Extended a = {frexpl(x, &e)};
+    e--;
     uint64_t sig = a.parts.sig;
-    if (!a.parts.se) {
-        e++;
-        while (!(sig & SIGN)) {
-            sig <<= 1;
-            e--;
-        }
-    }
     // For odd e, form sig << 64 and reduce e by one. For even e the
     // radicand is sig << 63. Both give a 64-bit normalized root.
     int odd = e % 2 != 0;

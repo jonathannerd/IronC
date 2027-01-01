@@ -10,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 from root_oracle import root_checks
+from scaling_model import scaling_model
 
 root = Path(__file__).resolve().parents[1]
 build = Path(sys.argv[1]).resolve()
@@ -57,6 +58,22 @@ def check_formats(name, define):
         exe = Path(tmp)/'reference'
         assert not run(ref,'-std=c17','-fno-builtin',define,edge,'-lm','-o',exe)
         expected = run(exe)
+        if name=='scale':
+            # Compare the system library independently. The candidate must
+            # match every byte from the integer model, even on disagreement.
+            oracle = scaling_model()
+            mask, system = expected[0], expected[1:]
+            assert len(oracle)==len(system)
+            offset = differences = 0
+            for width,precision in [(4,24),(8,53),(10,64)]:
+                size=3*width+8
+                for sample in range((precision+10)*12):
+                    if system[offset:offset+size]!=oracle[offset:offset+size]:
+                        differences+=1
+                        print('system scale mismatch, precision',precision,'sample',sample)
+                    offset+=size
+            print('system extreme exponent mismatch width mask',mask,'scaling differences',differences)
+            expected=oracle
         if name=='roots':
             root_checks(expected)
         for level in ('-O0','-O1'):
@@ -68,7 +85,12 @@ def check_formats(name, define):
             assert not run(*flags,define,'--linux-static','--ld='+str(build/'iron-ld'),
                            edge,root/'runtime/math.c',build/'libiron.a','-o',linux)
             actual=run(*prefix,linux)
-            if name=='roots':
+            if name=='scale':
+                assert len(actual)==len(expected)==66096
+                for offset,(a,b) in enumerate(zip(actual,expected)):
+                    assert a==b,(level,'scaling byte',offset,a,b)
+                print(level,'2052 exponent splits and scalings matched the exact integer model')
+            elif name=='roots':
                 errors=root_checks(actual,expected)
                 print(level,768*3*3,'sqrt, hypot and cabs results, maximum ulps',*errors)
             elif name=='phase':
@@ -80,6 +102,7 @@ def check_formats(name, define):
                     assert a==b,(level,'adjacent sample',offset//198,'byte',offset%198,a,b)
                 print(level,256*9*3,'bit-exact results in three formats plus range and binary64 checks')
 
+check_formats('scale','-DDUMP_SCALE')
 check_formats('adjacent','-DDUMP_STEPS')
 check_formats('roots','-DDUMP_ROOTS')
 check_formats('phase','-DDUMP_ANGLES')

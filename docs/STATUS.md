@@ -277,19 +277,11 @@ python3.12 tests/numeric_runtime.py build-tbss "$PWD/scripts/clang-x86" "$stage"
 
 ## Known limits and next steps
 
-The current freestanding math header lacks extended exponent splitting and scaling. Clang passes the following program with the system library. IronC at 83e9a09 reports an undeclared frexpl. Normalize the x87 significand including subnormals, then check exact inverse scaling and ties at the normal boundary.
+At 83e9a09 Release and ASan/UBSan passed all 56 suites. The interrupted Debug run completed 51. All five outstanding suites passed on retry. Sanitizer mutation runs at seeds 90536 and 84816 respectively diagnosed 3,850 of 4,096 and 1,950 of 2,048 with no crashes, timeouts or sanitizer reports. Hosted Stages 2 and 3 in build-extents matched on 16 objects and the compiler. All 44 artifacts matched through ELF Stage 3 in build-args. Each ELF generation passed 158 executions and one rejection. Hosted and ELF compiler digests were 0055dff775311a277070a7da371bb3bbce80a5d02a45f342f2364649cdca34be and 40f4b0d77b9f7c2aa85a6f52c93eb4415000088e92fc5047b5687fe794b85492.
 
-```sh
-cat >build-args/split.c <<'EOF'
-#include <math.h>
-int main(void) {
-    int e;
-    long double f=frexpl(0x1p-12000L,&e);
-    return f!=0.5L || e!=-11999 || ldexpl(f,e)!=0x1p-12000L;
-}
-EOF
-build-args/ironc -O1 --verify-each -fintegrated-as build-args/split.c -lm -o build-args/split
-```
+The scale.c investigation is closed. Both optimization levels matched all 66,096 bytes from tests/scaling_model.py across 2,052 inputs. At x87 precision the exact magnitude (1/2 + 2^-64) times 2^-16445 is just above halfway. Round-to-nearest selects the least subnormal, with the original sign. Darwin instead returned signed zero for samples 854 and 855. The system scalblnl extreme-long-exponent check also disagreed. The integer oracle and explicit candidate checks are independent of these library results. Run `python3.12 tests/numeric_runtime.py build-args "$PWD/scripts/clang-x86"` to reproduce.
+
+See [release checklist](RELEASE_CHECKLIST.md) for the current priorities.
 
 At 69ecdc7 the legacy declaration tests cover 135 rejections and bidirectional Clang calls at both levels. Clang 21 compiled the minimal C17 definition `int f(int); int f(i) _Bool i; {return i;}` with a low-bit mask, giving zero on f(4). IronC converts the nonzero incoming integer to one. tests/legacy_bool.c preserves the isolated case. The mixed ABI checks use boolean inputs in the common range.
 

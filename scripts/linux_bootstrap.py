@@ -45,7 +45,7 @@ lib=['system.o','memory.o']+[name+'.o' for name in runtime_sources]
 options=['--target=x86_64-linux-gnu','-O1','--verify-each','-fintegrated-as']
 assert len({Path(p).stem for p in flags})==len(flags)
 
-cases=[('tests/va_postfix.c',0,b''), ('tests/vm_expression.c',0,b''),
+cases=[('tests/scale.c',0,b''), ('tests/va_postfix.c',0,b''), ('tests/vm_expression.c',0,b''),
        ('tests/phase.c',0,b''), ('tests/generic_math.c',0,b''), ('tests/roots.c',0,b''),
        ('tests/adjacent.c',0,b''), ('tests/language_modes.c',0,b''),
        ('tests/wide_file_format.c',0,b'[42]\n'), ('tests/wide_streams.c',0,b''), ('tests/static_addresses.c',0,b''),
@@ -85,7 +85,7 @@ def verify(stage):
         for (suffix,extra),opt in product(modes,('-O0','-O1')):
             cmd=[opt,*extra,'--verify-each','-c',path,'-o','test.o']
             inputs={**headers,path:fixtures[path]}
-            if path in ('tests/hyperbolic.c','tests/adjacent.c','tests/roots.c'):
+            if path in ('tests/hyperbolic.c','tests/adjacent.c','tests/roots.c','tests/scale.c'):
                 cmd.insert(0,'-DTEST_ERRNO')
             if path=='tests/multibyte.c':
                 cmd.insert(0,'-DTEST_UCHAR')

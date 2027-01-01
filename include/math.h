@@ -10,6 +10,8 @@
 #define FP_ZERO 2
 #define FP_SUBNORMAL 3
 #define FP_NORMAL 4
+#define FP_ILOGB0 (-2147483647-1)
+#define FP_ILOGBNAN (-2147483647-1)
 #if __STDC_VERSION__ >= 201112L
 #define __iron_generic _Generic
 #endif
@@ -113,8 +115,24 @@ long double sqrtl(long double);
 float hypotf(float, float);
 double hypot(double, double);
 long double hypotl(long double, long double);
+float frexpf(float, int *);
 double frexp(double, int *);
+long double frexpl(long double, int *);
+float ldexpf(float, int);
 double ldexp(double, int);
+long double ldexpl(long double, int);
+float scalbnf(float, int);
+double scalbn(double, int);
+long double scalbnl(long double, int);
+float scalblnf(float, long);
+double scalbln(double, long);
+long double scalblnl(long double, long);
+int ilogbf(float);
+int ilogb(double);
+int ilogbl(long double);
+float logbf(float);
+double logb(double);
+long double logbl(long double);
 double modf(double, double *);
 double exp(double);
 double expm1(double);

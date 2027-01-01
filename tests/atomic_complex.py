@@ -24,8 +24,9 @@ with tempfile.TemporaryDirectory() as tmp:
     gcc = is_gcc(ref)
     for level in ('-O0', '-O1'):
         flags = [cc, level, '--verify-each', '-fintegrated-as']
-        for tool in (flags, [ref, level, '-std=c17']):
-            run(*tool, tests/'atomic_operand.c', '-lm', '-o', 'scalar')
+        # GCC uses libatomic's __atomic_feraiseexcept for these RMWs.
+        for tool, libs in ((flags, []), ([ref, level, '-std=c17'], ['-latomic'] if gcc else [])):
+            run(*tool, tests/'atomic_operand.c', *libs, '-lm', '-o', 'scalar')
             run(work/'scalar')
         for wide in (False, True):
             if wide and not cx16:

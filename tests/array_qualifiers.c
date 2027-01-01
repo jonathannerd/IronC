@@ -13,7 +13,12 @@ static int pair(int *volatile _Atomic a) {
 static int pair(int a[volatile _Atomic static 2]) {
 #endif
     _Static_assert(_Generic(&a, int *volatile _Atomic *: 1, default: 0), "adjusted pointer");
+#if defined(EXPLICIT_POINTER) && defined(__GNUC__) && !defined(__clang__)
+    // GCC's fetch-add builtin counts bytes. Postfix ++ advances an element.
+    int *first = a++;
+#else
     int *first = atomic_fetch_add(&a, 1);
+#endif
     int *second = atomic_load(&a);
     if (second != first + 1)
         return 1;

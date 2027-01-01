@@ -1,3 +1,4 @@
+#include <stdarg.h>
 #include <wchar.h>
 #include <stdio.h>
 #include <errno.h>

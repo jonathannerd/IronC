@@ -30,10 +30,13 @@ jobs:
           echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
       - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build }}
       - run: cmake --build build -j2
+      - name: Install the bounded syscall test runner
+        run: >-
+          python3 -m pip install --no-deps --only-binary=:all: --target build/emulator unicorn==2.1.4
       - name: Acceptance, ABI, runtime, installation and independent tests
         run: |
           ctest --test-dir build -j2 --output-on-failure --no-tests=error | tee build/ctest.log
-          ! grep -E 'Not Run|Skipped' build/ctest.log
+          if grep -E 'Not Run|Skipped' build/ctest.log; then exit 1; fi
         shell: bash
       - run: python3 scripts/linux.py build --integrated --native-link
       - name: Verify the release documentation and offline explorer
@@ -56,18 +59,29 @@ jobs:
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
           -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
       - run: cmake --build build -j2
-      - run: ctest --test-dir build -j2 --output-on-failure --no-tests=error
+      - name: Install the bounded syscall test runner
+        run: >-
+          python3 -m pip install --no-deps --only-binary=:all: --target build/emulator unicorn==2.1.4
+      - name: Require every sanitizer suite to run
+        run: |
+          ctest --test-dir build -j2 --output-on-failure --no-tests=error | tee build/ctest.log
+          if grep -E 'Not Run|Skipped' build/ctest.log; then exit 1; fi
+        shell: bash
       - run: python3 tests/malformed.py build/ironc 1024 --jobs 2 --seed 94632
       - run: python3 tests/malformed.py build/ironc 512 --jobs 2 --seed 86864 --advanced
 
   bootstrap:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
-    needs: [regression, sanitizer]
     runs-on: ubuntu-24.04
     timeout-minutes: 110
     steps:
       - uses: actions/checkout@v4
       - run: sudo apt-get update && sudo apt-get install -y llvm lld
+      - name: Verify native runner and reference tools
+        run: |
+          test "$(uname -m)" = x86_64
+          gcc --version
+          clang --version
       - name: Three clean hosted generations and per-stage tests
         run: |
           cmake -S . -B build -DCMAKE_BUILD_TYPE=Release

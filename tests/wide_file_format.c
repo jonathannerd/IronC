@@ -31,15 +31,22 @@ int main(void) {
     }
     if (fwide(f, 0) <= 0 || send(f, L"%300ls%lcZ", L"X", (wint_t)0) != 302)
         return 3;
-    rewind(f);
+    if (fflush(f) || fseek(f, 0, SEEK_SET) || ferror(f))
+        return 15;
     for (int j = 0; j < 128; j++) {
         int n = -1, id = -1;
-        wchar_t tag[4];
-        char key[4];
+        wchar_t tag[4] = {0};
+        char key[4] = {0};
         double value = -1;
-        if (fwscanf(f, L"%d %3ls %3s %lf%n", &id, tag, key, &value, &n) != 4 || id != j ||
-            wcscmp(tag, L"row") || strcmp(key, "abc") || value != 0.25 * j)
+        int fields = fwscanf(f, L"%d %3ls %3s %lf%n", &id, tag, key, &value, &n);
+        if (fields != 4 || id != j || tag[3] || wcscmp(tag, L"row") || key[3] ||
+            strcmp(key, "abc") || value != 0.25 * j) {
+            fprintf(stderr, "row %d: fields=%d id=%d tag=%d/%d/%d key=%d/%d/%d value=%f n=%d "
+                            "next=%d error=%d eof=%d\n",
+                    j, fields, id, tag[0], tag[1], tag[2], key[0], key[1], key[2], value, n,
+                    (int)fgetwc(f), ferror(f), feof(f));
             return 4;
+        }
         if (n != (j < 40 ? 18 : 19) || fgetwc(f) != L'!' || getwc(f) != L'\n')
             return 5;
     }

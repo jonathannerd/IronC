@@ -35,8 +35,10 @@ int main(void) {
         return 15;
     for (int j = 0; j < 128; j++) {
         int n = -1, id = -1;
-        wchar_t tag[4] = {0};
-        char key[4] = {0};
+        wchar_t tag[4] = {0, 0, 0, L'?'};
+        // Keep space for the extra null written by affected hosted libcs
+        // (glibc BZ 34989). The C-locale result must still end at byte 3.
+        char key[5] = {0, 0, 0, '?', '?'};
         double value = -1;
         int fields = fwscanf(f, L"%d %3ls %3s %lf%n", &id, tag, key, &value, &n);
         if (fields != 4 || id != j || tag[3] || wcscmp(tag, L"row") || key[3] ||
@@ -47,6 +49,11 @@ int main(void) {
                     (int)fgetwc(f), ferror(f), feof(f));
             return 4;
         }
+#ifdef TEST_ASCII
+        // The freestanding implementation must leave the next byte untouched.
+        if (key[4] != '?')
+            return 16;
+#endif
         if (n != (j < 40 ? 18 : 19) || fgetwc(f) != L'!' || getwc(f) != L'\n')
             return 5;
     }

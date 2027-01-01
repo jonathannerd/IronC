@@ -1,5 +1,17 @@
 # IronC verified state
 
+## 0.1.0-rc.1 · compiler 3e87131
+
+On Apple M4 with Apple Clang 21, clean Release, Debug and ASan+UBSan each passed **58/58** CTest suites with zero skips. The sanitizer build processed 1,024 mutations from seed 94632 (956 diagnosed, 68 accepted) and 512 advanced mutations from 86864 (496 diagnosed, 16 accepted). No sanitizer reports, timeouts or crashes occurred. Accepted mutations can be valid.
+
+Hosted stages 1–3 produced the same SHA-256, `c1162aa022940f41b40b7e4c83be4ae86806cb45e91264fcd861676afed13df5`. Stages 2 and 3 matched on all 16 compiler objects. For stages 0–3 individually, the supplied tests passed 28/28 at -O0, 24/24 selected through Level 5 at -O1, and 28/28 with integrated assembly and -O1. All three configurations passed the 259 independent checks. Stage 3 matched Apple Clang on 200 further generated programs (seeds 26000–26199, 1,200 inputs) and 64 two-unit programs (99560–99623, both levels). All four pinned applications, both SQLite extensions and the local Nokogiri Gumbo parser ran at both levels.
+
+Under Unicorn 2.1.4 the ELF stages agreed across all 44 artifacts. Compiler SHA-256 was `737fe9bfb9ae490f0adbd5f5b3ccbf30817f73c51d8735f10e8781779a433b47`. Each stage passed 160 executions and a rejection. The final stage passed another 19 executions and four rejection checks per level, plus IR, timestamps, Make rules, forced includes and dependency checks. Logs are under the ignored build-portfolio, build-rc-dbg and build-rc-san directories. Native Linux and GCC remain unverified locally.
+
+The [checklist](RELEASE_CHECKLIST.md) tracks remaining release work. The [offline explorer](explorer.html) includes seven programs checked at both levels and one expected error. The candidate uses the same compiler sources throughout this verification.
+
+## Historical checkpoints
+
 The release compiler at 77c9a86 was built on Apple M4 with Apple Clang 21 and CMake. Hosted output is Darwin x86-64 via Rosetta. ELF output is Linux x86-64 tested with Unicorn 2.1.4 and bounded syscall hooks. Native Linux, Linux system libc, GCC and a Linux kernel were unavailable.
 
 IronC builds its compiler, assembler, linker and runtime through three generations. Its Linux tools have compiled and run the Lua interpreter and bytecode compiler, the zlib example, LZ4 file operations and SQLite queries. At 6dbad56 the compiler also rebuilt itself with Make. A simulated change to object.h rebuilt three units and a change to iron.h rebuilt all 16. Clean builds ran no recipes. Outputs were identical and the rebuilt compiler passed N-queens. At 115dd19, literal include names and multiline comments passed 42/42 suites in build-direct. See [design notes](DESIGN.md) for implementation details and measurements.
@@ -275,7 +287,7 @@ python3.12 tests/numeric_runtime.py build-tbss "$PWD/scripts/clang-x86" "$stage"
 - The new runtime uses x86-64 memory operations with a portable C implementation for hosted tests. It supports full and line buffering, setbuf and redirected standard streams. A test with 10,000 individual byte writes issued eight writes overall. Injected short writes, failed flushes, retries and failed closes were checked at both optimization levels. Starting at 4e11790, normal return from main runs handlers before flushing pending output. No library is needed by programs that use neither facility.
 - The first attempted emulated rebuild timed out compiling parse.c after 90 seconds. With buffered guest assembly output and native memory routines it rebuilt the object byte-identically within that same limit. The first Stage 3 retry encountered the same timeout under heavy concurrent emulation. The clean rerun compiled parse.c in 48.36 and 29.87 seconds in Stages 2 and 3. SQLite also hit the initial short wall timeout. Both Linux SQLite binaries passed after allowing 180 seconds for large demos with the same 1.5 billion instruction cap.
 
-## Known limits and next steps
+## Earlier investigations
 
 At 83e9a09 Release and ASan/UBSan passed all 56 suites. The interrupted Debug run completed 51. All five outstanding suites passed on retry. Sanitizer mutation runs at seeds 90536 and 84816 respectively diagnosed 3,850 of 4,096 and 1,950 of 2,048 with no crashes, timeouts or sanitizer reports. Hosted Stages 2 and 3 in build-extents matched on 16 objects and the compiler. All 44 artifacts matched through ELF Stage 3 in build-args. Each ELF generation passed 158 executions and one rejection. Hosted and ELF compiler digests were 0055dff775311a277070a7da371bb3bbce80a5d02a45f342f2364649cdca34be and 40f4b0d77b9f7c2aa85a6f52c93eb4415000088e92fc5047b5687fe794b85492.
 
@@ -286,8 +298,6 @@ See [release checklist](RELEASE_CHECKLIST.md) for the current priorities.
 At 69ecdc7 the legacy declaration tests cover 135 rejections and bidirectional Clang calls at both levels. Clang 21 compiled the minimal C17 definition `int f(int); int f(i) _Bool i; {return i;}` with a low-bit mask, giving zero on f(4). IronC converts the nonzero incoming integer to one. tests/legacy_bool.c preserves the isolated case. The mixed ABI checks use boolean inputs in the common range.
 
 Block static pointers with runtime extents are covered by tests/static_vm.c. Other gaps include oversized atomics, time zones, special values in complex arithmetic, full function specifier constraints and dynamic linking. GNU extensions are limited. C90 and C23 are unsupported.
-
-Continue at the latest verified checkpoint. Keep native Linux, kernel, libc and GCC testing open. Expand the freestanding library and standalone linker, test more upstream projects and measure optimization changes. The broader roadmap includes graph coloring, loop and interprocedural optimization, vectorization, PGO, LTO, DWARF, static analysis, sanitizer instrumentation and Linux AArch64. Later targets include macOS ARM64, Windows x86-64, RISC-V and WebAssembly.
 
 ## Release optimization checkpoint
 

@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
+<title>IronC • Compiler explorer</title>
+<style>/*STYLE*/</style>
+</head>
+<body>
+<header><div class="shell bar">
+  <div class="brand"><svg width="31" height="31" viewBox="0 0 32 32" aria-hidden="true">
+    <rect width="32" height="32" rx="8" fill="#214fde"/>
+    <path d="M7 7h18l-3 5H10m3 2h6v5h-6M7 25l3-4h12l3 4" fill="white"/>
+  </svg>IronC</div><span class="divider"></span><span>Compiler explorer</span>
+  <span class="tag">Precomputed examples</span>
+</div></header>
+<main class="shell">
+<div class="lead"><div><label for="example">Example program</label><select id="example"></select></div>
+ <p id="tip"></p>
+ <div class="level"><label>Optimization</label><div id="levels" role="group" aria-label="Optimization"></div></div>
+</div>
+<div class="workspace">
+ <div class="left">
+  <section><h2><b class="badge">C</b><span id="file"></span><small id="count"></small></h2><div id="source"></div></section>
+  <section class="result"><h2>Program output<small id="status"></small></h2><pre id="stdout"></pre></section>
+ </div>
+ <section class="right">
+  <nav id="tabs" aria-label="Pipeline stage"></nav>
+  <div class="tools"><strong id="heading"></strong><span id="command"></span></div>
+  <div id="panes"></div>
+ </section>
+</div>
+<footer><span id="version"></span><span>Offline snapshot · Curated outputs checked at both levels</span></footer>
+</main>
+<script id="snapshot" type="application/json">/*DATA*/</script>
+<script>/*APP*/</script>
+</body>
+</html>

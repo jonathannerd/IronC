@@ -1,73 +1,96 @@
-"""Write a self-contained, read-only snapshot of actual compiler dumps."""
+"""Build an offline, read-only snapshot. Run only the repository examples."""
 import argparse
-from html import escape
+import json
 from pathlib import Path
-import re
+import platform
 import subprocess
 import tempfile
 
-parser=argparse.ArgumentParser()
-parser.add_argument('source',type=Path,nargs='?',default=Path('acceptance/06_optimizer/fold.c'))
-parser.add_argument('--compiler',type=Path,default=Path('build/ironc'))
-parser.add_argument('-o',type=Path,default=Path('build/explorer.html'))
-args=parser.parse_args()
-args.o.parent.mkdir(parents=True,exist_ok=True)
-panes=[]
-def code(text):
-    return '<pre>'+escape(text)+'</pre>'
-def cfg(dot):
-    blocks=re.findall(r'B(\d+) \[label="([^"]+) B\d+"\]',dot)
-    edges=re.findall(r'B(\d+) -> B(\d+) \[label="([^"]*)"\]',dot)
-    rows=[]
-    for number,label in blocks:
-        links=' '.join(f'<a href="#B{b}">{escape(kind or "jump")} → B{b}</a>'
-                       for a,b,kind in edges if a==number)
-        rows.append(f'<div id="B{number}"><b>{escape(label)} · B{number}</b>{links or "return"}</div>')
-    return '<article>'+''.join(rows)+'</article><details><summary>Graphviz source</summary>'+code(dot)+'</details>'
+root = Path(__file__).resolve().parents[1]
+assets = root/'explorer'
+# file stem, display title, expected stdout, reading tip
+examples = [
+    ('mix', 'Integer optimization', '187\n',
+     'Follow the constant branch into the CFG. In assembly, find the multiply by 33 and the immediate XOR.'),
+    ('factorial', 'Recursion', '7! = 5040\n',
+     'Find the recursive call and the branch that reaches the base case.'),
+    ('pointers', 'Pointer traversal', 'sum = 42\n',
+     'Trace the load through p and the four-byte step to the next int.'),
+    ('points', 'Structure returns', '(3.75, 4.00)\n',
+     'Look for the two SSE registers carrying the Point across the call.'),
+    ('dispatch', 'Function pointers', '13\n42\n',
+     'Trace the table lookup and the indirect call through fn.'),
+    ('sort', 'Insertion sort', '1 2 3 7 9\n',
+     'In the CFG, follow the short-circuit test that guards a[j - 1].'),
+    ('matrix', 'Matrix product', '2 5\n6 11\n',
+     'Check how the macro N expands in the tokens and find the three loop back edges.'),
+    ('diagnostic', 'Rejected assignment', None,
+     'The assignment tries to modify a const object. Look at the original diagnostic and its position.'),
+]
 
-diagnostics=[]
-with tempfile.TemporaryDirectory() as folder:
-    for name,mode,opt in [('Typed AST','--emit-ast',0),('IronIR · O0','--emit-ir',0),
-                          ('SSA','--emit-ssa',1),('IronIR · O1','--emit-ir',1),
-                          ('Control flow','--emit-cfg',1),('Assembly','-S',1)]:
-        path=Path(folder)/name
-        flags=[mode,f'-O{opt}','--verify-each']
-        if name=='IronIR · O1':
-            flags.append('--opt-report')
-        r=subprocess.run([args.compiler,*flags,args.source,'-o',path],capture_output=True,text=True,timeout=20)
-        if r.stderr:
-            diagnostics.append(r.stderr.strip())
-        if r.returncode:
-            break
-        dump=path.read_text()
-        panes.append((name,cfg(dump) if mode=='--emit-cfg' else code(dump)))
-panes.append(('Diagnostics',code('\n'.join(diagnostics) or 'No diagnostics')))
-page="""<!doctype html><html lang="en"><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>IronC · Compiler explorer</title>
-<style>
-*{box-sizing:border-box}body{background:#f6f4ed;color:#1e302e;margin:0;font:15px system-ui}
-header,nav,main{max-width:1500px;margin:auto;padding:1rem 3vw}header{display:flex;align-items:baseline;gap:20px}
-h1{font:700 31px Georgia;margin:10px 0}small{color:#48615d}nav{display:flex;gap:6px;flex-wrap:wrap}
-button,article a{cursor:pointer;display:inline-block;background:white;color:#23514b;border:1px solid #cad5ce;border-radius:5px;padding:8px 12px;font:inherit;text-decoration:none}
-button.active,button:hover{background:#105b50;color:#fff}
-main{display:grid;grid-template-columns:40% 60%;gap:12px}section,aside{min-width:0}
-h2{font-size:15px}pre{padding:20px;margin:0;overflow:auto;background:#142b2d;color:#e6f6e9;
-font:14px/1.65 ui-monospace,monospace;border-radius:6px;max-height:72vh}aside pre{background:white;color:#173837}
-article div{display:flex;align-items:center;gap:12px;border-bottom:1px solid #bfc9c2;padding:9px;flex-wrap:wrap}
-article b{min-width:140px}article div:target{background:#ffe7ab}summary{cursor:pointer;padding:15px}
-@media(max-width:760px){main{display:block}pre{max-height:50vh}}
-</style><header><h1>IronC</h1><small>Compiler explorer · x86-64</small></header>"""
-page+='<nav>'+''.join(f'<button onclick="show({i})">{name}</button>' for i,(name,_) in enumerate(panes))+'</nav>'
-page+='<main><aside><h2>'+escape(args.source.name)+'</h2>'+code(args.source.read_text())+'</aside>'
-for name,content in panes:
-    page+=f'<section><h2>{name}</h2>{content}</section>'
-page+="""</main><script>
-function show(n){
- document.querySelectorAll('section').forEach((el,i)=>el.hidden=i!==n)
- document.querySelectorAll('button').forEach((el,i)=>el.classList.toggle('active',i===n))
-}
-show(document.querySelectorAll('section').length===7?3:document.querySelectorAll('section').length-1)
-</script></html>"""
-args.o.write_text(page)
-print(args.o)
+
+def capture(compiler, source, title, tip, expected, curated):
+    item = dict(name=source.name, title=title, tip=tip, source=source.read_text(), levels=[])
+    for opt in ('-O0', '-O1'):
+        view = dict(diagnostics='', output=None)
+        item['levels'].append(view)
+        flags = [compiler, opt, '--verify-each']
+        with tempfile.TemporaryDirectory() as tmp:
+            dest = Path(tmp)/'result'
+            modes = ['tokens', 'ast', 'ir', 'cfg', 'asm']
+            if opt == '-O1':
+                modes.append('ssa')
+            for key in modes:
+                mode = '--emit-ssa' if key == 'ssa' else '--dump-'+key
+                cmd = [*flags, mode, source.name, '-o', dest]
+                if key == 'ir':
+                    cmd.append('--optimization-report')
+                run = subprocess.run(cmd, cwd=source.parent, capture_output=True, timeout=20)
+                error = run.stderr.decode(errors='replace')
+                view['diagnostics'] += error
+                if run.returncode:
+                    if run.returncode < 0 or (curated and (expected is not None or
+                            key != 'ast' or 'expected modifiable lvalue' not in error)):
+                        raise RuntimeError((cmd, error, run.returncode))
+                    view['rejected'] = True
+                    break
+                view[key] = dest.read_text(errors='replace')
+                dest.unlink()
+            else:
+                if curated:
+                    if expected is None:
+                        raise RuntimeError('diagnostic fixture compiled successfully')
+                    subprocess.run([*flags, '-fintegrated-as', source.name, '-o', dest],
+                                   cwd=source.parent, check=True, timeout=20)
+                    run = subprocess.run([dest], cwd=tmp, capture_output=True, timeout=5)
+                    if (run.returncode, run.stdout, run.stderr) != (0, expected.encode(), b''):
+                        raise RuntimeError((source, opt, run))
+                    view['output'] = run.stdout.decode()
+    return item
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('source', type=Path, nargs='?', help='inspect a custom file without running it')
+    parser.add_argument('--compiler', type=Path, default=root/'build/ironc')
+    parser.add_argument('-o', type=Path, default=root/'build/explorer.html')
+    args = parser.parse_args()
+    cc = args.compiler.resolve()
+    if args.source:
+        items = [capture(cc, args.source.resolve(), args.source.name,
+                         'Custom snapshot. Source was compiled for inspection only.', None, False)]
+    else:
+        items = [capture(cc, assets/'examples'/(stem+'.c'), title, tip, output, True)
+                 for stem, title, output, tip in examples]
+    version = subprocess.check_output([cc, '--version'], text=True, timeout=10).strip()
+    data = json.dumps(dict(version=version, host=platform.system(), items=items), ensure_ascii=True)
+    page = (assets/'index.html').read_text().replace('/*STYLE*/', (assets/'style.css').read_text())
+    page = page.replace('/*APP*/', (assets/'app.js').read_text())
+    page = page.replace('/*DATA*/', data.replace('<', r'\u003c'))
+    args.o.parent.mkdir(parents=True, exist_ok=True)
+    args.o.write_text(page)
+    print(f'{args.o} · {version} · {len(items)} examples')
+
+
+if __name__ == '__main__':
+    main()

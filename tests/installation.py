@@ -17,7 +17,7 @@ with tempfile.TemporaryDirectory() as d:
     dest = work/'moved tools'
     (work/'install').rename(dest)
     cc = dest/'bin/ironc'
-    assert 'IronC 0.1.0-rc.1' in run(cc, '--version').stdout
+    assert run(cc, '--version').stdout.strip() == 'IronC 0.1.0 (x86-64)'
     assert '--dump-tokens' in run(cc, '--help').stdout
     (work/'demo.c').write_text('#define N 42\nint main(void){return N-42;}\n')
     tokens = run(cc, '--dump-tokens', 'demo.c').stdout

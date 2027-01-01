@@ -255,7 +255,7 @@ int main(int argc, char **argv) {
         header_dir = fmt("%s/include", resources);
 #endif
     if (argc == 2 && !strcmp(argv[1], "--version")) {
-        puts("IronC 0.1.0-rc.1 (x86-64)");
+        puts("IronC 0.1.0 (x86-64)");
         return 0;
     }
     if (argc == 2 && !strcmp(argv[1], "--help")) {

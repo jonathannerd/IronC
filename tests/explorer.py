@@ -51,7 +51,15 @@ with tempfile.TemporaryDirectory() as d:
     page = work/'snapshot.html'
     html = generate()
     actual = data(html)
-    saved = data((root/'docs/explorer.html').read_text())
+    published = (root/'docs/explorer.html').read_text()
+    saved = data(published)
+    for content in (html, published):
+        assert 'href="https://github.com/jonathannerd/IronC"' in content
+        assert not re.search(r'/(?:Users|home|var/folders)/|file://|<script[^>]* src=', content)
+    # Platform-specific output may differ. The page shell must always match.
+    def shell(content):
+        return re.sub(r'(<script id="snapshot"[^>]*>).*?(</script>)', r'\1\2', content)
+    assert shell(html) == shell(published), 'stale published page assets'
     assert actual['version'] == saved['version']
     assert len(actual['items']) == len(saved['items']) == 8
     for item, prior in zip(actual['items'], saved['items']):
@@ -67,7 +75,7 @@ with tempfile.TemporaryDirectory() as d:
         assert html == (root/'docs/explorer.html').read_text(), 'regenerate the committed snapshot'
     if args.chrome:
         page.write_text(html.replace('</body>', probe+'</body>'))
-        for size in ('1400,940', '390,820'):
+        for size in ('1400,940', '390,820', '320,680'):
             result = subprocess.run([args.chrome, '--headless', '--disable-background-networking',
                                      '--no-first-run', '--disable-gpu', '--user-data-dir='+str(work/'profile'),
                                      '--window-size='+size, '--dump-dom', page.as_uri()],

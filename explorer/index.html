@@ -4,7 +4,8 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'">
-<title>IronC • Compiler explorer</title>
+<title>IronC · Compiler explorer</title>
+<meta name="description" content="Trace C programs from expanded tokens through SSA to x86-64 assembly. Compare precomputed IronC output at two optimization levels.">
 <style>/*STYLE*/</style>
 </head>
 <body>
@@ -13,7 +14,8 @@
     <rect width="32" height="32" rx="8" fill="#214fde"/>
     <path d="M7 7h18l-3 5H10m3 2h6v5h-6M7 25l3-4h12l3 4" fill="white"/>
   </svg>IronC</div><span class="divider"></span><span>Compiler explorer</span>
-  <span class="tag">Precomputed examples</span>
+  <span class="tag">Precomputed<span> examples</span></span>
+  <a class="repository" href="https://github.com/jonathannerd/IronC" aria-label="IronC on GitHub">GitHub ↗</a>
 </div></header>
 <main class="shell">
 <div class="lead"><div><label for="example">Example program</label><select id="example"></select></div>
@@ -31,7 +33,7 @@
   <div id="panes"></div>
  </section>
 </div>
-<footer><span id="version"></span><span>Offline snapshot · Curated outputs checked at both levels</span></footer>
+<footer><span id="version"></span><span>Precomputed · Curated programs verified at both levels</span></footer>
 </main>
 <script id="snapshot" type="application/json">/*DATA*/</script>
 <script>/*APP*/</script>

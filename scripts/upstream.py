@@ -139,7 +139,10 @@ def build(name, base, mode):
         # The LZ4 test driver and library both have the same basename.
         if file == driver:
             obj = work/"driver.o"
-        run(compiler, *options, *flags, "-c", file, "-o", obj)
+        # Select Lua's upstream mkstemp implementation in the hosted OS
+        # module. The ISO fallback uses tmpnam and GNU ld warns at link time.
+        extra = ["-DLUA_USE_POSIX"] if name == "lua" and file.name == "loslib.c" else []
+        run(compiler, *options, *flags, *extra, "-c", file, "-o", obj)
         return obj
     with ThreadPoolExecutor(max_workers=3) as pool:
         objects = dict(zip(files, pool.map(compile_unit, files)))
@@ -154,6 +157,8 @@ def build(name, base, mode):
         run(compiler, embedded, *(objects[src/(part+".c")] for part in lua_parts),
             "-lm", "-o", work/"embedded")
         verify_lua(path,work/"luac",work,[])
+        assert run(path, "-E", "-e",
+                   "local p=os.tmpname(); assert(os.remove(p))") == b""
         assert run(work/"embedded") == lua_output
         assert run(work/"embedded", "print(6*7)") == b"42\n"
         script = tests/"queens.lua"

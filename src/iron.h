@@ -8,6 +8,7 @@
 #include <ctype.h>
 enum { C99 = 199901, C11 = 201112, C17 = 201710 };
 extern int language_version;
+extern char *header_dir;
 typedef struct Token Token;
 typedef struct Type Type;
 typedef struct Node Node;

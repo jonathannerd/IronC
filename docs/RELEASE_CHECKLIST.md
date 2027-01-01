@@ -29,4 +29,4 @@ Full ISO coverage, complete libc and libm, additional architectures, PGO, LTO, v
 
 ## Current action
 
-The new integer source selection passed the assembler, optimizer and differential tests. Finish inspection modes and relocatable installation before the clean builds.
+Installed into a temporary prefix, moved it to a path with spaces, compared inspection modes, ran a hosted executable and linked a static ELF with the installed tools. Run the clean candidate matrix and both bootstrap paths.

@@ -512,7 +512,7 @@ static Token *load_header(Token *at, char *name, int quote, int depth, char *phy
                     char *end = strrchr(physical, '/');
                     dir = end ? slice(physical, end - physical) : ".";
                 } else
-                    dir = group == DEFAULT_DIR ? IRON_HEADERS : dirs[group].items[i];
+                    dir = group == DEFAULT_DIR ? header_dir : dirs[group].items[i];
                 path = fmt("%s/%s", dir, name);
             }
             FILE *f = fopen(path, "r");

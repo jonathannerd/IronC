@@ -93,3 +93,12 @@ add_test(NAME parallel_copy COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE
 add_test(NAME enumerations COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/enums.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME atomic_boolean COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/atomic_boolean.py $<TARGET_FILE:ironc> ${REF})
 add_test(NAME atomic_complex COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/atomic_complex.py $<TARGET_FILE:ironc> ${REF})
+
+install(TARGETS ironc RUNTIME DESTINATION libexec/ironc)
+install(TARGETS iron-as iron-ld RUNTIME DESTINATION bin)
+install(PROGRAMS scripts/ironc-installed.sh DESTINATION bin RENAME ironc)
+install(DIRECTORY include/ DESTINATION share/ironc/include)
+install(FILES runtime/start.s DESTINATION share/ironc/runtime)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/libiron.a DESTINATION lib OPTIONAL)
+add_test(NAME installation COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/tests/installation.py ${CMAKE_CURRENT_BINARY_DIR} ${CMAKE_COMMAND})
+set_tests_properties(installation PROPERTIES DEPENDS runtime)

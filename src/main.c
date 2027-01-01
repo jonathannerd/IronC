@@ -8,6 +8,7 @@
 
 int darwin, verbose, void_return, long_double64, cx16, freestanding, common_symbols;
 FILE *out;
+char *header_dir = IRON_HEADERS;
 static char *temps[1024];
 static int ntemp, integrated;
 static char *output_dir;
@@ -96,7 +97,7 @@ static void assemble(char *path, char *obj) {
 // Share the same entry code with the freestanding bootstrap.
 static char *startup(void) {
     char *obj = temp("/tmp/ironc");
-    assemble(IRON_HEADERS "/../runtime/start.s", obj);
+    assemble(fmt("%s/../runtime/start.s", header_dir), obj);
     return obj;
 }
 
@@ -248,6 +249,23 @@ int main(int argc, char **argv) {
     darwin = 1;
 #endif
     atexit(cleanup);
+#ifndef IRON_COMPILE_ONLY
+    char *resources = getenv("IRONC_RESOURCE_DIR");
+    if (resources && *resources)
+        header_dir = fmt("%s/include", resources);
+#endif
+    if (argc == 2 && !strcmp(argv[1], "--version")) {
+        puts("IronC 0.1.0-rc.1 (x86-64)");
+        return 0;
+    }
+    if (argc == 2 && !strcmp(argv[1], "--help")) {
+        puts("Usage: ironc [options] file.c ... [-o output]\n"
+             "  -std=c99|c11|c17  -O0  -O1  -Ipath  -Dname=value  -Uname\n"
+             "  -E  -S  -c  -fintegrated-as  --verify-each  --optimization-report\n"
+             "  --dump-tokens  --dump-ast  --dump-ir  --emit-ssa  --dump-cfg  --dump-asm\n"
+             "  --target=x86_64-linux-gnu  --linux-static --ld=path/to/iron-ld");
+        return 0;
+    }
     Dependencies deps = {0};
     int mode = 0, count = 0, standalone = 0, libm = 0, mac_arch = 0;
     char *ld = NULL;
@@ -296,12 +314,14 @@ int main(int argc, char **argv) {
             freestanding = 1;
         else if (!strcmp(a, "-E"))
             mode = 4;
+        else if (!strcmp(a, "--dump-tokens"))
+            mode = 8;
         else if (!strcmp(a, "--emit-ssa")) {
             emit_ssa = 1;
             mode = 2;
-        } else if (!strcmp(a, "--emit-cfg"))
+        } else if (!strcmp(a, "--emit-cfg") || !strcmp(a, "--dump-cfg"))
             mode = 5;
-        else if (!strcmp(a, "--emit-ast"))
+        else if (!strcmp(a, "--emit-ast") || !strcmp(a, "--dump-ast"))
             mode = 6;
         else if (!strcmp(a, "-lm"))
             libm = 1;
@@ -319,11 +339,11 @@ int main(int argc, char **argv) {
             opt = 1;
         else if (!strcmp(a, "--verify-each"))
             verify_each = 1;
-        else if (!strcmp(a, "--opt-report"))
+        else if (!strcmp(a, "--opt-report") || !strcmp(a, "--optimization-report"))
             report = 1;
-        else if (!strcmp(a, "-S"))
+        else if (!strcmp(a, "-S") || !strcmp(a, "--dump-asm"))
             mode = 1;
-        else if (!strcmp(a, "--emit-ir"))
+        else if (!strcmp(a, "--emit-ir") || !strcmp(a, "--dump-ir"))
             mode = 2;
         else if (!strcmp(a, "-c"))
             mode = 3;
@@ -462,7 +482,13 @@ int main(int argc, char **argv) {
 #endif
         if (mode == 7)
             emit_dependencies(out, &deps, files, target);
-        else if (mode == 4) {
+        else if (mode == 8) {
+            static char *kinds[] = {"end", "identifier", "number", "string",
+                                    "character", "punctuator", "header"};
+            for (Token *t = tokens; t->kind; t = t->next)
+                fprintf(out, "%s:%d:%d\t%s\t%s\n", t->file, t->line, t->col, kinds[t->kind],
+                        spelling(t));
+        } else if (mode == 4) {
             for (Token *t = tokens; t->kind; t = t->next)
                 fprintf(out, "%s%s", t == tokens ? "" : t->bol ? "\n" : " ", spelling(t));
             fprintf(out, "\n");

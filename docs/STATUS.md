@@ -61,7 +61,7 @@ python3.12 scripts/elf_runner.py --large build-dialects/apps/lua-guest-O1
 python3.12 scripts/elf_runner.py build-dialects/apps/lua-linux 'print(math.sqrt(1764))'
 ```
 
-The larger demo enables FTS5 and R*Tree. The saved optimized program in build-wio/upstream was built by ELF Stage 3 at 7754048. Its 4,354,120-byte SQLite object matched hosted cross-compilation. The archive and partial links produced identical 4,192,320-byte executables. The optimized compilation took 516.21 seconds under concurrent load. The unoptimized run reached the 600-second watchdog. Run the optimized binary without arguments to build the database and query it in memory. The workload script exercises save and read in separate processes.
+The larger demo enables FTS5 and R*Tree. The saved optimized program in build-wio/upstream was built by ELF Stage 3 at 7754048. Its 4,354,120-byte SQLite object matched hosted cross-compilation. The archive and partial links produced identical 4,192,320-byte executables. The optimized compilation took 516.21 seconds under concurrent load. Two concurrent unoptimized attempts at 7754048 reached the 600-second watchdog. An isolated -O0 run using 83e9a09 Stage 3 in build-rc/upstream passed in 188.24 seconds with the same cap. The 10,093,496-byte object matched cross-compilation, both link paths produced the same 9,955,392-byte image, and separate processes exchanged a 57,344-byte database. Use `--guest-opt=-O0` to run that level alone. Run the optimized binary without arguments to build the database and query it in memory. The workload script exercises save and read in separate processes.
 
 ```sh
 python3.12 scripts/elf_runner.py --large --files build-wio/upstream/indexes-guest-O1

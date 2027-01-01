@@ -7,7 +7,7 @@ This is a local release candidate for a C17 subset. Check marks require recorded
 - [x] Reconcile the 83e9a09 bootstrap logs. Hosted Stages 2 and 3 agree on 16 objects and the executable. Three ELF generations agree on all 44 artifacts, with 158 runs per stage. See [status](STATUS.md).
 - [x] Verify atomic _Bool conversions against the independent value model and contention checks on hosted Stages 0–3. Preserve the Clang discrepancy.
 - [x] Commit the integer rounding oracle and check all 2,052 scaling inputs at both levels, including the two disputed near-halfway x87 inputs.
-- [ ] Close the interrupted Debug suite. Resolve or isolate both 600-second guest SQLite -O0 timeouts without discarding the optimized evidence.
+- [x] Close the interrupted Debug suite. Resolve or isolate both 600-second guest SQLite -O0 timeouts without discarding the optimized evidence.
 - [ ] No known unresolved wrong code or crashes for the documented workload. Reduce every new failure and keep a regression.
 - [ ] Final candidate passes clean Release, Debug, ASan/UBSan, original acceptance, mixed ABI and bootstrap checks. Separate blocked platforms and tests.
 
@@ -29,4 +29,4 @@ Full ISO coverage, complete libc and libm, additional architectures, PGO, LTO, v
 
 ## Current action
 
-All five interrupted Debug suites passed on retry. Profile integer instruction selection and build the benchmark harness while the isolated SQLite retry runs.
+The isolated SQLite retry completed in 188.24 seconds with the original 600-second cap. Validate instruction selection against both assemblers and measure workloads.

@@ -45,12 +45,16 @@ parser.add_argument("--project", choices=projects, action="append")
 parser.add_argument("--linux", action="store_true", help="build freestanding compression, embedded Lua and SQLite")
 parser.add_argument("--tools", type=Path, help="build tree containing iron-ld and runtime tools")
 parser.add_argument("--guest-stage", type=Path, help="ELF bootstrap stage for compression and Lua builds. Add --project sqlite for the large guest build")
+parser.add_argument("--guest-opt", choices=("-O0", "-O1"),
+                    help="run one guest optimization level, e.g. --guest-opt=-O0. The default runs both")
 parser.add_argument("--check-partial", action="store_true",
                     help="compare a guest partial link with the regular guest archive link")
 args = parser.parse_args()
 standard = ["-std="+args.std] if args.std else []
 if standard:
     print("IronC",standard[0],flush=True)
+if args.guest_opt and not args.guest_stage:
+    parser.error("--guest-opt requires --guest-stage")
 if args.check_partial and not args.guest_stage:
     parser.error("--check-partial requires --guest-stage")
 if args.sqlite_indexes or args.sqlite_changes:
@@ -396,7 +400,8 @@ def guest_project(base,stage,name,options,sources,expected):
     inputs.update({p.relative_to(base).as_posix():p.read_bytes()
                     for p in base.rglob("*") if p.suffix in (".c",".h") and p.is_file()})
     flags = [*standard,"--target=x86_64-linux-gnu","-fintegrated-as","--verify-each",*options]
-    for mode in ("-O1","-O0"):
+    levels = (args.guest_opt,) if args.guest_opt else ("-O1","-O0")
+    for mode in levels:
         objects = {}
         for source in sources:
             key = source.stem + ".o"

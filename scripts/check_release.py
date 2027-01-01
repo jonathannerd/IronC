@@ -18,12 +18,25 @@ required = ('ARCHITECTURE INTERNALS OPTIMIZATIONS SELF_HOSTING C17_CONFORMANCE '
 for name in required:
     assert (docs/(name+'.md')).stat().st_size > 300, name
 pages = [root/'README.md', *docs.glob('*.md')]
+# Local anchors in the guides use plain Markdown headings.
+anchors = {}
+for page in pages:
+    headings = re.findall(r'^#+ +(.+)$', page.read_text(), re.MULTILINE)
+    anchors[page] = {re.sub(r'[^\w -]', '', h.lower()).replace(' ', '-') for h in headings}
 for page in pages:
     for dest in re.findall(r'\]\(([^)]+)\)', page.read_text()):
-        if dest.startswith(('https://', 'http://', '#')):
+        if dest.startswith(('https://', 'http://')):
             continue
-        path = (page.parent/unquote(dest.split('#')[0])).resolve()
+        name, _, fragment = dest.partition('#')
+        path = (page.parent/unquote(name)).resolve() if name else page
         assert root in path.parents and path.exists(), (page.name, dest)
+        if fragment and path in anchors:
+            assert unquote(fragment) in anchors[path], (page.name, dest)
+        if path.suffix == '.svg':
+            diagram = xml.parse(path).getroot()
+            assert diagram.tag == '{http://www.w3.org/2000/svg}svg' and diagram.get('viewBox'), dest
+        if path.suffix == '.png':
+            assert path.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), dest
 results = docs/'measurements.json'
 data = json.loads(results.read_text())
 assert data['kernels_sha256'] == sha256((root/'benchmarks/kernels.c').read_bytes()).hexdigest()

@@ -1,0 +1,97 @@
+name: Linux x86-64
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: '41 5 * * 0'
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        build: [Debug, Release]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y llvm lld
+      - name: Select host, reference compiler and system link driver
+        run: |
+          test "$(uname -m)" = x86_64
+          mkdir "$RUNNER_TEMP/toolchain"
+          ln -s "$(command -v "$CC")" "$RUNNER_TEMP/toolchain/cc"
+          echo "$RUNNER_TEMP/toolchain" >> "$GITHUB_PATH"
+      - run: cmake -S . -B build -DCMAKE_BUILD_TYPE=${{ matrix.build }}
+      - run: cmake --build build -j2
+      - name: Acceptance, ABI, runtime, installation and independent tests
+        run: |
+          ctest --test-dir build -j2 --output-on-failure --no-tests=error | tee build/ctest.log
+          ! grep -E 'Not Run|Skipped' build/ctest.log
+        shell: bash
+      - run: python3 scripts/linux.py build --integrated --native-link
+      - name: Verify the release documentation and offline explorer
+        if: matrix.cc == 'clang' && matrix.build == 'Release'
+        run: |
+          node --check explorer/app.js
+          python3 tests/explorer.py build/ironc --chrome google-chrome
+          python3 scripts/check_release.py
+          python3 benchmarks/run.py --quick --repeats 2
+
+  sanitizer:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    env:
+      CC: clang
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y llvm lld
+      - run: >-
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Debug
+          -DCMAKE_C_FLAGS="-fsanitize=address,undefined -fno-sanitize-recover=all -fno-omit-frame-pointer"
+      - run: cmake --build build -j2
+      - run: ctest --test-dir build -j2 --output-on-failure --no-tests=error
+      - run: python3 tests/malformed.py build/ironc 1024 --jobs 2 --seed 94632
+      - run: python3 tests/malformed.py build/ironc 512 --jobs 2 --seed 86864 --advanced
+
+  bootstrap:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    needs: [regression, sanitizer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 110
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y llvm lld
+      - name: Three clean hosted generations and per-stage tests
+        run: |
+          cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+          scripts/verify-bootstrap.sh | tee build/host.log
+          echo "STAGE=$(tail -1 build/host.log)/stage3/ironc" >> "$GITHUB_ENV"
+        shell: bash
+      - name: Seeded generated programs
+        run: |
+          python3 scripts/compare.py "$STAGE" --flag=-O1 --flag=--verify-each --flag=-fintegrated-as --count 1000 --seed 26000 --jobs 2
+          python3 tests/differential.py "$STAGE" --count 128 --seed 99560 --jobs 2
+      - name: Hosted and native static application workloads
+        run: |
+          python3 scripts/upstream.py "$STAGE" --fetch
+          python3 scripts/upstream.py "$STAGE" --sqlite-indexes
+          python3 scripts/upstream.py "$STAGE" --sqlite-changes
+          python3 scripts/upstream.py "$STAGE" --linux --tools build
+          python3 scripts/upstream.py "$STAGE" --linux --tools build --sqlite-indexes
+      - name: Independent ELF bootstrap in Unicorn and native replay
+        run: |
+          python3 -m pip install --no-deps --only-binary=:all: --target build/emulator unicorn==2.1.4
+          python3 scripts/linux_bootstrap.py build | tee build/elf.log
+          guest="$(tail -1 build/elf.log)/stage3"
+          python3 scripts/guest_checks.py "$guest"
+          "$guest/ironc" -O1 --verify-each -c examples/queens.c -o build/native.o
+          "$guest/iron-ld" "$guest/start.o" build/native.o "$guest/libiron.a" -o build/native
+          test "$(build/native)" = '1 0 0 2 10 4 40 92'
+        shell: bash

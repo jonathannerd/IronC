@@ -13,13 +13,13 @@ This is a local release candidate for a C17 subset. Check marks require recorded
 
 ## P1 · Portfolio release
 
-- [ ] Audit C17 coverage by feature, implementation and test. Separate hosted headers from the freestanding runtime.
+- [x] Audit C17 coverage by feature, implementation and test. Separate hosted headers from the freestanding runtime.
 - [x] Measure a real code generation bottleneck, land a tested improvement and compare equivalent workloads before and after.
 - [x] Supply repeatable benchmarks with checked output, warmups, samples, tool versions, timing variation, code size and execution environment.
 - [x] Run pinned upstream projects, including database reopen and compression round trips. Record source provenance and configuration.
 - [x] Verify fresh hosted generations and the strongest available ELF path. Provide a one-command verification entry point.
 - [x] Validate a curated static explorer with source, tokens, AST, IR, CFG, assembly, diagnostics and checked output at both levels.
-- [ ] Provide Linux GCC and Clang CI for PRs plus deeper scheduled or manual verification. Validate locally where possible.
+- [x] Provide Linux GCC and Clang CI for PRs plus deeper scheduled or manual verification. Validate locally where possible.
 - [ ] Test installation, quick start and demos. Supply architecture, internals, optimization, testing, self-hosting and interview guides.
 - [ ] Review license boundaries, README, release notes, known limits, tracked files, baseline acceptance tree and clean working tree.
 
@@ -29,4 +29,4 @@ Full ISO coverage, complete libc and libm, additional architectures, PGO, LTO, v
 
 ## Current action
 
-Compiler 3e87131 passed the clean 58-suite matrix and both bootstraps. The explorer passed headless browser checks. Five measured rounds and the baseline comparison are recorded. Finish CI validation and the release guides.
+Compiler 3e87131 passed the clean 58-suite matrix and both bootstraps. The explorer passed headless browser checks. Five measured rounds and the baseline comparison are recorded. CI passed actionlint. Complete application provenance, interview material and the final clean consumer smoke test.

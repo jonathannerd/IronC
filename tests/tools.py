@@ -40,6 +40,9 @@ with tempfile.TemporaryDirectory() as tmp:
     for folder in (build,wd):
         assembler=folder/'iron-as'
         linker=folder/'iron-ld'
+        for args in ('$2147483648, %rax','$-2147483649, %r9','$8, %eax','$8, (%r9)'):
+            (wd/'product.s').write_text('.text\nimulq '+args+'\n')
+            run(assembler,'product.s','-o','keep',error=b'invalid immediate multiply')
         run(assembler,root/'runtime/start.s','-o','start.o')
         for address,error in [('(%rax,%rsp,2)',b'index register'),('(%r12,%eax,4)',b'index register'),
                               ('(%rdi,%rcx,3)',b'index scale'), ('(,%r10,0)',b'index scale'),

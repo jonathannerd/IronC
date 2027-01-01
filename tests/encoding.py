@@ -80,7 +80,7 @@ def compare(task):
             rel=run(dump,'-r',our)
             assert b'R_X86_64_GOTPCREL' in rel and b'puts' in rel
         return len(a)
-cases=[(root/'tests/indexed.s',[]),(root/'tests/tls_context.s',[]),(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'runtime/start.s',[])]
+cases=[(root/'tests/immediates.s',[]),(root/'tests/indexed.s',[]),(root/'tests/tls_context.s',[]),(root/'tests/x87.s',[]),(root/'runtime/memory.s',[]),(root/'runtime/linux.s',[]),(root/'runtime/start.s',[])]
 for level in ('-O0','-O1'):
     for unit in ('atomic_pair','pair_caller','pair_callee'):
         cases.append((root/'tests'/(unit+'.c'),[level,'-mcx16']))

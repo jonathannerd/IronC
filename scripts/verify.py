@@ -30,6 +30,7 @@ for index,stage in enumerate(stages):
     candidate=stage/'ironc'
     jobs.append((index,'language-modes',[sys.executable,root/'tests/language_modes.py',candidate,ref]))
     jobs.append((index,'generic-math',[sys.executable,root/'tests/generic_math.py',candidate,ref]))
+    jobs.append((index,'integer-sources',[sys.executable,root/'tests/integer_sources.py',candidate,ref]))
     jobs.append((index,'va-postfix',[sys.executable,root/'tests/va_postfix.py',candidate,ref]))
     jobs.append((index,'dynamic',[sys.executable,root/'tests/dynamic.py',candidate,ref]))
     jobs.append((index,'constant-limits',[sys.executable,root/'tests/constant_limits.py',candidate,ref]))

@@ -14,7 +14,7 @@ This is a local release candidate for a C17 subset. Check marks require recorded
 ## P1 · Portfolio release
 
 - [ ] Audit C17 coverage by feature, implementation and test. Separate hosted headers from the freestanding runtime.
-- [ ] Measure a real code generation bottleneck, land a tested improvement and compare equivalent workloads before and after.
+- [x] Measure a real code generation bottleneck, land a tested improvement and compare equivalent workloads before and after.
 - [ ] Supply repeatable benchmarks with checked output, warmups, samples, tool versions, timing variation, code size and execution environment.
 - [ ] Run pinned upstream projects, including database reopen and compression round trips. Record source provenance and configuration.
 - [ ] Verify fresh hosted generations and the strongest available ELF path. Provide a one-command verification entry point.
@@ -29,4 +29,4 @@ Full ISO coverage, complete libc and libm, additional architectures, PGO, LTO, v
 
 ## Current action
 
-The isolated SQLite retry completed in 188.24 seconds with the original 600-second cap. Validate instruction selection against both assemblers and measure workloads.
+The new integer source selection passed the assembler, optimizer and differential tests. Finish inspection modes and relocatable installation before the clean builds.

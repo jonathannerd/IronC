@@ -468,6 +468,17 @@ static void instruction(char *op) {
         move(op, a, b);
         return;
     }
+    // The two-operand immediate spelling multiplies the destination by
+    // a sign-extended byte or dword. Both ModRM fields name that register.
+    if (eq(op, "imulq") && a->kind == IMM) {
+        if (b->kind != REG || b->width != 8 || b->xmm || b->indirect || a->val < -2147483648L ||
+            a->val > 2147483647L)
+            bad("invalid immediate multiply");
+        int small = a->val >= -128 && a->val <= 127;
+        encode(0, 1, small ? 107 : 105, b->r, b);
+        write_le(section_data, a->val, small ? 1 : 4);
+        return;
+    }
     for (struct Encoding *e = forms; e->op; e++) {
         if (!eq(op, e->op))
             continue;

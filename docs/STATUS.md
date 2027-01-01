@@ -288,3 +288,7 @@ At 69ecdc7 the legacy declaration tests cover 135 rejections and bidirectional C
 Block static pointers with runtime extents are covered by tests/static_vm.c. Other gaps include oversized atomics, time zones, special values in complex arithmetic, full function specifier constraints and dynamic linking. GNU extensions are limited. C90 and C23 are unsupported.
 
 Continue at the latest verified checkpoint. Keep native Linux, kernel, libc and GCC testing open. Expand the freestanding library and standalone linker, test more upstream projects and measure optimization changes. The broader roadmap includes graph coloring, loop and interprocedural optimization, vectorization, PGO, LTO, DWARF, static analysis, sanitizer instrumentation and Linux AArch64. Later targets include macOS ARM64, Windows x86-64, RISC-V and WebAssembly.
+
+## Release optimization checkpoint
+
+Against the saved 69a7c2f Release compiler, the same `-O1 --verify-each --target=x86_64-linux-gnu -fintegrated-as -c` invocation reduced ELF .text for Lua 5.4.8 src/lvm.c from 181,718 to 160,317 bytes and LZ4 1.10.0 lib/lz4.c from 65,534 to 58,926. These are section sizes, independent of link padding and execution time. Seven targeted suites passed, followed by the updated encoding and tool rejection checks and the new 100-pair integer test. See tests/integer_sources.py and tests/immediates.s.

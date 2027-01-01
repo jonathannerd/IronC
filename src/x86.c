@@ -710,6 +710,67 @@ static void signed_division(Inst *i) {
     if (i->op == SDIV_POW2 && i->val < 0)
         line("  negq %%rax");
 }
+// A terminal, single-use integer is already in the return register.
+static Inst *integer_result(Inst *i, int *uses) {
+    if (i->next && i->next->op == RET && i->next->x == i->dst && uses[i->dst / 8] == 1) {
+        result_code(i->next, current);
+        return i->next;
+    }
+    line("  movq %%rax, %s", home(i->dst));
+    return i;
+}
+// Select an integer source directly from its assigned register or
+// frame home. No C load is moved. A single-use, adjacent literal can
+// disappear only when the encoding reproduces its normalized value.
+static Inst *integer_source(Inst *first, int *uses) {
+    int literal = first->op == NUM;
+    Inst *i = literal ? first->next : first;
+    if (!i || !i->x || !i->y || !i->dst || !i->from ||
+        (i->from->kind != INT && i->from->kind != PTR) ||
+        (i->type->kind != INT && i->type->kind != PTR))
+        return NULL;
+    int op = i->op;
+    int shift = op == SHL || op == SHR;
+    char *code = op == '+'   ? "add"
+                 : op == '-' ? "sub"
+                 : op == '*' ? "imul"
+                 : op == '&' ? "and"
+                 : op == '|' ? "or"
+                 : op == '^' ? "xor"
+                 : op == SHL ? "shl"
+                 : op == SHR ? (i->from->uns ? "shr" : "sar")
+                             : NULL;
+    if (!code || (shift && !literal))
+        return NULL;
+    char *source;
+    if (literal) {
+        if (first->type->kind != INT || first->dst != i->y || uses[i->y / 8] != 1)
+            return NULL;
+        long v = normalize(first->type, first->val);
+        if (shift ? (v < 0 || v >= 8 * i->type->size) : (v < -2147483648L || v > 2147483647L))
+            return NULL;
+        source = fmt("$%ld", v);
+    } else
+        source = home(i->y);
+    line("  movq %s, %%rax", home(i->x));
+    line("  %sq %s, %%rax", code, source);
+    widen(i->type);
+    return integer_result(i, uses);
+}
+static Inst *integer_literal(Inst *i, int *uses) {
+    if (i->op != NUM || i->type->kind != INT)
+        return NULL;
+    long n = normalize(i->type, i->val);
+    if (!n)
+        line("  xorl %%eax, %%eax");
+    else if ((unsigned long)n <= 4294967295UL)
+        line("  movl $%ld, %%eax", n);
+    else if (n >= -2147483648L && n < 0)
+        line("  movq $%ld, %%rax", n);
+    else
+        line("  movabsq $%ld, %%rax", n);
+    return integer_result(i, uses);
+}
 static void instruction(Inst *i) {
     int op = i->op;
     if (op == LABEL) {
@@ -971,6 +1032,10 @@ void assembly(Function *f) {
             Inst *last = opt ? compare_branch(i, uses) : NULL;
             if (opt && !last)
                 last = address_mode(i, uses);
+            if (opt && !last)
+                last = integer_source(i, uses);
+            if (opt && !last)
+                last = integer_literal(i, uses);
             if (last)
                 i = last;
             else

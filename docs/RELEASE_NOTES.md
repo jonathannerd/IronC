@@ -1,6 +1,6 @@
 # IronC 0.1.0-rc.1
 
-**Local portfolio candidate** · Compiler sources at 3e87131. A pre-1.0 version reflects the experimental language, library and platform boundaries. No tag, push, publication or deployment is part of this candidate.
+**Release candidate** · Compiler sources at 3e87131. A pre-1.0 version reflects the experimental language, library and platform boundaries.
 
 ## Highlights
 
@@ -26,6 +26,6 @@ build/queens
 
 The runtime step supplies the optional static Linux archive. The installed prefix includes bin/ironc, bin/iron-as, bin/iron-ld, libexec/ironc/ironc, target headers, startup assembly and, when built, lib/libiron.a. Move the directory as a unit. See [driver options](USAGE.md) and [known limitations](KNOWN_LIMITATIONS.md).
 
-## Prior to publication
+## Distribution
 
-Run the native Linux matrix and deep workflow on the intended revision. Review any discrepancies against the [checklist](RELEASE_CHECKLIST.md). The repository contains no project license file. The owner should decide licensing and review [third-party notices](APPLICATIONS.md#attribution-boundary) and acceptance-pack distribution rights. With authorization, select the final revision, tag it, publish the source and optionally serve the precomputed explorer. Keep test archives, SDK sources and build directories out of a distribution.
+Original project code is provided under the [MIT license](../LICENSE). See the [application notices](APPLICATIONS.md#attribution-boundary) for external workloads. Build from source using the commands above.

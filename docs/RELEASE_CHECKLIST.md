@@ -31,8 +31,8 @@ Full ISO coverage, complete libc and libm, additional architectures, PGO, LTO, v
 
 Ready for local demonstration. The [verification matrix](TESTING.md), [two bootstrap paths](SELF_HOSTING.md), [workload results](APPLICATIONS.md) and [measured performance](BENCHMARKS.md) cover compiler source revision 3e87131. A separate clean build reproduced the Release binary and passed 58/58 suites. The installed tools built and ran queens, and the driver and explicit partial link produced identical static ELF images. The demo was regenerated and exercised in Chrome. The original acceptance tree matches 43702f4.
 
-## External gates before publication
+## Publication checks
 
 - [ ] Obtain native Linux x86-64 GCC and Clang results from the [workflow](../.github/workflows/linux.yml), including the manual deep job. No Linux kernel or GCC toolchain was available locally.
-- [ ] Owner reviews distribution rights and decides licensing. No license was added or changed.
-- [ ] Obtain explicit publication authorization before any remote release, tag push or Pages deployment.
+- [x] MIT selected for original work. The source distribution excludes downloaded dependencies and SDK code. See [attribution](APPLICATIONS.md#attribution-boundary).
+- [ ] Verify the public source, deployed explorer and release links.

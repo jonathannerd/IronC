@@ -1,0 +1,60 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="340" viewBox="0 0 1120 340" role="img" aria-labelledby="title desc">
+  <title id="title">IronC compilation pipeline with integrated assembly</title>
+  <desc id="desc">C source is preprocessed and parsed, lowered to IronIR, optionally optimized in SSA, and compiled into AT&amp;T assembly. IronC encodes x86-64 objects. The system linker accepts ELF or Mach-O. IronC's static linker accepts ELF.</desc>
+  <defs>
+    <marker id="arrow" viewBox="0 0 8 8" refX="7" refY="4" markerWidth="7" markerHeight="7" orient="auto"><path d="M0 0L8 4 0 8Z" fill="#8ca2c8"/></marker>
+    <style>
+      text{font:16px system-ui,sans-serif;fill:#c9d7ef}
+      .head{font-size:21px;font-weight:650;fill:#f8fbff}
+      .eyebrow{font:bold 14px monospace;fill:#94baff;letter-spacing:1.4px}
+      .box{fill:#192e4b;stroke:#395579}
+      .route{stroke:#8ca2c8;stroke-width:2;fill:none;marker-end:url(#arrow)}
+    </style>
+  </defs>
+  <rect width="1120" height="340" rx="16" fill="#102039"/>
+  <g class="box">
+    <rect x="24" y="24" width="236" height="122" rx="10"/>
+    <rect x="298" y="24" width="236" height="122" rx="10"/>
+    <rect x="572" y="24" width="242" height="122" rx="10"/>
+    <rect x="852" y="24" width="244" height="122" rx="10"/>
+    <rect x="852" y="188" width="244" height="126" rx="10"/>
+    <rect x="432" y="188" width="314" height="126" rx="10"/>
+  </g>
+  <g class="route">
+    <path d="M260 85H293"/><path d="M534 85H567"/><path d="M814 85H847"/>
+    <path d="M974 146V183"/><path d="M852 251H751"/>
+    <path d="M432 224H361"/><path d="M432 279H361"/>
+  </g>
+  <g transform="translate(42 50)">
+    <text class="eyebrow">01 / C SOURCE</text><text class="head" y="33">Frontend</text>
+    <text y="60">Tokens and macros</text><text y="82">Parsing and types</text>
+  </g>
+  <g transform="translate(316 50)">
+    <text class="eyebrow">02 / TYPED AST</text><text class="head" y="33">IronIR</text>
+    <text y="60">Explicit memory ops</text><text y="82">Basic blocks and edges</text>
+  </g>
+  <g transform="translate(590 50)">
+    <text class="eyebrow">03 / AT -O1</text><text class="head" y="33">SSA optimizer</text>
+    <text y="60">Sparse propagation</text><text y="82">Phi lowering and spills</text>
+  </g>
+  <g transform="translate(870 50)">
+    <text class="eyebrow">04 / X86-64</text><text class="head" y="33">Code generation</text>
+    <text y="60">System V AMD64 ABI</text><text y="82">AT&amp;T assembly</text>
+  </g>
+  <g transform="translate(870 216)">
+    <text class="eyebrow">05 / INTEGRATED</text><text class="head" y="33">Assembler</text>
+    <text y="60">Instruction encoding</text><text y="82">Branch relaxation</text>
+  </g>
+  <g transform="translate(452 216)">
+    <text class="eyebrow">06 / OBJECT WRITERS</text><text class="head" y="33">ELF64 or Mach-O</text>
+    <text y="60">Sections, symbol tables</text><text y="82">and relocation records</text>
+  </g>
+  <rect x="24" y="188" width="332" height="126" rx="10" fill="#113a40" stroke="#247873"/>
+  <g transform="translate(42 212)">
+    <text class="head" style="fill:#95efd8">System linker</text>
+    <text y="21">Hosted Linux or Darwin</text>
+    <path d="M0 37H294" stroke="#286066"/>
+    <text class="head" y="66" style="fill:#95efd8">iron-ld + libiron</text>
+    <text y="88">Static Linux ELF</text>
+  </g>
+</svg>

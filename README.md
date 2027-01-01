@@ -1,129 +1,136 @@
 # IronC
 
-**A self-hosting C compiler and static x86-64 toolchain, written in C17.**
+[![Linux checks](https://github.com/jonathannerd/IronC/actions/workflows/linux.yml/badge.svg?branch=main)](https://github.com/jonathannerd/IronC/actions/workflows/linux.yml)
+[![MIT license](https://img.shields.io/badge/license-MIT-147764)](LICENSE)
+[![x86-64 target](https://img.shields.io/badge/target-x86--64-385597)](docs/KNOWN_LIMITATIONS.md)
+[![Release](https://img.shields.io/badge/release-v0.1.0-56637b)](https://github.com/jonathannerd/IronC/releases/tag/v0.1.0)
 
-IronC takes C source through macro expansion, a typed syntax tree, a scalar SSA optimizer and a handwritten x86-64 encoder. It can write ELF64 or Mach-O objects. Its Linux path includes an assembler, archiver, static linker, startup code and a small C runtime.
+IronC is a self-hosting, optimizing **C compiler and x86-64 toolchain written in C**. It implements a C17 subset, a scalar SSA optimizer, an integrated assembler, ELF64 and Mach-O object writers, a static Linux linker and a freestanding runtime.
 
-[Explore the compiler](docs/explorer.html) · [Reproduce self-hosting](docs/SELF_HOSTING.md) · [Run SQLite](docs/APPLICATIONS.md) · [Inspect the evidence](docs/TESTING.md) · [Release notes](docs/RELEASE_NOTES.md)
+**[Open the compiler explorer ↗](https://jonathannerd.github.io/IronC/)** · [Build from source](#quick-start) · [Verify self-hosting](#self-hosting) · [Run SQLite](#applications)
 
-**0.1.0-rc.1** is a local portfolio candidate. Hosted x86-64 binaries were tested on Apple Silicon through Rosetta. Static Linux binaries ran under Unicorn. Native Linux and GCC verification remain pending.
+On native Linux x86-64, IronC builds itself three times. **Stages 2 and 3 match byte for byte** across the executable and all 16 compiler objects. A separate bootstrap reproduces **44 artifacts** with IronC’s own Linux tools under Unicorn.
 
-| What was verified | Result |
-|---|---|
-| Hosted self-compilation | Stages 2 and 3 matched byte for byte across 16 compiler objects and the executable. |
-| Independent ELF toolchain | Three generations reproduced all 44 compared artifacts. Each passed 160 compile, link and execution checks plus one rejection. |
-| Reliability | 58/58 suites passed separately in Release, Debug and ASan+UBSan. The ABI checks include 28 mixed IronC/Clang ELF executions. |
-| Applications | Lua 5.4.8, zlib 1.3.1, LZ4 1.10.0, SQLite 3.46.1 and Nokogiri 1.13.8's Gumbo parser ran at both optimization levels. |
+[![The IronC explorer shows C source, optimized IronIR and verified program output](docs/assets/explorer.png)](https://jonathannerd.github.io/IronC/)
 
-## Build and run
+Choose **Compare → Assembly** to see what happens to a multiply by 33. All eight examples use precomputed IronC output. Seven programs run at both optimization levels during generation. The eighth illustrates a rejected assignment.
 
-Use an LP64 POSIX host with a C17 compiler, CMake 3.20+, Python 3 and an x86-64 system linker and runtime. On Apple Silicon use Xcode command-line tools and Rosetta. On Linux use an x86-64 host. The [test guide](docs/TESTING.md) lists optional verification dependencies.
+## Quick start
+
+Use an LP64 host, a C17 compiler, CMake 3.20+, Python 3.10+ and a system toolchain for x86-64. The tested platforms are Linux x86-64 and macOS on Apple Silicon with the Xcode command-line tools and Rosetta.
 
 ```sh
+git clone https://github.com/jonathannerd/IronC.git
+cd IronC
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
 cmake --build build -j4
 build/ironc -O1 --verify-each -fintegrated-as examples/queens.c -o build/queens
 build/queens
 ```
 
-Expected output is `1 0 0 2 10 4 40 92`. To install into a private, movable prefix including the optional static runtime, run
-
-```sh
-python3 scripts/runtime.py build
-cmake --install build --prefix "$PWD/build/prefix"
-build/prefix/bin/ironc --version
-```
-
-## See a program become machine code
-
-Open [docs/explorer.html](docs/explorer.html) in a browser from the checkout. The standalone page contains real, precomputed compiler output for seven checked programs and a rejected assignment. Choose **Integer optimization → Compare → Assembly** to see the two versions side by side. Regenerate with `python3 scripts/explore.py`. Passing a source path builds a custom inspection page without running that program.
-
-The [first example](explorer/examples/mix.c) computes 187 for input five.
-
-```c
-unsigned mix(unsigned x) {
-    unsigned y = x * 33u;
-    if (1) return (y ^ 17u) + 7u;
-    return 0;
-}
-```
-
-At -O1 the branch disappears. The multiplication uses an immediate operand. The last instruction here keeps the low 32 bits and clears the upper half.
-
-```asm
-movq %r8, %rax
-imulq $33, %rax
-movl %eax, %eax
-```
-
-```sh
-build/ironc --dump-tokens explorer/examples/mix.c
-build/ironc --dump-ast explorer/examples/mix.c
-build/ironc -O1 --emit-ssa explorer/examples/mix.c
-build/ironc -O1 --dump-ir --optimization-report explorer/examples/mix.c
-build/ironc -O1 --dump-cfg explorer/examples/mix.c
-build/ironc -O1 -S explorer/examples/mix.c -o build/mix.s
-```
+N-queens prints `1 0 0 2 10 4 40 92`. See [installation](docs/RELEASE_NOTES.md#platforms-and-installation) for a movable prefix with both standalone tools and libiron.
 
 ## Architecture
 
-```mermaid
-flowchart LR
-  A[C source] --> B[Lexer and preprocessor] --> C[Parser and typed AST]
-  C --> D[IronIR] --> E[CFG and SSA at O1]
-  E --> F[Local register allocation] --> G[x86-64 assembly]
-  D -->|O0| G
-  G --> H[Integrated assembler]
-  H --> I[ELF64] --> J[iron-ld and libiron]
-  H --> K[Mach-O] --> L[System linker]
-  I --> L
-```
+![IronC integrated compilation path from source through the object writers to the hosted or static linker](docs/assets/pipeline.svg)
 
-The frontend supports a [C17 subset](docs/C17_CONFORMANCE.md) with C99 and C11 modes, nested declarators, aggregate and variadic calls, designated initialization, VLAs, bit-fields, generic selections, atomics, complex arithmetic and x87 extended precision. The optimizer constructs pruned SSA, propagates constants along executable edges, moves safe loop invariants and resolves phi copies before allocation.
+A handwritten preprocessor and recursive-descent parser produce a typed AST. IronIR makes control flow and memory operations explicit. At `-O1`, the compiler constructs pruned SSA, propagates constants on executable edges, hoists safe loop invariants, lowers phi nodes and allocates registers by local linear scan.
 
-**Hosted** builds use platform startup, libc and the system link driver. Integrated assembly removes the external assembler. Add `-v` to inspect the boundary. IronC handles preprocessing and C translation for every candidate file.
-
-**Static Linux** builds use IronC's own startup, objects, archive and linker. After the runtime step above, build a standalone executable with
+Hosted programs use the system linker, startup files and libc. The static path uses IronC's own encoder, Linux entry point, runtime and linker. Neither path calls another C frontend on candidate input.
 
 ```sh
+python3 scripts/runtime.py build
 build/ironc -O1 -fintegrated-as --linux-static --ld=build/iron-ld examples/queens.c build/libiron.a -o build/queens-linux
 ```
 
-Run `build/queens-linux` on Linux x86-64. On this Mac the [emulator setup](docs/SELF_HOSTING.md#static-linux-route) enables `python3.12 scripts/elf_runner.py build/queens-linux`.
+Run `build/queens-linux` on Linux x86-64. On macOS, [install Unicorn](docs/SELF_HOSTING.md#static-linux-route) and run `python3.12 scripts/elf_runner.py build/queens-linux`.
 
-## Reproduce the results
+## Self-hosting
+
+![Each IronC generation builds all 16 compiler units. Stage 2 and Stage 3 match exactly.](docs/assets/bootstrap.svg)
 
 ```sh
-ctest --test-dir build -j3 --output-on-failure
-scripts/verify-bootstrap.sh >build/host.log
-stage=$(tail -1 build/host.log)/stage3/ironc
-python3 scripts/upstream.py "$stage" --fetch
-python3 scripts/upstream.py "$stage" --sqlite-indexes
+scripts/verify-bootstrap.sh
+```
+
+Each generation compiles and runs test programs in a fresh directory. The separate [ELF bootstrap](docs/SELF_HOSTING.md) rebuilds the compiler, assembler, linker and runtime using their preceding ELF binaries. Under Unicorn, each generation completed 160 compile-link-run checks and one expected rejection.
+
+## Optimization and performance
+
+[The first explorer example](explorer/examples/mix.c) computes `(x * 33u ^ 17u) + 7u`. The optimized code folds the constant branch and encodes 33 directly. These excerpts show the multiply on Darwin x86-64.
+
+```asm
+# -O0                               # -O1
+movabsq $33, %rax                   movq %r8, %rax
+movl %eax, %eax                     imulq $33, %rax
+movq %rax, -40(%rbp)                movl %eax, %eax
+movq -32(%rbp), %rax
+movq -40(%rbp), %rcx
+imulq %rcx, %rax
+movl %eax, %eax
+```
+
+```console
+$ build/ironc -O1 --verify-each -fintegrated-as explorer/examples/mix.c -o build/mix
+$ build/mix
+187
+$ build/ironc -O1 -S explorer/examples/mix.c -o build/mix.s
+$ grep imulq build/mix.s
+  imulq $33, %rax
+```
+
+Across five runs of eight kernels on an Apple M4 under Rosetta, median runtime was **820.37 ms at -O0** and **268.67 ms at -O1**, a **3.05× speedup**. Clang -O1 took **94.11 ms**. Against IronC revision 69a7c2f, optimized code size fell 15.2% for the kernels and 9.3% for the compiler itself.
+
+![Median time and executable code size for eight C kernels](docs/results.svg)
+
+[Methodology, variation and reproduction commands](docs/BENCHMARKS.md) · [Raw samples](docs/measurements.json) · [Passes and safety checks](docs/OPTIMIZATIONS.md)
+
+## Applications
+
+| Unmodified upstream source | Workload verified at -O0 and -O1 |
+|---|---|
+| SQLite 3.46.1 | Transactions, rollback, joins, windows, FTS5, R*Tree, changesets and integrity checks. A second process reopened a 57,344-byte serialized database. |
+| Lua 5.4.8 | Interpreter and bytecode compiler, coroutines, modules, sorting and temporary files |
+| zlib 1.3.1 | Deflate, inflate, gzip, dictionary and checksum checks |
+| LZ4 1.10.0 | 36 block round trips, high compression and a 128 KiB file frame |
+| Nokogiri 1.13.8 Gumbo | HTML parser and 64 tree comparisons against Clang |
+
+```sh
+python3 scripts/upstream.py --fetch
+python3 scripts/upstream.py --sqlite-indexes
 build/upstream/lua -E tests/upstream/queens.lua
 build/upstream/indexes
 ```
 
-Stage 0 is host-built. Every subsequent compiler is built by its predecessor in a fresh directory. The verifier executes programs with each generation and compares all Stage 2/3 products. The [independent ELF workflow](docs/SELF_HOSTING.md) also rebuilds the assembler, linker and runtime.
+`--fetch` downloads missing digest-pinned archives for the first four projects. Gumbo uses a separate local source tree. [Source manifests, flags and output](docs/APPLICATIONS.md)
 
-`--fetch` retrieves missing pinned sources. The SQLite runner checks FTS5, R*Tree, joins, window functions, rollback and integrity. It transfers a 57,344-byte serialized database between processes using a test VFS. The [application guide](docs/APPLICATIONS.md) gives exact configurations and output.
-
-## Performance
-
-![Measured runtime and code size for eight deterministic C workloads](docs/results.svg)
-
-Over five measured runs on an Apple M4 under Rosetta, the combined workload took **820.37 ms at -O0** and **268.67 ms at -O1**. Apple Clang -O1 took **94.11 ms**. Direct operand selection cut optimized code bytes by 15.2% on the kernels and 9.3% on the compiler itself relative to 69a7c2f.
+## Testing and verification
 
 ```sh
-python3 benchmarks/run.py --self-build --out build/timing.json
-python3 benchmarks/chart.py build/timing.json build/timing.svg
+ctest --test-dir build -j3 --output-on-failure
 ```
 
-See [method and raw samples](docs/BENCHMARKS.md) for timing variation, memory use, exact flags and scope.
+See the [verification guide](docs/TESTING.md) for dependencies and the full matrix. Each configuration below passed **58/58 suites** with zero skips.
 
-## Limits and next steps
+| Environment | Host builds | Execution |
+|---|---|---|
+| [Ubuntu 24.04 x86-64](https://github.com/jonathannerd/IronC/actions/workflows/linux.yml) | GCC and Clang, Debug and Release · Clang ASan+UBSan | Native hosted programs and 36 static ELF programs per regular build |
+| Apple M4 | Apple Clang, Debug and Release · ASan+UBSan | Darwin x86-64 via Rosetta · Linux x86-64 via Unicorn |
 
-Use trusted inputs. This is an experimental subset with partial diagnostics, library coverage and floating-point environment support. The static linker handles selected ELF relocations. There is no dynamic loader, general Linux userland or production hardening. See [known limitations](docs/KNOWN_LIMITATIONS.md).
+In the macOS run, the [assembler audit](docs/TESTING.md#evidence-for-compiler-3e87131) compared **334,211 decoded instructions** and branch destinations across 127 objects against Clang and llvm-objdump. Mixed IronC/Clang tests exercised both sides of the System V calling convention.
 
-The next validation step is native Linux CI. Future work includes broader C17 diagnostics, global register allocation and more library coverage. See the [release checklist](docs/RELEASE_CHECKLIST.md) for priorities and [attribution notes](docs/APPLICATIONS.md#attribution-boundary) for distribution boundaries.
+## C17 coverage
 
-[Driver](docs/USAGE.md) · [Architecture](docs/ARCHITECTURE.md) · [Internals](docs/INTERNALS.md) · [Optimizations](docs/OPTIMIZATIONS.md) · [Design notebook](docs/DESIGN.md) · [Interview guide](docs/INTERVIEW_GUIDE.md) · [Test history](docs/STATUS.md)
+Supported examples include nested declarators, aggregate and variadic calls, designated initializers, VLAs, generic selections, bit-fields, complex numbers, atomics and x87 extended precision. The [C17 audit](docs/C17_CONFORMANCE.md) maps each area to source and tests.
+
+### Known limitations and future work
+
+Use trusted input. Diagnostics and library coverage are partial. The standalone linker supports a subset of static x86-64 ELF. The SQLite harness persists images through serialization with a test VFS. Future work includes broader constraint checking, global register allocation and additional runtime coverage. [Known limitations](docs/KNOWN_LIMITATIONS.md)
+
+## Documentation
+
+[Driver](docs/USAGE.md) · [Architecture](docs/ARCHITECTURE.md) · [Compiler internals](docs/INTERNALS.md) · [Design notes](docs/DESIGN.md) · [Worked examples](docs/INTERVIEW_GUIDE.md) · [Verification history](docs/STATUS.md) · [Release notes](docs/RELEASE_NOTES.md)
+
+## License
+
+IronC's original code is available under the [MIT license](LICENSE). External applications retain their [upstream licenses and notices](docs/APPLICATIONS.md#attribution-boundary).

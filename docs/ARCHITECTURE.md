@@ -39,4 +39,4 @@ flowchart LR
 
 ## Read the implementation
 
-Start with the [offline trace](explorer.html). Use the [internals guide](INTERNALS.md) for data structures and the [optimization guide](OPTIMIZATIONS.md) for pass order. The [design notebook](DESIGN.md) contains the full algorithms, prior measurements and regression history. The [bootstrap guide](SELF_HOSTING.md) identifies which implementation handled each build step.
+Start with the [interactive compiler trace](https://jonathannerd.github.io/IronC/). Use the [internals guide](INTERNALS.md) for data structures and the [optimization guide](OPTIMIZATIONS.md) for pass order. The [design notebook](DESIGN.md) contains the full algorithms, prior measurements and regression history. The [bootstrap guide](SELF_HOSTING.md) identifies which implementation handled each build step.

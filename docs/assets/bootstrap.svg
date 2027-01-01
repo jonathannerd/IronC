@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1080 208" width="1080" height="208" role="img" aria-labelledby="title desc">
+  <title id="title">Three self-hosted rebuilds</title>
+  <desc id="desc">A host C compiler produces Stage 0. Each IronC compiles 16 units to build its successor. All 16 compiler objects and the executable match between Stage 2 and Stage 3.</desc>
+  <style>
+    text{font:16px system-ui,sans-serif;text-anchor:middle;fill:#455875}
+    .stage text{font-weight:700;font-size:22px;fill:#142842}
+    .step text,.step{font:14px monospace;fill:#3159a7}
+    .same{font-weight:650;font-size:16px;fill:#006353}
+  </style>
+  <rect width="1080" height="208" rx="14" fill="#f2f6fc"/>
+  <g fill="#fff" stroke="#bdcce3">
+    <rect x="24" y="28" width="186" height="96" rx="10"/>
+    <rect x="306" y="28" width="186" height="96" rx="10"/>
+  </g>
+  <g fill="#e1f6ef" stroke="#6ebba9">
+    <rect x="588" y="28" width="186" height="96" rx="10"/>
+    <rect x="870" y="28" width="186" height="96" rx="10"/>
+  </g>
+  <path d="M221 80h74l-8-6m8 6-8 6 M503 80h74l-8-6m8 6-8 6 M785 80h74l-8-6m8 6-8 6" stroke="#4268ad" stroke-width="2" fill="none"/>
+  <g class="step"><text x="258" y="65">16 units</text><text x="540" y="65">16 units</text><text x="822" y="65">16 units</text></g>
+  <g class="stage"><text x="117" y="68">Stage 0</text><text x="399" y="68">Stage 1</text><text x="681" y="68">Stage 2</text><text x="963" y="68">Stage 3</text></g>
+  <text x="117" y="95">Built by host CC</text><text x="399" y="95">Built by Stage 0</text><text x="681" y="95">Built by Stage 1</text><text x="963" y="95">Built by Stage 2</text>
+  <path d="M681 130v16h282v-16m-141 16v11" fill="none" stroke="#39917c" stroke-width="2"/>
+  <text class="same" x="822" y="181">16 objects + executable · byte-identical</text>
+  <text x="258" y="181" class="step">scripts/verify-bootstrap.sh</text>
+</svg>

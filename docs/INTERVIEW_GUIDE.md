@@ -2,9 +2,9 @@
 
 ## Start with a checkable claim
 
-“IronC compiles its own 16 compiler units, emits real x86-64 objects and reaches byte-identical second and third generations. I also rebuilt its assembler, static linker and runtime with its own ELF tools. Those binaries ran in an x86-64 emulator on my Mac. I checked the results against separate implementations because a compiler can reproduce its own defects.”
+“IronC compiles its own 16 compiler units, emits real x86-64 objects and reaches byte-identical second and third generations. I also rebuilt its assembler, static linker and runtime with its own ELF tools. I verified the hosted compiler on native Linux and rebuilt the static tools in an x86-64 emulator. I checked the results against separate implementations because a compiler can reproduce its own defects.”
 
-Be ready to show the [bootstrap logs and method](SELF_HOSTING.md), then open the [explorer](explorer.html). Choose one program and explain each change in representation. Avoid using lines of code or a sum of repeated test runs as a measure of correctness.
+Be ready to show the [bootstrap logs and method](SELF_HOSTING.md), then open the [explorer](https://jonathannerd.github.io/IronC/). Choose one program and explain each change in representation. Avoid using lines of code or a sum of repeated test runs as a measure of correctness.
 
 ## Walkthrough 1 · A local that disappears
 

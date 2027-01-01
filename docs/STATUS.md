@@ -1,25 +1,20 @@
 # IronC verified state
 
-## 0.1.0-rc.1 · compiler 3e87131
+## 0.1.0 · public source release
+
+Start with the [quick start](../README.md#quick-start), [interactive explorer](https://jonathannerd.github.io/IronC/) or [release notes](RELEASE_NOTES.md). The [test guide](TESTING.md) separates native execution, Rosetta and Unicorn. The [bootstrap procedure](SELF_HOSTING.md) explains how to reproduce the byte comparisons.
+
+The release work kept the compiler pipeline fixed. Linux testing added explicit host link dependencies, corrected GCC reference assumptions and isolated a hosted wide-input issue. The [libiron regression](../tests/wide_file_format.c) checks that the byte after the terminator is preserved. Hosted Lua uses its upstream POSIX temporary file option. The original acceptance tree matches 43702f4.
+
+## Earlier validation · 0.1.0-rc.1 at 3e87131
 
 On Apple M4 with Apple Clang 21, clean Release, Debug and ASan+UBSan each passed **58/58** CTest suites with zero skips. The sanitizer build processed 1,024 mutations from seed 94632 (956 diagnosed, 68 accepted) and 512 advanced mutations from 86864 (496 diagnosed, 16 accepted). No sanitizer reports, timeouts or crashes occurred. Accepted mutations can be valid.
 
 Hosted stages 1–3 produced the same SHA-256, `c1162aa022940f41b40b7e4c83be4ae86806cb45e91264fcd861676afed13df5`. Stages 2 and 3 matched on all 16 compiler objects. For stages 0–3 individually, the supplied tests passed 28/28 at -O0, 24/24 selected through Level 5 at -O1, and 28/28 with integrated assembly and -O1. All three configurations passed the 259 independent checks. Stage 3 matched Apple Clang on 200 further generated programs (seeds 26000–26199, 1,200 inputs) and 64 two-unit programs (99560–99623, both levels). All four pinned applications, both SQLite extensions and the local Nokogiri Gumbo parser ran at both levels.
 
-Under Unicorn 2.1.4 the ELF stages agreed across all 44 artifacts. Compiler SHA-256 was `737fe9bfb9ae490f0adbd5f5b3ccbf30817f73c51d8735f10e8781779a433b47`. Each stage passed 160 executions and a rejection. The final stage passed another 19 executions and four rejection checks per level, plus IR, timestamps, Make rules, forced includes and dependency checks. Logs are under the ignored build-portfolio, build-rc-dbg and build-rc-san directories. Native Linux and GCC remain unverified locally.
+Under Unicorn 2.1.4 the ELF stages agreed across all 44 artifacts. Compiler SHA-256 was `737fe9bfb9ae490f0adbd5f5b3ccbf30817f73c51d8735f10e8781779a433b47`. Each stage passed 160 executions and a rejection. The final stage passed another 19 executions and four rejection checks per level, plus IR, timestamps, Make rules, forced includes and dependency checks. Logs are under the ignored build-portfolio, build-rc-dbg and build-rc-san directories.
 
 A second clean Release build in build-consumer reproduced the compiler byte for byte and passed all 58 suites. The installed tools compiled and executed N-queens on the host and under Unicorn. A direct link matched the explicit partial link. The four project workloads also ran as static ELF at both levels. At -O0 and -O1 the emulated Stage 3 compiler rebuilt SQLite with FTS5 and R*Tree in 199.48 and 121.32 seconds respectively under the original 600-second cap. Both matched hosted objects and ran the two-process persistence test. A final playback matched the hosted database reopen output exactly. See [applications](APPLICATIONS.md).
-
-For immediate local playback in this checkout, run
-
-```sh
-build-consumer/prefix/bin/ironc --version
-build-consumer/queens
-build-portfolio/apps/lua -E tests/upstream/queens.lua
-python3.12 scripts/elf_runner.py --large --files build-portfolio/apps/indexes-guest-O1
-```
-
-For a fresh checkout use the [quick start](../README.md) and [bootstrap commands](SELF_HOSTING.md). There is no open P0 in the tested scope. The next verification target is native Linux GCC and Clang. The [checklist](RELEASE_CHECKLIST.md) tracks outstanding external gates. The [offline explorer](explorer.html) includes seven programs checked at both levels and one expected error. The candidate uses the same compiler sources throughout this verification.
 
 ## Historical checkpoints
 

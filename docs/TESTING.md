@@ -2,6 +2,18 @@
 
 Use CMake 3.20+, a C17 toolchain, Python 3.10+ with assertions enabled and Make. The core build accepts CMake 3.16. Full checks additionally use Clang and llvm-objdump, LLD for the independent layout comparison, a CX16-capable execution environment, and either native x86-64 Linux or an appropriate ELF runner. The guest bootstrap specifically uses Unicorn. On Apple Silicon install the Xcode command-line tools and Rosetta first. See [self-hosting](SELF_HOSTING.md) for the isolated emulator option.
 
+## Native Linux
+
+The [Ubuntu 24.04 run](https://github.com/jonathannerd/IronC/actions/runs/53157534101) used x86-64 runners. Each normal build selected its host compiler as `cc` for the build, reference tests and system link. Tests that require specific Clang behavior select Clang explicitly.
+
+| Configuration | CTest | Additional checks |
+|---|---|---|
+| GCC Debug and Release | 58/58 each | 36 static ELF programs per build, executed natively |
+| Clang Debug and Release | 58/58 each | Same 36 programs per build, plus browser and documentation checks in Release |
+| Clang Debug with ASan+UBSan | 58/58 | 1,024 mutations and 512 advanced mutations, both seeded |
+
+No suites were skipped. Linux runners also install Unicorn for tests that inspect or constrain syscalls. The [hosted bootstrap and static application runs](https://github.com/jonathannerd/IronC/actions/runs/53157533050) execute natively. The ELF toolchain bootstrap intentionally uses emulation for its virtual filesystem.
+
 ## Local matrix
 
 ```sh
@@ -45,12 +57,12 @@ python3 tests/explorer.py build/ironc
 python3 scripts/check_release.py
 ```
 
-Pass `--chrome google-chrome` or a browser executable path to the explorer test to exercise every available pane and optimization mode at two viewport sizes. Custom C files are inspected without executing their programs. The release checker recalculates medians and median absolute deviations, regenerates the chart and checks local documentation paths.
+Pass `--chrome google-chrome` or a browser executable path to the explorer test to exercise every available pane and optimization mode at three viewport sizes. Custom C files are inspected without executing their programs. The release checker recalculates medians and median absolute deviations, regenerates the chart, validates image formats and checks local documentation paths and anchors.
 
 The supplied seeded generator tests control flow and calls. [differential.py](../tests/differential.py) generates separate translation units with bounded or unsigned arithmetic, small records and callbacks. [integer_sources.py](../tests/integer_sources.py) explicitly masks to the target width and limits shifts. [scaling_model.py](../tests/scaling_model.py) uses integer rounding independent of host libm. The historical [investigations](STATUS.md#earlier-investigations) retain the Darwin scaling and boolean disagreements. A disagreement requires checking the C input, target ABI, expected bits and reference assumptions before assigning blame.
 
 ## Automation
 
-[Linux CI](../.github/workflows/linux.yml) has GCC and Clang Debug/Release jobs plus a Clang sanitizer job. It selects cc in a job-local directory, runs hosted and native ELF tests, validates the demo and checks a short benchmark. Scheduled and manual jobs add bootstrap, expanded generators, digest-checked upstream builds, emulated ELF generations and native replay. The workflow passed actionlint and a YAML parse locally. Native Linux execution and the GitHub runner remain pending. No CI pass is inferred from local syntax checks.
+[Linux CI](../.github/workflows/linux.yml) has GCC and Clang Debug/Release jobs plus a Clang sanitizer job. It selects cc in a job-local directory, runs hosted and native ELF tests, validates the demo and checks a short benchmark. Scheduled and manual jobs add bootstrap, expanded generators, digest-checked upstream builds, emulated ELF generations and native replay. Use the [Actions history](https://github.com/jonathannerd/IronC/actions/workflows/linux.yml) to inspect a specific revision. Ordinary pushes run the five build jobs. Select **Run workflow** on the default branch to include the longer bootstrap job.
 
 Retain the failing command, seed, generated source and exact outputs when reducing a discrepancy. Prefer a small regression under tests/ over editing the supplied checks. Use [the bootstrap guide](SELF_HOSTING.md) and [application tests](APPLICATIONS.md) to verify a fix at a stable checkpoint.

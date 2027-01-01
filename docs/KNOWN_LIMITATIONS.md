@@ -1,6 +1,6 @@
 # Known limitations
 
-The local release candidate has no open P0 failure in the [tested matrix](TESTING.md). Its most important remaining validation gap is native Linux x86-64 with GCC and Clang. ELF execution under Unicorn covers real generated instructions and a bounded syscall model. Kernel loading, native signals, dynamic linking and glibc behavior still need the [Linux jobs](../.github/workflows/linux.yml).
+IronC targets x86-64. The [verification matrix](TESTING.md) covers native Ubuntu Linux and Darwin through Rosetta. The separate ELF bootstrap uses Unicorn with a bounded syscall model. Only the native runs exercise kernel loading and system libraries on Linux. Other architectures, operating systems and libc implementations remain unverified.
 
 ## Frontend and language
 

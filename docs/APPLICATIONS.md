@@ -1,6 +1,6 @@
 # Applications built and executed
 
-The [workload harness](../scripts/upstream.py) pins archive URLs and SHA-256 hashes. The local run used cached, digest-checked archives. Only `--fetch` downloads missing archives. Extraction selects the required C files and headers. Each build uses a fresh directory, unmodified upstream sources and separately maintained [drivers](../tests/upstream/).
+The [workload harness](../scripts/upstream.py) pins archive URLs and SHA-256 hashes. Local tests used digest-checked archives. The Linux workflow downloads them in a clean checkout. Only `--fetch` downloads missing archives. Extraction selects the required C files and headers. Each build uses a fresh directory, unmodified upstream sources and separately maintained [drivers](../tests/upstream/).
 
 ## Reproduce the hosted run
 
@@ -19,7 +19,9 @@ binary="$PWD/build/upstream/indexes"
 (cd "$demo" && "$binary" save && "$binary" read)
 ```
 
-Hosted Stage 3 at compiler revision 3e87131 ran all four projects at -O0 and -O1 with `--verify-each -fintegrated-as`. The 55 upstream translation units per level exclude the extra drivers and SQLite extension configurations. Each case matched an independent Apple Clang x86-64 reference built with `-std=gnu17 -O0`. Hosted links use system startup, libc and libm. The static Linux runs used the same hosted compiler, IronC's object writer and linker, libiron and Unicorn 2.1.4 at both levels.
+On Ubuntu 24.04 x86-64, the hosted Stage 3 compiler built Lua, zlib, LZ4 and SQLite at both optimization levels. All four workloads ran as hosted programs and as static Linux ELF binaries on the native runner. The SQLite index and two-process reopen test passed in both configurations. The Session changeset test ran in the hosted configuration.
+
+On macOS, hosted Stage 3 at compiler revision 3e87131 ran all four projects at -O0 and -O1 with `--verify-each -fintegrated-as`. The 55 upstream translation units per level exclude the extra drivers and SQLite extension configurations. Each case matched an independent Apple Clang x86-64 reference built with `-std=gnu17 -O0`. Hosted links use system startup, libc and libm. The macOS-hosted static Linux runs used the same hosted compiler, IronC's object writer and linker, libiron and Unicorn 2.1.4 at both levels.
 
 | Project and source | Files and configuration | Executed evidence and scope |
 |---|---|---|
@@ -70,4 +72,4 @@ build/html
 
 ## Attribution boundary
 
-No downloaded libraries, SDK sources or application binaries are shipped. The tested sources carry their own notices. Lua's lua.h has the Lua.org and PUC-Rio permission and copyright notice. zlib.h records the zlib terms and origin restrictions. The LZ4 library and xxHash headers contain BSD two-clause notices. SQLite's amalgamation contains copyright disclaimers. The Gumbo headers identify Google, Craig Barnes and Apache 2.0. Preserve applicable notices and review redistribution terms before packaging any of those projects. The supplied acceptance pack retains its original contents. IronC's original code is available under the [MIT license](../LICENSE). The supplied acceptance pack comes from the IronC starter project, preserved from commit 43702f4. The MIT grant covers the project's original work. Each external project retains its own terms.
+No downloaded libraries, SDK sources or application binaries are shipped. The tested sources carry their own notices. Lua's lua.h has the Lua.org and PUC-Rio permission and copyright notice. zlib.h records the zlib terms and origin restrictions. The LZ4 library and xxHash headers contain BSD two-clause notices. SQLite's amalgamation contains copyright disclaimers. The Gumbo headers identify Google, Craig Barnes and Apache 2.0. Preserve applicable notices and review redistribution terms before packaging any of those projects. The supplied acceptance pack is unchanged from the IronC starter project at 43702f4. IronC’s original code is available under the [MIT license](../LICENSE).

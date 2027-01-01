@@ -8,7 +8,18 @@ Hosted stages 1–3 produced the same SHA-256, `c1162aa022940f41b40b7e4c83be4ae8
 
 Under Unicorn 2.1.4 the ELF stages agreed across all 44 artifacts. Compiler SHA-256 was `737fe9bfb9ae490f0adbd5f5b3ccbf30817f73c51d8735f10e8781779a433b47`. Each stage passed 160 executions and a rejection. The final stage passed another 19 executions and four rejection checks per level, plus IR, timestamps, Make rules, forced includes and dependency checks. Logs are under the ignored build-portfolio, build-rc-dbg and build-rc-san directories. Native Linux and GCC remain unverified locally.
 
-The [checklist](RELEASE_CHECKLIST.md) tracks remaining release work. The [offline explorer](explorer.html) includes seven programs checked at both levels and one expected error. The candidate uses the same compiler sources throughout this verification.
+A second clean Release build in build-consumer reproduced the compiler byte for byte and passed all 58 suites. The installed tools compiled and executed N-queens on the host and under Unicorn. A direct link matched the explicit partial link. The four project workloads also ran as static ELF at both levels. At -O0 and -O1 the emulated Stage 3 compiler rebuilt SQLite with FTS5 and R*Tree in 199.48 and 121.32 seconds respectively under the original 600-second cap. Both matched hosted objects and ran the two-process persistence test. A final playback matched the hosted database reopen output exactly. See [applications](APPLICATIONS.md).
+
+For immediate local playback in this checkout, run
+
+```sh
+build-consumer/prefix/bin/ironc --version
+build-consumer/queens
+build-portfolio/apps/lua -E tests/upstream/queens.lua
+python3.12 scripts/elf_runner.py --large --files build-portfolio/apps/indexes-guest-O1
+```
+
+For a fresh checkout use the [quick start](../README.md) and [bootstrap commands](SELF_HOSTING.md). There is no open P0 in the tested scope. The next verification target is native Linux GCC and Clang. The [checklist](RELEASE_CHECKLIST.md) tracks outstanding external gates. The [offline explorer](explorer.html) includes seven programs checked at both levels and one expected error. The candidate uses the same compiler sources throughout this verification.
 
 ## Historical checkpoints
 

@@ -42,7 +42,7 @@ Paths below are relative to [src](../src/) and [tests](../tests/). The fixed acc
 
 ## Target choices and library boundary
 
-Plain char is signed. Bytes have eight bits. Integers use two's complement and signed right shift is arithmetic. Little-endian LP64 uses 1/2/4/8-byte char, short, int and long. Pointers and long long occupy eight bytes. Float and double occupy four and eight bytes. Default long double has 64 significand bits in 16 bytes. `-mlong-double-64` changes ABI. These choices can be inspected in parse.c `init_types`, the [target headers](../include/) and tests/widths.c. See [bit-field and enum choices](DESIGN.md#declarators-and-bit-fields). Documentation of every implementation-defined choice remains incomplete.
+Plain char is signed. Bytes have eight bits. Integers use two's complement and signed right shift is arithmetic. Little-endian LP64 uses 1/2/4/8-byte char, short, int and long. Pointers and long long occupy eight bytes. Float and double occupy four and eight bytes. Default long double has 64 significand bits in 16 bytes. `-mlong-double-64` changes ABI. These choices can be inspected in parse.c `init_types`, the [target headers](../include/) and tests/widths.c. See [bit-field layout](DESIGN.md#declarators-and-bit-fields) and [enumeration compatibility](DESIGN.md#enumeration-compatibility). Documentation of every implementation-defined choice remains incomplete.
 
 | Environment | Assessment | Boundary and evidence |
 |---|---|---|
